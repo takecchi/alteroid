@@ -2278,6 +2278,25 @@ function swappableRunner(runnerId = 'runner-primary') {
     ) {
       emit?.({ type: 'report', managerId, text, status, ...fields });
     },
+    // 作業ツリーを持つ待機中の担当へ、変化が無くても約30分ごとに届く退避の知らせ（`RescueMemory.takeResend`）
+    rescueRef(managerId: string) {
+      emit?.({
+        type: 'rescue_ref',
+        managerId,
+        worktrees: [
+          {
+            relativePath: '.',
+            branch: 'work',
+            at: '2026-09-01T00:00:00.000Z',
+            pushed: {
+              ref: `refs/alteroid-rescue/${managerId}/root-1234abcd`,
+              commit: 'a'.repeat(40),
+              at: '2026-09-01T00:00:00.000Z',
+            },
+          },
+        ],
+      });
+    },
     usage(
       managerId: string,
       models: Record<string, UsageTotals>,
@@ -7673,6 +7692,39 @@ describe('自動で畳む（ManagerPool.runners の pids 逼迫契機、#1394 �
   // 呼ぶたびに時計を6時間+1分進める: 安全弁が呼ぶ `unpushedWork()` の `#persist()` が
   // `manager.updatedAt` を「いま」へ進めるので、進めずに2回呼ぶと経過時間が0で候補から外れるため。
   const RECANDIDATE_GAP_MS = 6 * 3_600_000 + 60_000;
+
+  it('done のあとも rescue_ref の書き込みが30分ごとに届き続けても、6時間を過ぎれば畳む（経過時間の起点は updatedAt ではない）', async () => {
+    const { id, fake, pool, registry, setClock } = await setupActiveDoneCandidate({
+      unpushedWorkResult: { cwd: '/work/project', worktrees: [] },
+      pids: { current: 900, max: 1000 },
+      capabilities: [RUNNER_CAPABILITY_AWAITING_BACKGROUND_SIGNAL],
+    });
+
+    // 候補の下限（done から6時間）の少し前まで、30分ごとに退避の知らせを流す
+    for (
+      let clock = Date.parse(REPORT_AT) + 3_600_000;
+      clock < SEVEN_HOURS_LATER;
+      clock += 1_800_000
+    ) {
+      setClock(clock);
+      fake.rescueRef(id);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    setClock(SEVEN_HOURS_LATER);
+    fake.rescueRef(id);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect((await pool.list()).find((m) => m.managerId === id)?.updatedAt).toBe(
+      new Date(SEVEN_HOURS_LATER).toISOString(),
+    );
+
+    const overview = await pool.runners({ resources: true });
+    const outcomes = overview.autoFolded as AutoFoldOutcome[];
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]).toMatchObject({ managerId: id, outcome: 'folded' });
+
+    await pool.stop();
+    await registry.stop();
+  });
 
   it('同じ委譲・同じ理由での見送りは、間隔を空けて何度呼んでも decision を1件しか書かない', async () => {
     const { id, pool, registry, stores, setClock } = await setupActiveDoneCandidate({
