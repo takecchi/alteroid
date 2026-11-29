@@ -248,6 +248,7 @@ describe('report の段 2（台帳への写し）', () => {
       {
         "createdAt": "2026-09-14T00:00:00.000Z",
         "cwd": "/work/project",
+        "doneSince": "2026-09-14T20:19:00.000Z",
         "id": "mgr-report-apply-pin",
         "lastReport": "調べ終えた",
         "lastReportAt": "2026-09-14T20:19:00.000Z",
@@ -295,6 +296,7 @@ describe('report の段 2（台帳への写し）', () => {
       {
         "createdAt": "2026-09-14T00:00:00.000Z",
         "cwd": "/work/project",
+        "doneSince": "2026-09-14T20:19:00.000Z",
         "id": "mgr-report-apply-pin",
         "lastFailure": {
           "at": "2026-09-14T20:19:00.000Z",
@@ -335,6 +337,7 @@ describe('report の段 2（台帳への写し）', () => {
       {
         "createdAt": "2026-09-14T00:00:00.000Z",
         "cwd": "/work/project",
+        "doneSince": "2026-09-14T20:19:00.000Z",
         "id": "mgr-report-apply-pin",
         "lastFailure": {
           "at": "2026-09-14T20:19:00.000Z",
@@ -434,6 +437,7 @@ describe('report の段 2（台帳への写し）', () => {
       {
         "createdAt": "2026-09-14T00:00:00.000Z",
         "cwd": "/work/project",
+        "doneSince": "2026-09-14T20:19:00.000Z",
         "id": "mgr-report-apply-pin",
         "lastReport": "調べ終えた",
         "lastReportAt": "2026-09-14T20:19:00.000Z",

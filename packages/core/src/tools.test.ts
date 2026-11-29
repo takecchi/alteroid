@@ -7379,6 +7379,8 @@ describe('クローンの道具', () => {
       target.turnEndedAt = '2000-01-01T00:00:00.000Z';
       target.lastReportAt = '2000-01-01T00:00:01.000Z';
       target.updatedAt = '2000-01-01T00:00:01.000Z';
+      // 経過時間の起点は `updatedAt` ではなく `doneSince`（`done` へ入った時刻）
+      target.doneSince = '2000-01-01T00:00:01.000Z';
       target.runnerId = 'runner-capable';
       h.managers.runnerHasCapability = (runnerId, capability) =>
         runnerId === 'runner-capable' && capability === 'awaiting-background-signal';
@@ -7386,6 +7388,25 @@ describe('クローンの道具', () => {
       expect(await h.call('manager_list', {})).toContain('畳む候補');
 
       target.runnerId = 'runner-old';
+      expect(await h.call('manager_list', {})).not.toContain('畳む候補');
+    });
+
+    it('updatedAt が古くても doneSince が新しい（done へ入って間もない）担当には ⚠ を出さない', async () => {
+      const h = harness();
+      await h.call('manager_start', { request: 'A' });
+      const target = h.running[0];
+      if (!target) throw new Error('準備に失敗');
+      target.status = 'done';
+      delete target.awaitingBackground;
+      target.turnEndReason = 'end_turn';
+      target.turnEndedAt = '2000-01-01T00:00:00.000Z';
+      target.lastReportAt = '2000-01-01T00:00:01.000Z';
+      target.updatedAt = '2000-01-01T00:00:01.000Z';
+      target.doneSince = new Date().toISOString();
+      target.runnerId = 'runner-capable';
+      h.managers.runnerHasCapability = (runnerId, capability) =>
+        runnerId === 'runner-capable' && capability === 'awaiting-background-signal';
+
       expect(await h.call('manager_list', {})).not.toContain('畳む候補');
     });
 
