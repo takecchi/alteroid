@@ -20,6 +20,13 @@ export const CODEX_PRICING: Readonly<Record<string, CodexModelPricing>> = {
     output: 50,
     long: { input: 20, cachedInput: 2, cacheWrite: 25, output: 75 },
   },
+  'gpt-6.2-sol': {
+    input: 2,
+    cachedInput: 0.1,
+    cacheWrite: 2.5,
+    output: 10,
+    long: { input: 4, cachedInput: 0.2, cacheWrite: 5, output: 15 },
+  },
   'gpt-6.1-sol': {
     input: 2,
     cachedInput: 0.1,
