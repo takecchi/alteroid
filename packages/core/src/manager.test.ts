@@ -7700,22 +7700,26 @@ describe('自動で畳む（ManagerPool.runners の pids 逼迫契機、#1394 �
       capabilities: [RUNNER_CAPABILITY_AWAITING_BACKGROUND_SIGNAL],
     });
 
+    // 実時間では待たず、書き込みが台帳の updatedAt へ着地したことで待つ
+    const rescueRefLandedAt = async (clock: number) => {
+      setClock(clock);
+      fake.rescueRef(id);
+      await expect
+        .poll(async () => (await pool.list()).find((m) => m.managerId === id)?.updatedAt, {
+          timeout: 2000,
+        })
+        .toBe(new Date(clock).toISOString());
+    };
+
     // 候補の下限（done から6時間）の少し前まで、30分ごとに退避の知らせを流す
     for (
       let clock = Date.parse(REPORT_AT) + 3_600_000;
       clock < SEVEN_HOURS_LATER;
       clock += 1_800_000
     ) {
-      setClock(clock);
-      fake.rescueRef(id);
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await rescueRefLandedAt(clock);
     }
-    setClock(SEVEN_HOURS_LATER);
-    fake.rescueRef(id);
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect((await pool.list()).find((m) => m.managerId === id)?.updatedAt).toBe(
-      new Date(SEVEN_HOURS_LATER).toISOString(),
-    );
+    await rescueRefLandedAt(SEVEN_HOURS_LATER);
 
     const overview = await pool.runners({ resources: true });
     const outcomes = overview.autoFolded as AutoFoldOutcome[];
