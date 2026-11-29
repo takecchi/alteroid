@@ -7689,8 +7689,8 @@ describe('自動で畳む（ManagerPool.runners の pids 逼迫契機、#1394 �
     await registry.stop();
   });
 
-  // 呼ぶたびに時計を6時間+1分進める: 安全弁が呼ぶ `unpushedWork()` の `#persist()` が
-  // `manager.updatedAt` を「いま」へ進めるので、進めずに2回呼ぶと経過時間が0で候補から外れるため。
+  // 呼ぶたびに時計を6時間+1分進める: 経過時間の起点は `doneSince`（`done` の間は動かない）なので、いまは進めなくても候補から外れない。
+  // 起点が `updatedAt` だった頃（安全弁が呼ぶ `unpushedWork()` の `#persist()` が起点を「いま」へ戻した）の間隔を、そのまま残している。
   const RECANDIDATE_GAP_MS = 6 * 3_600_000 + 60_000;
 
   it('done のあとも rescue_ref の書き込みが30分ごとに届き続けても、6時間を過ぎれば畳む（経過時間の起点は updatedAt ではない）', async () => {
