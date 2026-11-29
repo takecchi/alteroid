@@ -38,6 +38,17 @@ describe('マネージャーのシステムプロンプト — 委譲の指針',
     expect(prompt).not.toContain('成果は変わらない');
   });
 
+  it('画面操作・撮影・PR の確かめ方の通しを、手順の決まった検証の目安として作業者へ寄せる（命令の文体にしない）', () => {
+    const line = prompt.split('\n').find((l) => l.startsWith('- 目安:'));
+    expect(line).toBeDefined();
+    for (const example of ['画面を何度も操作して確かめる', '撮影する', 'PR 本文の確かめ方を手順どおりに通す']) {
+      expect(line).toContain(example);
+    }
+    expect(line).toContain('手順の決まった検証');
+    expect(line).toContain('結果の判定を持つ');
+    expect(line).not.toMatch(/\*\*|すること|しなければ/);
+  });
+
   it('作業者の名前と このセッションの識別子 が差し込まれる', () => {
     const other = buildManagerSystemPrompt({ managerId: 'mgr-abc', workerName: 'w2' });
     expect(other).toContain('mgr-abc');
