@@ -485,6 +485,7 @@ const SCENARIOS: Scenario[] = [
         lastReportStatus: 'running',
         lastReportAt: iso(1),
         updatedAt: iso(1),
+        doneSince: iso(1),
       }),
       mgr(6, {
         status: 'done',
@@ -492,6 +493,7 @@ const SCENARIOS: Scenario[] = [
         turnEndedAt: iso(-1500),
         lastReportAt: iso(-1400),
         updatedAt: iso(-1500),
+        doneSince: iso(-1500),
       }),
     ],
     capable: true,

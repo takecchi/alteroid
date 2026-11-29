@@ -192,6 +192,7 @@ describe('closed を受けて台帳の行へ写す（#applyClosedToJob）', () =
       {
         "createdAt": "2026-11-01T00:00:00.000Z",
         "cwd": "/work/project",
+        "doneSince": "2026-11-01T01:00:00.000Z",
         "id": "mgr-closed-apply-pin",
         "lastFailure": {
           "at": "2026-10-31T00:00:00.000Z",
@@ -406,6 +407,7 @@ describe('closed を受けて台帳の行へ写す（#applyClosedToJob）', () =
       {
         "createdAt": "2026-11-01T00:00:00.000Z",
         "cwd": "/work/project",
+        "doneSince": "2026-11-01T01:00:00.000Z",
         "id": "mgr-closed-apply-pin",
         "lease": {
           "fence": 1,
