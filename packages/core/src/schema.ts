@@ -1512,6 +1512,10 @@ export const jobSchema = z.object({
   // `status` では表さない: `done` は idle・背景待ち・完了の全部を兼ねるので、台帳の軸だけでは見分けられない。背景待ちでない報告・`closed`・`running` を書く経路で下りる
   // 上限（6 時間）を過ぎると読み手が無視する（`job-awaiting-background.ts`）。欄が無い台帳・古いデーモンの読みは「保留なし」へ倒れる（今までどおり倒す側）
   awaitingBackgroundSince: isoDateTime.optional(),
+  // `status` が `done` へ入った時刻。`done` の間は進めず、`done` 以外へ動くと消える（`manager.ts` の `#persist`）
+  // `updatedAt` では測らない: `done` のあとも `rescue_ref`・未 push の観測などの書き込みで進み、待機の長さの基準にならない。自動の畳みの「手が空いてから6時間」が永久に届かなくなる
+  // 欄が無い既存の `done` は、デプロイ後の最初の書き込みで「いま」が入る。畳みが遅れるだけで、早まることはない（安全側）
+  doneSince: isoDateTime.optional(),
   // 台帳に持つ: 背景処理の完了待ちで畳んだ報告の在庫をプロセス内にだけ置くと、配る前にデーモンが再起動（夜の反映）したとき件数も冒頭も消え、クローンに一度も届かないため（#4626）
   // 正はプロセス内の在庫（`manager.ts` の `WithheldReportMemory`）で、これはその写し。`restore()` が読み戻す。`excerpts` は配るときと同じ字数の予算の内に詰めてある
   withheldReports: z

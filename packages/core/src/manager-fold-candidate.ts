@@ -15,7 +15,8 @@ export interface ManagerFoldCandidateInput {
   readonly activityKind: ManagerActivityKind;
   // 立っていれば候補にしない（預かりの伝言が台帳に残っている）。外すと「自動で届ける」の約束が畳みで破れる。
   readonly hasHeldMessages: boolean;
-  // `turnEndedAt` ではなく `updatedAt` を渡すこと: `turnEndedAt` は `running` の委譲だけが計算されるので、`done` では古い値のままか未設定になる。`updatedAt` は `done` へ遷移した瞬間の時刻を確実に持つ。
+  // `doneSince`（`done` へ入った時刻）を渡すこと。`turnEndedAt` は `running` の委譲だけが計算されるので、`done` では古い値のままか未設定になる。
+  // `updatedAt` も渡さない: `done` のあとも `rescue_ref`・未 push の観測の書き込みで進むので、待機の長さの基準にならず6時間に永久に届かない。
   readonly lastTurnEndedAt?: string;
 }
 

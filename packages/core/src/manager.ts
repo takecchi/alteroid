@@ -437,6 +437,8 @@ export interface ManagerSummary {
   request: string;
   startedAt: string;
   updatedAt: string;
+  /** `Job.doneSince`。`done` のときだけ載り、自動の畳みの「手が空いてから」の起点になる（`updatedAt` は `done` のあとも進む）。 */
+  doneSince?: string;
   sessionId?: string;
   lastReport?: string;
   /**
@@ -6041,6 +6043,10 @@ class Pool implements ManagerPool {
     record.job.updatedAt = this.#nowIso();
     // `done` 以外へ動く書き込み（`manager_send` の `running`・`ask` の `waiting_human`・`failed` など）は背景待ちの保留を下ろす。状態を変える経路は多く、個別に下ろすと1つ漏れた経路の印だけが残るので、書き込みの1本の口に置く
     if (record.job.status !== 'done') delete record.job.awaitingBackgroundSince;
+    // `doneSince` も同じ口で: `done` へ入った最初の書き込みで付け、`done` のままの書き込みでは動かさず、`done` を出たら消す（`done`→`running`→`done` で付け直される）。
+    // 欄が無い既存の `done` は次の書き込みで「いま」が入る（畳みが遅れるだけの安全側）。
+    if (record.job.status !== 'done') delete record.job.doneSince;
+    else record.job.doneSince ??= record.job.updatedAt;
     // 生存の時刻は別のタイマーで進めず、書くついでに進める: 委譲ごとにタイマーが増え、進める条件を2箇所で判定することになる。
     // 応えているプロセスが違うなら進めない: 入れ替わった器の貸し出しが生き続け、引き取れる時刻が来ない。
     const lease = record.job.lease;

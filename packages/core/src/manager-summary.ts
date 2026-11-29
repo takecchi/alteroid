@@ -108,6 +108,7 @@ export function summaryOf(record: ManagerRecord, facts: SummaryFacts): ManagerSu
     request: job.request ?? job.summary,
     startedAt: job.createdAt,
     updatedAt: job.updatedAt,
+    ...(job.doneSince === undefined ? {} : { doneSince: job.doneSince }),
     waiting: [...record.waiting],
     ...(job.sessionId === undefined ? {} : { sessionId: job.sessionId }),
     ...(job.lastReport === undefined ? {} : { lastReport: job.lastReport }),

@@ -136,7 +136,7 @@ export class AutoFold {
             toolUseStallPending: manager.toolUseStallPending,
             waitingCount: manager.waiting.length,
           }),
-          lastTurnEndedAt: manager.updatedAt,
+          lastTurnEndedAt: manager.doneSince,
         },
         now,
       );
@@ -174,8 +174,8 @@ export class AutoFold {
    *   ではなく「直前にこの安全弁を評価したか」を表してしまい、鍵として使うと
    *   毎回「変わった」と誤判定して重複除去が機能しない**（実測: 同じ委譲へ
    *   `runners({resources:true})` を続けて2回呼ぶだけで `Job.updatedAt` が
-   *   動き、かつ経過時間の起点も一緒に動くので段⑤の候補判定自体が2回目には
-   *   落ちる——`manager.test.ts` の変異観測で見つかった）。**`lastReportAt`
+   *   動く——`manager.test.ts` の変異観測で見つかった。経過時間の起点は
+   *   `Job.doneSince`（`done` の間は動かない）なので、候補判定は落ちない）。**`lastReportAt`
    *   は `case 'report'`（本物の新しいターン）でしか書き換わらない**
    *   （書き込み箇所は `grep -Fn -- 'record.job.lastReportAt = this.#nowIso()' packages/core/src/manager.ts`）
    *   ので、この安全弁の実行そのものには汚染されない。

@@ -820,7 +820,7 @@ function describeManagerRowFoldCandidate(
           false),
       activityKind: classifyManagerActivity(managerActivityInputOf(manager)),
       hasHeldMessages: manager.heldMessages !== undefined,
-      lastTurnEndedAt: manager.updatedAt,
+      lastTurnEndedAt: manager.doneSince,
     },
     now,
   );

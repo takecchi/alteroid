@@ -645,6 +645,7 @@ export const managerSummarySchema = z.object({
   requestTruncated: z.literal(true).optional(),
   startedAt: z.string(),
   updatedAt: z.string(),
+  doneSince: jobSchema.shape.doneSince,
   sessionId: z.string().optional(),
   lastReport: z.string().optional(),
   // 一覧で `lastReport` を先頭に切ったときだけ付く（#5089）
