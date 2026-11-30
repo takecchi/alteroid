@@ -1549,7 +1549,7 @@ const archiveEntrySchema = z.object({
       '消したときの本文の素の UTF-8 バイト数。`storedBytes` とは単位が違い、置き場で' +
         '解放した量ではない——pg は TOAST 圧縮の分だけ `storedBytes` より大きく見えうる（#2074）。',
     ),
-  continuity: z.enum(['first', 'continues', 'diverged', 'unknown']).optional(),
+  continuity: z.enum(['first', 'continues', 'diverged', 'unknown', 'reseeded']).optional(),
 });
 
 export const archiveListResponseSchema = z.object({ entries: z.array(archiveEntrySchema) });
@@ -1567,6 +1567,7 @@ const archiveSessionSummarySchema = z.object({
     continues: z.number().int(),
     diverged: z.number().int(),
     unknown: z.number().int(),
+    reseeded: z.number().int(),
     absent: z.number().int(),
   }),
 });

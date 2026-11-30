@@ -344,6 +344,36 @@ describe('selectArchiveRemovalTargets', () => {
   });
 });
 
+describe('selectArchiveRemovalTargets — reseeded は continues として扱わない', () => {
+  it('前の器の最後の退避（continues の連なりの末尾）は、後ろに reseeded が在っても消されない', () => {
+    const rows = [
+      entry({ id: 'a1', sessionId: 's1', minute: 0, continuity: 'first' }),
+      entry({ id: 'a2', sessionId: 's1', minute: 1, continuity: 'continues' }),
+      entry({ id: 'a3', sessionId: 's1', minute: 2, continuity: 'continues' }),
+      entry({ id: 'a4', sessionId: 's1', minute: 3, continuity: 'reseeded' }),
+    ];
+    const selection = selectArchiveRemovalTargets(rows, { minStoredBytes: 0 });
+    // a4 は最新行、a3（前の器の最後）は reseeded に覆われない、a1・a2 は連なりの中で覆われる
+    expect(selection.targets.map((t) => t.id).sort()).toEqual(['a1', 'a2']);
+    expect(selection.skipped.newest).toBe(1);
+    expect(selection.skipped.notContained).toBe(1);
+    assertInvariant(selection);
+  });
+
+  it('reseeded の後に continues が続けば、reseeded の行は覆われて消せる', () => {
+    const rows = [
+      entry({ id: 'a1', sessionId: 's1', minute: 0, continuity: 'first' }),
+      entry({ id: 'a2', sessionId: 's1', minute: 1, continuity: 'reseeded' }),
+      entry({ id: 'a3', sessionId: 's1', minute: 2, continuity: 'continues' }),
+    ];
+    const selection = selectArchiveRemovalTargets(rows, { minStoredBytes: 0 });
+    expect(selection.targets.map((t) => t.id)).toEqual(['a2']);
+    // a1 は reseeded に覆われない
+    expect(selection.skipped.notContained).toBe(1);
+    assertInvariant(selection);
+  });
+});
+
 describe('selectArchiveRemovalTargets — 同じミリ秒に積んだ行の順（#908 の漏れ）', () => {
   it('同じミリ秒の2本のうち、後から積んだ方（枝番2）を最新行として残す', () => {
     const sessionId = 'sess-tie';

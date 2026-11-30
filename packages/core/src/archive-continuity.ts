@@ -2,7 +2,27 @@ import { createHash } from 'node:crypto';
 
 import type { ArchiveContinuityTally } from './store.js';
 
-export type ArchiveContinuity = 'first' | 'continues' | 'diverged' | 'unknown';
+/**
+ * `reseeded`: 前と先頭は合わないが、この器が resume の材料として自分で置いた jsonl（`reseed` の指紋）から始まっている。
+ * PG から置き直した生ログは前の器の退避とバイト単位で一致しない（jsonb がキーの順を保たず、画像と秘密を伏せて積むため）ので、
+ * 置き直しから始まる退避を `diverged`（誤報）にしない。
+ */
+export type ArchiveContinuity = 'first' | 'continues' | 'diverged' | 'unknown' | 'reseeded';
+
+/** 器が resume の材料として置いた jsonl 本文の指紋。`chars` は UTF-16 コード単位、`md5` は utf8 の md5。 */
+export interface ArchiveReseedFingerprint {
+  readonly chars: number;
+  readonly md5: string;
+}
+
+export interface ArchiveWriteOptions {
+  readonly reseed?: ArchiveReseedFingerprint;
+}
+
+type ArchiveContinuityVerdict = {
+  readonly continuity: ArchiveContinuity;
+  readonly comparedTo?: string;
+};
 
 interface ArchiveBodyFingerprint {
   // pg の `length()`（コードポイント数）と混ぜない: ここは UTF-16 コード単位で数えているため
@@ -22,7 +42,8 @@ export function classifyArchiveContinuity(
     | null
     | undefined,
   body: string,
-): { readonly continuity: ArchiveContinuity; readonly comparedTo?: string } {
+  options?: ArchiveWriteOptions,
+): ArchiveContinuityVerdict {
   if (previous === null || previous === undefined) {
     return { continuity: 'first' };
   }
@@ -35,9 +56,16 @@ export function classifyArchiveContinuity(
     return { continuity: 'unknown', comparedTo: previous.id };
   }
   const prefixMd5 = md5Hex(body.slice(0, previous.bodyChars));
-  return prefixMd5 === previous.bodyMd5
-    ? { continuity: 'continues', comparedTo: previous.id }
-    : { continuity: 'diverged', comparedTo: previous.id };
+  if (prefixMd5 === previous.bodyMd5) return { continuity: 'continues', comparedTo: previous.id };
+  const reseed = options?.reseed;
+  if (
+    reseed !== undefined &&
+    body.length >= reseed.chars &&
+    md5Hex(body.slice(0, reseed.chars)) === reseed.md5
+  ) {
+    return { continuity: 'reseeded', comparedTo: previous.id };
+  }
+  return { continuity: 'diverged', comparedTo: previous.id };
 }
 
 function md5Hex(text: string): string {
@@ -88,7 +116,8 @@ export async function fingerprintArchiveBodyYielding(
 export async function classifyArchiveContinuityYielding(
   previous: Parameters<typeof classifyArchiveContinuity>[0],
   body: string,
-): Promise<ReturnType<typeof classifyArchiveContinuity>> {
+  options?: ArchiveWriteOptions,
+): Promise<ArchiveContinuityVerdict> {
   if (
     previous === null ||
     previous === undefined ||
@@ -100,12 +129,20 @@ export async function classifyArchiveContinuityYielding(
     return classifyArchiveContinuity(previous, body);
   }
   const prefixMd5 = await md5HexYielding(body, Math.min(previous.bodyChars, body.length));
-  return prefixMd5 === previous.bodyMd5
-    ? { continuity: 'continues', comparedTo: previous.id }
-    : { continuity: 'diverged', comparedTo: previous.id };
+  if (prefixMd5 === previous.bodyMd5) return { continuity: 'continues', comparedTo: previous.id };
+  const reseed = options?.reseed;
+  // 本文が `reseed.chars` より短ければ一致としない（短い本文の md5 が偶然合うことは無いが、明示する）
+  if (
+    reseed !== undefined &&
+    body.length >= reseed.chars &&
+    (await md5HexYielding(body, reseed.chars)) === reseed.md5
+  ) {
+    return { continuity: 'reseeded', comparedTo: previous.id };
+  }
+  return { continuity: 'diverged', comparedTo: previous.id };
 }
 
-// 'first' / 'continues' を記録しない: 毎回1行ずつ日誌へ積むとノイズにしかならないため
+// 'first' / 'continues' / 'reseeded' を記録しない: 毎回1行ずつ日誌へ積むとノイズにしかならず、'reseeded' は誤報ではなく想定した置き直しのため
 export function describeArchiveContinuityForJournal(params: {
   readonly caller: string;
   readonly sessionId: string;
@@ -125,7 +162,7 @@ export function describeArchiveContinuityForJournal(params: {
 export function tallyArchiveContinuity(
   continuities: ReadonlyArray<ArchiveContinuity | undefined>,
 ): ArchiveContinuityTally {
-  const tally = { first: 0, continues: 0, diverged: 0, unknown: 0, absent: 0 };
+  const tally = { first: 0, continues: 0, diverged: 0, unknown: 0, reseeded: 0, absent: 0 };
   for (const continuity of continuities) {
     if (continuity === undefined) {
       tally.absent += 1;

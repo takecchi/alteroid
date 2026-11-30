@@ -207,6 +207,7 @@ import {
 import { outwardCommandsIn } from './outward-commands.js';
 import {
   chownTreeSync,
+  fingerprintSeedJsonl,
   parseTranscriptEntries,
   placePeersInCodexHome,
   placeResumeMaterialAsChild,
@@ -2769,6 +2770,8 @@ class RunnerSession {
   // 置き直しを1本ずつ流す: `applyFlagSettings` は一覧を丸ごと置き換えるので、追い越すと古い一覧が後から勝つため
   #sessionAllowRulesPush: Promise<unknown> = Promise.resolve();
   readonly #resumeState = new RunnerResumeState();
+  /** 主の resume の材料を自分で置いた回の jsonl 本文の指紋。退避の出来事に添える（`#shipArchive`）。 */
+  #seedFingerprint: { chars: number; md5: string } | undefined;
   #tokenFingerprint: string | undefined;
   readonly #nonWorkerTaskIds = new Set<string>();
   // `task_notification` に tool_use_id を載せない古い CLI のために、`task_started` で見た対応を覚える（#4996）
@@ -3869,6 +3872,8 @@ class RunnerSession {
               writer,
             );
             this.#noteSubagentPlacement(configDir, placed);
+            if (placed.seedFingerprint !== undefined)
+              this.#seedFingerprint = placed.seedFingerprint;
             return null;
           } catch (error) {
             this.#note(
@@ -3876,6 +3881,8 @@ class RunnerSession {
             );
           }
         }
+        // SDK が同じ形で書くかは確かめていない: 合わなければデーモンの照合で `diverged` に落ちるだけ
+        this.#seedFingerprint = fingerprintSeedJsonl(seed);
         return seed;
       },
     };
@@ -5923,7 +5930,13 @@ class RunnerSession {
     if (result.body.length === 0) return;
     // 本文を SSE の1行で運ばない（#4485）: 数十 MB の行を受け取って解析する間、デーモンのループが塞がるため
     const ref = this.#stashArchive(result.body);
-    this.#emit({ type: 'archive', managerId: this.#id, ref });
+    // 材料を自分で置いた回だけ指紋を添える（`'present'` の回は持たない）
+    this.#emit({
+      type: 'archive',
+      managerId: this.#id,
+      ref,
+      ...(this.#seedFingerprint === undefined ? {} : { reseed: this.#seedFingerprint }),
+    });
   }
 
   // `withdrawn: true` を渡すのはここだけ: 直後の `query.close()` で答えが CLI に一度も届かないため（`answer()` は `close()` を伴わず届く）

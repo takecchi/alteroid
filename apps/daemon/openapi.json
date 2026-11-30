@@ -34788,7 +34788,7 @@
                           },
                           "continuity": {
                             "type": "string",
-                            "enum": ["first", "continues", "diverged", "unknown"]
+                            "enum": ["first", "continues", "diverged", "unknown", "reseeded"]
                           }
                         },
                         "required": ["id", "sessionId", "at", "storedBytes"],
@@ -34871,13 +34871,25 @@
                                 "minimum": -9007199254740991,
                                 "maximum": 9007199254740991
                               },
+                              "reseeded": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
                               "absent": {
                                 "type": "integer",
                                 "minimum": -9007199254740991,
                                 "maximum": 9007199254740991
                               }
                             },
-                            "required": ["first", "continues", "diverged", "unknown", "absent"],
+                            "required": [
+                              "first",
+                              "continues",
+                              "diverged",
+                              "unknown",
+                              "reseeded",
+                              "absent"
+                            ],
                             "additionalProperties": false
                           }
                         },

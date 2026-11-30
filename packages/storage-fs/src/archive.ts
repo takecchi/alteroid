@@ -19,6 +19,7 @@ import {
   tailByCodePoints,
   tallyArchiveContinuity,
   type ArchiveContinuity,
+  type ArchiveWriteOptions,
   type ArchiveEntry,
   type ArchiveRead,
   type ArchiveRemoval,
@@ -46,7 +47,11 @@ export class FsTranscriptArchive implements TranscriptArchive {
     this.#dir = dir;
   }
 
-  async archive(sessionId: string, transcript: string): Promise<ArchiveWrite> {
+  async archive(
+    sessionId: string,
+    transcript: string,
+    options?: ArchiveWriteOptions,
+  ): Promise<ArchiveWrite> {
     assertArchivableSessionId(sessionId);
     // `sessionId` ごとの `withPathLock` で直列化する: 並行 `archive()` が同じ「直前」を見て同じ判定を出すため
     return withPathLock(this.#sessionLockPath(sessionId), async () => {
@@ -56,7 +61,7 @@ export class FsTranscriptArchive implements TranscriptArchive {
       const at = new Date();
       const previous = await this.#findPreviousArchiveForSession(sessionId);
       const fingerprint = fingerprintArchiveBody(transcript);
-      const { continuity, comparedTo } = classifyArchiveContinuity(previous, transcript);
+      const { continuity, comparedTo } = classifyArchiveContinuity(previous, transcript, options);
       const base = archiveIdBase(sessionId, at);
       // 指紋と連続性は生の本文で取る: pg と同じにするため
       const name = await this.#writeBodyExclusively(base, stripNul(transcript));

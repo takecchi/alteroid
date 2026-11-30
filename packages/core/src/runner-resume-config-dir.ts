@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { lchownSync, lstatSync, readdirSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -81,6 +82,29 @@ function planSeedFile(
 /** 1件ずつ JSON にして改行を付けた片の並び（つなげると SDK と同じ jsonl）。`join` しない理由は {@link PlannedFile} の `body`。 */
 function jsonlLines(entries: readonly unknown[]): string[] {
   return entries.map((entry) => `${JSON.stringify(entry)}\n`);
+}
+
+/**
+ * 置いた jsonl 本文の指紋（`chars` は UTF-16 コード単位の長さ、`md5` は utf8 の md5）。
+ * 片ごとに md5 を更新して長さを足す: 1本の文字列に `join` すると、4 億字を超えうる本文が文字列の上限に当たるため（#6880 と同じ理由）。
+ * デーモンは退避の本文の先頭 `chars` 字の md5 とこれを突き合わせ、置き直しから始まる退避を `diverged` にしない（`archive-continuity.ts`）。
+ */
+export function fingerprintJsonlPieces(pieces: readonly string[]): {
+  chars: number;
+  md5: string;
+} {
+  const hash = createHash('md5');
+  let chars = 0;
+  for (const piece of pieces) {
+    hash.update(piece, 'utf8');
+    chars += piece.length;
+  }
+  return { chars, md5: hash.digest('hex') };
+}
+
+/** SDK の一時ディレクトリへ落とす回（`load()` が材料を返す）用: 置くはずの jsonl 本文の指紋。 */
+export function fingerprintSeedJsonl(entries: readonly unknown[]): { chars: number; md5: string } {
+  return fingerprintJsonlPieces(jsonlLines(entries));
 }
 
 function outcomeToPlaced(outcome: FileWriteOutcome | undefined): 'placed' | 'present' {
@@ -224,6 +248,8 @@ export async function placeResumeMaterialAsChild(
   writer: ChildFileWriter,
 ): Promise<{
   seed: 'placed' | 'present';
+  /** 主の jsonl を置いた回（`seed` が `'placed'`）だけ。置いた本文の指紋。 */
+  seedFingerprint?: { chars: number; md5: string };
   subagents: { placed: number; rejected: string[] };
   subagentFailure?: string;
 }> {
@@ -243,6 +269,7 @@ export async function placeResumeMaterialAsChild(
   });
   return {
     seed: seedResult,
+    ...(seedResult === 'placed' ? { seedFingerprint: fingerprintJsonlPieces(seedFile.body) } : {}),
     subagents: { placed, rejected: planned.rejected },
     ...(failedCodes.size === 0
       ? {}

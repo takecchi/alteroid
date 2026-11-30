@@ -152,7 +152,12 @@ export class ArchiveReceiver {
       return;
     }
     try {
-      const write = await this.#ports.stores.archive.archive(event.managerId, body);
+      // `reseed`: 器が resume の材料を自分で置いた回の指紋。置き直しから始まる退避を `diverged`（誤報）にしないための照合に使う
+      const write = await this.#ports.stores.archive.archive(
+        event.managerId,
+        body,
+        event.reseed === undefined ? undefined : { reseed: event.reseed },
+      );
       record.job.archiveIds = [...(record.job.archiveIds ?? []), write.id];
       settleStored?.(true);
       await this.#ports.persist(record);

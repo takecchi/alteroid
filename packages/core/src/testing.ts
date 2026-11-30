@@ -831,7 +831,7 @@ export function createMemoryStores(): Stores {
 
   const archive: TranscriptArchive = {
     /** 「直前を引く → 判定する → 書く」のあいだに `await` を挟まない: 排他の仕組みは無く、同期の区間だから並行 `archive()` が同じ「直前」を見ない。 */
-    async archive(sessionId, transcript): Promise<ArchiveWrite> {
+    async archive(sessionId, transcript, options): Promise<ArchiveWrite> {
       assertArchivableSessionId(sessionId);
       // id は `archiveIdBranch` が解析できる形（枝番は空いている最小の番号）にする: `${sessionId}-id-${n}` だと同着が字面で決まり `id-10 < id-9` になる。
       const at = new Date().toISOString();
@@ -840,7 +840,7 @@ export function createMemoryStores(): Stores {
       for (let attempt = 2; archives.has(id); attempt += 1) id = `${base}-${attempt}.jsonl`;
       const previous = findPreviousArchiveForSession(sessionId);
       const fingerprint = fingerprintArchiveBody(transcript);
-      const { continuity, comparedTo } = classifyArchiveContinuity(previous, transcript);
+      const { continuity, comparedTo } = classifyArchiveContinuity(previous, transcript, options);
       // 本文の NUL は落とすが、指紋と連続性は生の本文で取る（pg と同じ）。
       archives.set(id, stripNul(transcript));
       archiveMeta.set(id, {

@@ -1172,6 +1172,12 @@ export const runnerEventSchema = z.discriminatedUnion('type', [
     id: z.string().min(1).optional(),
     body: z.string().optional(),
     ref: z.object({ id: z.string().min(1), chars: z.number().int().nonnegative() }).optional(),
+    /**
+     * この器が resume の材料として自分で置いた jsonl 本文の指紋（`chars`: UTF-16 コード単位の長さ、`md5`: utf8 の md5）。置いた回だけ載る。
+     * デーモンは、前の退避と先頭が合わなくても本文がこの指紋の材料で始まれば `reseeded` と判定し、`diverged`（誤報）にしない。
+     * 小さい値なので出来事に載せ、本文の側には混ぜない。古いデーモンの `z.object` は知らない欄を捨てるだけなので、載せても読める。
+     */
+    reseed: z.object({ chars: z.number().int().nonnegative(), md5: z.string().min(1) }).optional(),
   }),
   z.object({
     type: z.literal('closed'),

@@ -106,6 +106,7 @@ export function selectArchiveRemovalTargets(
       coveredById.set(row.id, coveredBySurvivor);
       // removedAt を見る: tombstone 済みの行は本文が読めず、証明の錨にならないため
       // undefined（門より前の行）を 'continues' に倒さない: 前方一致が確認できていないため
+      // 'reseeded' を 'continues' として扱わない: 置き直しの本文は前の行を含まない（PG から置き直した形は前の器の退避とバイトが一致しない）ので、前の行を覆うと言えず、畳めば読めるものが減る
       if (row.continuity === 'continues') {
         coveredBySurvivor = coveredBySurvivor || row.removedAt === undefined;
       } else {

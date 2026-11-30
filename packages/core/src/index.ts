@@ -317,6 +317,8 @@ export {
   fingerprintArchiveBodyYielding,
   tallyArchiveContinuity,
   type ArchiveContinuity,
+  type ArchiveReseedFingerprint,
+  type ArchiveWriteOptions,
 } from './archive-continuity.js';
 /** 同じミリ秒に積んだ行の tie-break に `id` の字面順を使わない: PostgreSQL の collation に依存し、3本以上積むと1本目を直前だと誤認する。 */
 export {

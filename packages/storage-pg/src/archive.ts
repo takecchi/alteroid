@@ -8,6 +8,7 @@ import {
   compareArchiveEntriesNewestFirst,
   fingerprintArchiveBodyYielding,
   type ArchiveContinuity,
+  type ArchiveWriteOptions,
   type ArchiveEntry,
   type ArchiveRead,
   type ArchiveRemoval,
@@ -39,7 +40,11 @@ export class PgTranscriptArchive implements TranscriptArchive {
   // トランザクションに閉じるだけにしない: READ COMMITTED では並行する `archive()` が同じ「直前」を読んで同じ判定を出し、`continuity` が欺かれて他に残っていない本文が削除対象になるため。`sessionId` ごとの advisory lock で直列化する。
   // 「直前」の tie-break を SQL の `desc(archive.id)` に任せない: 照合順に依存し、`id` の字面順は積んだ順と一致しないため。
   // `onConflictDoUpdate` にしない: 同じミリ秒の2回目が黙って上書きされ、生ログが1本消えるため。
-  async archive(sessionId: string, transcript: string): Promise<ArchiveWrite> {
+  async archive(
+    sessionId: string,
+    transcript: string,
+    options?: ArchiveWriteOptions,
+  ): Promise<ArchiveWrite> {
     assertArchivableSessionId(sessionId);
     const body = stripNulls(transcript);
     // 割って計算する（#4485）: 数十 MB の生ログの md5 を一度に取ると、デーモンのループを 150ms 前後ずつ塞ぐため。値は同期版と同じ
@@ -72,6 +77,7 @@ export class PgTranscriptArchive implements TranscriptArchive {
       const { continuity, comparedTo } = await classifyArchiveContinuityYielding(
         previous,
         transcript,
+        options,
       );
       for (let attempt = 1; attempt <= MAX_ARCHIVE_ID_ATTEMPTS; attempt += 1) {
         const id = archiveIdCandidate(base, attempt);
@@ -140,6 +146,7 @@ export class PgTranscriptArchive implements TranscriptArchive {
         continuityContinues: sql<number>`count(*) filter (where ${archive.continuity} = 'continues')::int`,
         continuityDiverged: sql<number>`count(*) filter (where ${archive.continuity} = 'diverged')::int`,
         continuityUnknown: sql<number>`count(*) filter (where ${archive.continuity} = 'unknown')::int`,
+        continuityReseeded: sql<number>`count(*) filter (where ${archive.continuity} = 'reseeded')::int`,
         continuityAbsent: sql<number>`count(*) filter (where ${archive.continuity} is null)::int`,
       })
       .from(archive)
@@ -157,6 +164,7 @@ export class PgTranscriptArchive implements TranscriptArchive {
         continues: row.continuityContinues,
         diverged: row.continuityDiverged,
         unknown: row.continuityUnknown,
+        reseeded: row.continuityReseeded,
         absent: row.continuityAbsent,
       },
     }));

@@ -78,6 +78,7 @@ const CONTINUITY_LABELS = {
   continues: '前回の続き',
   diverged: '前回と内容が異なる',
   unknown: '前回との関係は不明',
+  reseeded: '置き直した会話の続き',
 } satisfies Record<NonNullable<ArchiveEntry['continuity']>, string>;
 
 function continuityLabel(value: string): string {

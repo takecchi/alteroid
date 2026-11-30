@@ -17,8 +17,13 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   };
 });
 
-const { placeSeedInConfigDir, placeSubagentsInConfigDir, safeSubagentSubpath } =
-  await import('./runner-resume-config-dir.js');
+const {
+  fingerprintJsonlPieces,
+  placeResumeMaterialAsChild,
+  placeSeedInConfigDir,
+  placeSubagentsInConfigDir,
+  safeSubagentSubpath,
+} = await import('./runner-resume-config-dir.js');
 const { childFileWriter } = await import('./runner-child-fs.js');
 const { sameUidSpawn } = await import('./runner-child-fs.test-support.js');
 
@@ -59,6 +64,35 @@ describe('途中の段が symlink なら書かずに断る', () => {
 
     await expect(placeSeedInConfigDir(configDir, KEY, LINES)).rejects.toThrow('symlink');
     expect(await readdir(outside)).toEqual([]);
+  });
+});
+
+describe('placeResumeMaterialAsChild: 置いた主の jsonl の指紋', () => {
+  it('置いた回（placed）だけ、ファイルの中身の chars・md5 と一致する指紋を返し、既に在った回（present）は返さない', async () => {
+    const writer = childFileWriter(sameUidSpawn, process.env);
+    const placed = await placeResumeMaterialAsChild(configDir, KEY, LINES, [], writer);
+    const content = await readFile(
+      join(configDir, 'projects', KEY.projectKey, `${KEY.sessionId}.jsonl`),
+      'utf8',
+    );
+    expect(placed.seed).toBe('placed');
+    expect(placed.seedFingerprint).toEqual({
+      chars: content.length,
+      md5: (await import('node:crypto')).createHash('md5').update(content, 'utf8').digest('hex'),
+    });
+
+    const again = await placeResumeMaterialAsChild(configDir, KEY, LINES, [], writer);
+    expect(again.seed).toBe('present');
+    expect(again.seedFingerprint).toBeUndefined();
+  });
+
+  it('片ごとに更新した指紋は、つなげた1本の文字列の指紋と同じ（サロゲートペアを含む）', async () => {
+    const pieces = ['{"a":"😀"}\n', '{"b":"あ"}\n', '{"c":1}\n'];
+    const joined = pieces.join('');
+    expect(fingerprintJsonlPieces(pieces)).toEqual({
+      chars: joined.length,
+      md5: (await import('node:crypto')).createHash('md5').update(joined, 'utf8').digest('hex'),
+    });
   });
 });
 

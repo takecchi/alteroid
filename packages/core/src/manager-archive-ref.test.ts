@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { fingerprintArchiveBody } from './archive-continuity.js';
 import { setStderrSinkForTesting } from './dropped-record.js';
 import { createManagerPool, type ManagerPool } from './manager.js';
 import {
@@ -205,6 +206,60 @@ describe('参照で届いた退避は、runner へ取りに行って置き場へ
     const [archiveId] = await archiveIdsOf(stores);
     expect(await stores.archive.read(archiveId!)).toEqual({ kind: 'body', body: '古い形の本文' });
     expect(fake.fetches).toEqual([]);
+  });
+});
+
+describe('置き直した resume の材料から始まる退避は、reseed の指紋で reseeded と判定する（diverged の誤報にしない）', () => {
+  const SEED = '{"b":2,"a":1}\n';
+  const seedPrint = fingerprintArchiveBody(SEED);
+  const reseed = { chars: seedPrint.bodyChars, md5: seedPrint.bodyMd5 };
+
+  async function failureRows(stores: Stores): Promise<string[]> {
+    const entries = await stores.journal.list({ types: ['exchange'] });
+    return entries
+      .filter((entry) => entry.type === 'exchange' && entry.text.includes('continuity='))
+      .map((entry) => (entry.type === 'exchange' ? entry.text : ''));
+  }
+
+  async function archiveContinuities(stores: Stores): Promise<(string | undefined)[]> {
+    const entries = await stores.archive.list();
+    return entries.map((entry) => entry.continuity).sort();
+  }
+
+  it('reseed が在り、本文がその材料で始まれば reseeded。障害の通知は出ない', async () => {
+    const { stores, fake } = await setup(new Map());
+    await stores.archive.archive(job.id, '{"a":1,"b":2}\n');
+    fake.emit({ type: 'archive', managerId: job.id, body: `${SEED}{"next":1}\n`, reseed });
+
+    await vi.waitFor(async () => expect(await archiveIdsOf(stores)).toHaveLength(1));
+    expect(await archiveContinuities(stores)).toEqual(['first', 'reseeded']);
+    expect(await failureRows(stores)).toEqual([]);
+  });
+
+  it('reseed が無く前と合わなければ diverged で、障害の通知が出る（本当の食い違いは残す）', async () => {
+    const { stores, fake } = await setup(new Map());
+    await stores.archive.archive(job.id, '{"a":1,"b":2}\n');
+    fake.emit({ type: 'archive', managerId: job.id, body: `${SEED}{"next":1}\n` });
+
+    await vi.waitFor(async () =>
+      expect((await failureRows(stores)).some((row) => row.includes('continuity=diverged'))).toBe(
+        true,
+      ),
+    );
+    expect(await archiveContinuities(stores)).toEqual(['diverged', 'first']);
+  });
+
+  it('reseed は在るが本文がその材料で始まらなければ diverged で、通知が出る', async () => {
+    const { stores, fake } = await setup(new Map());
+    await stores.archive.archive(job.id, '{"a":1,"b":2}\n');
+    fake.emit({ type: 'archive', managerId: job.id, body: '{"other":true}\n', reseed });
+
+    await vi.waitFor(async () =>
+      expect((await failureRows(stores)).some((row) => row.includes('continuity=diverged'))).toBe(
+        true,
+      ),
+    );
+    expect(await archiveContinuities(stores)).toEqual(['diverged', 'first']);
   });
 });
 

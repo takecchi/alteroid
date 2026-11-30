@@ -1,3 +1,4 @@
+import { fingerprintArchiveBody } from './archive-continuity.js';
 import { selectArchiveRemovalTargets } from './archive-prune.js';
 import { InvalidArchiveSessionIdError } from './archive-session-id.js';
 import type { TranscriptArchive } from './store.js';
@@ -309,6 +310,41 @@ export async function verifyTranscriptArchiveContract(
     });
   }
 
+  // 置き直し: 前と先頭が合わなくても、器が置いた材料（`reseed` の指紋）で始まる本文は `reseeded`（`diverged` の誤報にしない）
+  const reseedSessionId = 'archive-contract-reseeded';
+  const reseedPrevious = await archive.archive(reseedSessionId, 'OLD-A\nOLD-B\n');
+  const reseedMaterial = 'SEED-X\nSEED-Y\n';
+  const reseedPrint = fingerprintArchiveBody(reseedMaterial);
+  const reseedOptions = { reseed: { chars: reseedPrint.bodyChars, md5: reseedPrint.bodyMd5 } };
+  await tick();
+  const reseedWrite = await archive.archive(
+    reseedSessionId,
+    `${reseedMaterial}NEW\n`,
+    reseedOptions,
+  );
+  if (reseedWrite.continuity !== 'reseeded' || reseedWrite.comparedTo !== reseedPrevious.id) {
+    fail('前と合わないが指紋の材料で始まる本文はreseeded（comparedToは前のid）', {
+      reseedPrevious,
+      reseedWrite,
+    });
+  }
+  await tick();
+  const reseedMismatch = await archive.archive(reseedSessionId, 'NOT-THE-SEED\n', reseedOptions);
+  if (reseedMismatch.continuity !== 'diverged') {
+    fail(
+      'reseedを渡しても本文がその材料で始まらなければdiverged（置き直しの名目で素通りさせない）',
+      {
+        reseedWrite,
+        reseedMismatch,
+      },
+    );
+  }
+  await tick();
+  const reseedPlainMismatch = await archive.archive(reseedSessionId, 'ANOTHER\n');
+  if (reseedPlainMismatch.continuity !== 'diverged') {
+    fail('reseedが無く前と合わない本文はdiverged', { reseedMismatch, reseedPlainMismatch });
+  }
+
   const fingerprintlessSessionId = 'archive-contract-fingerprintless';
   const fingerprintlessId = await deps.seedFingerprintlessRow(fingerprintlessSessionId, 'LEGACY\n');
   await tick();
@@ -459,14 +495,42 @@ export async function verifyTranscriptArchiveContract(
       summary.continuity.continues +
       summary.continuity.diverged +
       summary.continuity.unknown +
+      summary.continuity.reseeded +
       summary.continuity.absent;
     if (total !== summary.rows) {
-      fail('sessions().continuityの5値の和はrowsと一致する（不変条件）', summary);
+      fail('sessions().continuityの6値の和はrowsと一致する（不変条件）', summary);
     }
   }
 
+  const reseedSummary = allSessionSummaries.find((s) => s.sessionId === reseedSessionId);
+  if (
+    reseedSummary === undefined ||
+    reseedSummary.continuity.reseeded !== 1 ||
+    reseedSummary.continuity.first !== 1 ||
+    reseedSummary.continuity.diverged !== 2 ||
+    reseedSummary.rows !== 4
+  ) {
+    fail(
+      'reseededは保存されて、sessions()のreseededに数えられる（continuesにもdivergedにも畳まない）',
+      {
+        summary: reseedSummary,
+      },
+    );
+  }
+  const reseedEntry = (await archive.list()).find((entry) => entry.id === reseedWrite.id);
+  if (reseedEntry?.continuity !== 'reseeded') {
+    fail('list()はreseededをそのまま返す', { reseedWrite, reseedEntry });
+  }
+
   const continuityWrites = [write1, write2, write3, write4, continuityAfterOther, continuityChain];
-  const expectedContinuityTally = { first: 0, continues: 0, diverged: 0, unknown: 0, absent: 0 };
+  const expectedContinuityTally = {
+    first: 0,
+    continues: 0,
+    diverged: 0,
+    unknown: 0,
+    reseeded: 0,
+    absent: 0,
+  };
   for (const write of continuityWrites) {
     expectedContinuityTally[write.continuity] += 1;
   }
@@ -479,6 +543,7 @@ export async function verifyTranscriptArchiveContract(
     continuitySummary.continuity.continues !== expectedContinuityTally.continues ||
     continuitySummary.continuity.diverged !== expectedContinuityTally.diverged ||
     continuitySummary.continuity.unknown !== expectedContinuityTally.unknown ||
+    continuitySummary.continuity.reseeded !== expectedContinuityTally.reseeded ||
     continuitySummary.continuity.absent !== expectedContinuityTally.absent
   ) {
     fail('sessions().continuityはarchive()が返したcontinuityの積み上げと一致する', {

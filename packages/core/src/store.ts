@@ -1,6 +1,6 @@
 import type { SessionStore } from '@anthropic-ai/claude-agent-sdk';
 
-import type { ArchiveContinuity } from './archive-continuity.js';
+import type { ArchiveContinuity, ArchiveWriteOptions } from './archive-continuity.js';
 import type { AttachmentStore } from './attachment.js';
 import { sha256Hex, type AuthStore } from './auth.js';
 import type { CodexChatgptAuthStore } from './codex-chatgpt-auth.js';
@@ -1241,13 +1241,17 @@ export interface ArchiveWrite {
  * `absent` は行自体が門より前に積まれた（確かめる機会自体が無かった）。1つへ畳むと確かめていないことを確かめた側へ寄せてしまう
  * （`archive-continuity.ts` の「`'unknown'` を `'continues'` に倒さない」と同じ種類の誤り）。
  *
- * 不変条件: `first + continues + diverged + unknown + absent === rows`（`verifyTranscriptArchiveContract()` が全 `sessionId` について測る）。
+ * `reseeded` を `continues` に畳まない: 前と先頭が合わないが、器が resume の材料を置き直した（前の退避を含まない）ことが分かっている行で、
+ * 前の行を覆うとは言えない（`archive-prune.ts`）。`diverged` にも畳まない: こちらは置き直しではないのに食い違った本当の異常。
+ *
+ * 不変条件: `first + continues + diverged + unknown + reseeded + absent === rows`（`verifyTranscriptArchiveContract()` が全 `sessionId` について測る）。
  */
 export interface ArchiveContinuityTally {
   readonly first: number;
   readonly continues: number;
   readonly diverged: number;
   readonly unknown: number;
+  readonly reseeded: number;
   readonly absent: number;
 }
 
@@ -1282,7 +1286,11 @@ export interface TranscriptArchive {
    * NUL: `sessionId` の NUL は `InvalidArchiveSessionIdError` で断る。`transcript`（本文）の NUL は落として残す（3実装とも。指紋と連続性は落とす前の本文で取る）。
    * 読むだけの口（`read`・`readTail`・`remove`）は NUL を含む id でも断らず `missing` を返す。
    */
-  archive(sessionId: string, transcript: string): Promise<ArchiveWrite>;
+  archive(
+    sessionId: string,
+    transcript: string,
+    options?: ArchiveWriteOptions,
+  ): Promise<ArchiveWrite>;
   /** 新しい順。 */
   list(): Promise<ArchiveEntry[]>;
   /**

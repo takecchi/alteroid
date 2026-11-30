@@ -51,6 +51,7 @@ describe('TranscriptArchive（インメモリ実装）固有の細部', () => {
       continues: 1,
       diverged: 1,
       unknown: 1,
+      reseeded: 0,
       absent: 1,
     });
   });
