@@ -8,6 +8,7 @@ import { isManagerOutcomeUnobserved } from './digest.js';
 import { denialActorTag, describeDenialFollowUp } from './denial-format.js';
 import { HELD_MESSAGE_TTL_MS } from './held-messages.js';
 import { type ManagerSummary } from './manager.js';
+import { detachedProcessesWhileDoneOf } from './manager-detached-processes.js';
 import { MANAGER_SILENT_TURN_MS } from './manager-silent-turn.js';
 import type { ManagerDenial } from './denial-key.js';
 import {
@@ -191,6 +192,21 @@ export function describeSilentTurn(manager: ManagerSummary): string | null {
   return (
     `${head}止まり方（担当の固まり・器だけの消失・知らせの欠落など）はここからは言えない。` +
     '自動では起こし直さない —— manager_report で生ログを確かめてから、打つ手を決めること。'
+  );
+}
+
+/**
+ * done のまま切り離したプロセスを残している委譲の注記（#6886）。起こし直さない: 担当が意図して残したもの（開発用サーバーなど）と
+ * 区別できず、続きを促すかはクローンが報告を読んで決めるため。
+ */
+export function describeDetachedProcesses(manager: ManagerSummary): string | null {
+  const count = detachedProcessesWhileDoneOf(manager);
+  if (count === undefined) return null;
+  return (
+    `⚠ 切り離したプロセスが残っている: done だが、担当の CLI の木の外へ切り離された生きたプロセスが ${count} 本ある` +
+    '（`&`・`nohup`・`setsid` で起こした試験・ビルド・サーバーなど）。背景処理の一覧に載らないので、終わっても担当は起こされない。' +
+    '意図して残したもの（開発用サーバーなど）とは見分けられない —— manager_report で最後の報告を確かめ、' +
+    '続きを約束したまま止まっているなら manager_send で促すこと。自動では起こし直さない。'
   );
 }
 

@@ -37,6 +37,7 @@ import {
   type RunnerBacklogSnapshot,
   type TokenGenerationUnknownReason,
 } from './manager.js';
+import { detachedProcessesWhileDoneOf } from './manager-detached-processes.js';
 import { tokenGenerationMismatched } from './manager-summary.js';
 import type { ManagerDenial } from './denial-key.js';
 import { jobStatusSchema, type Job, type JobStatus } from './schema.js';
@@ -61,6 +62,7 @@ import {
   describeManagerSystemError,
   describeRunnerVanished,
   describeSilentTurn,
+  describeDetachedProcesses,
   describeUnpushedWorkObservation,
   describeUsageStopped,
   isFoldedTurnReport,
@@ -231,6 +233,11 @@ function runnerVanishedLine(manager: ManagerSummary): string | null {
 
 function silentTurnLine(manager: ManagerSummary): string | null {
   const note = describeSilentTurn(manager);
+  return note === null ? null : `  ${note}`;
+}
+
+function detachedProcessesLine(manager: ManagerSummary): string | null {
+  const note = describeDetachedProcesses(manager);
   return note === null ? null : `  ${note}`;
 }
 
@@ -640,6 +647,12 @@ const COUNTS_SILENT_TURN =
   '報告も動きも長く無いものを止まり方を問わず数えている。名指しで絞る綴りは無い' +
   '——各行の注記（⚠ 黙っている）を見て辿ること。デーモンは起こし直しも停止もしない。';
 
+// 起こし直さないと書く: 意図して残したもの（開発用サーバーなど）と区別できず、促すかはクローンが決める（#6886）
+const COUNTS_DETACHED_PROCESSES =
+  ' **「done のまま切り離したプロセスを残している」も横断する軸である** — done の委譲のうち、' +
+  '`&`・`nohup`・`setsid` で切り離した生きたプロセス（背景処理の一覧に載らず、終わっても担当を起こさない）を残しているものを数えている。' +
+  '名指しで絞る綴りは無い——各行の注記（⚠ 切り離したプロセスが残っている）を見て辿ること。デーモンは起こし直しも停止もしない。';
+
 // 絞り込みの注記の固定の言い回し。絞りの値・件数は毎回出す
 const FILTER_COUNTS_SCOPE = '（すぐ上の件数は絞る前の全体である）。';
 
@@ -703,6 +716,12 @@ function describeManagerCounts(managers: readonly ManagerSummary[]): string {
     parts.push(
       `担当の手番のまま黙っている ${silentTurn} 本（横断する軸。他の区分とは足し合わせない）`,
     );
+  // 切り離したプロセスを残した done も横断する軸（#6886）: 手が空いた委譲・背景処理待ちの委譲と重なる
+  const detached = managers.filter((m) => detachedProcessesWhileDoneOf(m) !== undefined).length;
+  if (detached > 0)
+    parts.push(
+      `done のまま切り離したプロセスを残している ${detached} 本（横断する軸。他の区分とは足し合わせない）`,
+    );
   return (
     `件数: ${parts.join(' / ')}。話しかけられる委譲は全体で ${live} 本である。` +
     COUNTS_RUNNING +
@@ -711,7 +730,8 @@ function describeManagerCounts(managers: readonly ManagerSummary[]): string {
     (usageStopped === 0 ? '' : COUNTS_USAGE_STOPPED) +
     // `lost` を条件に混ぜない: `lost` が 0 のまま器が黙って消えた委譲だけが在る回を取りこぼすため
     (runnerVanished === 0 ? '' : COUNTS_RUNNER_VANISHED) +
-    (silentTurn === 0 ? '' : COUNTS_SILENT_TURN)
+    (silentTurn === 0 ? '' : COUNTS_SILENT_TURN) +
+    (detached === 0 ? '' : COUNTS_DETACHED_PROCESSES)
   );
 }
 
@@ -925,6 +945,7 @@ function managerRowReportLines(
     runnerVanishedLine(manager),
     // 止まり方の ⚠（枠・宛先の消失）の直後に置く: 指す先の行と隣り合わせるため
     silentTurnLine(manager),
+    detachedProcessesLine(manager),
     systemErrorLine(manager),
     cgroupEventsLine(manager),
     manager.lastReport === undefined

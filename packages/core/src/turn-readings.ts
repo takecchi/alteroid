@@ -28,6 +28,7 @@ export const READING = {
   usageStopped: '枠で止まった委譲',
   runnerVanished: '宛先の消えた委譲',
   silentTurn: '黙っている委譲',
+  detachedProcesses: '切り離したプロセスが残る委譲',
   queue: '待ち行列',
   intake: '取り込み',
   report: '報告',
@@ -109,6 +110,16 @@ export const RUNNER_VANISHED_READING =
   '名指しで引くなら `manager_list` の各行に付く注記（⚠ 宛先の runner が名簿から消えている）を見る' +
   '——絞りでは切り出せない（`status` の値ではない）。' +
   '中身は `manager_report <managerId>` で読める。';
+
+/** done のまま切り離したプロセスを残している委譲の断りのうち、数えているものと打つ手（#6886）。 */
+export const DETACHED_PROCESSES_READING =
+  '`done` の委譲のうち、担当の CLI の木の外へ切り離された生きたプロセス（`&`・`nohup`・`setsid` で起こした試験・ビルド・サーバーなど）を' +
+  '1本以上残しているものを数えている（runner が器のプロセスを走査して数える。少し古いことがある）。' +
+  'これは背景処理の一覧に載らないので、終わっても担当は起こされない——「済んだら続きを進める」と報告して閉じた担当は、' +
+  'そのまま止まっている。開発用サーバーのように担当が意図して残したものとは見分けられない。' +
+  'デーモンは起こし直しも停止もしない——`manager_list` の各行に付く注記（⚠ 切り離したプロセスが残っている）で委譲を名指しし、' +
+  '`manager_report <managerId>` で最後の報告を確かめ、続きを約束したまま止まっているなら `manager_send` で促すこと。' +
+  '本数を数えられない構成・古い runner の委譲は数えない（0 本とは読まない）。絞りでは切り出せない（`status` の値ではない）。';
 
 /** 黙っている委譲の断りのうち、数えているものと打つ手（#6883）。 */
 export const SILENT_TURN_READING =
@@ -236,6 +247,11 @@ export const TURN_READING_ENTRIES: readonly { name: ReadingName; where: string; 
     name: READING.silentTurn,
     where: '「いまの全体」の、担当の手番のまま黙っている委譲の断り',
     text: SILENT_TURN_READING,
+  },
+  {
+    name: READING.detachedProcesses,
+    where: '「いまの全体」の、done のまま切り離したプロセスを残している委譲の断り',
+    text: DETACHED_PROCESSES_READING,
   },
   {
     name: READING.queue,

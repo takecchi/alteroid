@@ -1791,6 +1791,8 @@ export interface RunnerEntry {
   sessionsObservedAt?: string;
   /** 欄を名乗った委譲だけが載る: 古い runner の委譲はキーが無い（0 ではなく「分からない」）。 */
   sessionBackgroundTasks?: Readonly<Record<string, number>>;
+  /** 数えた委譲だけが載る（`runnerManagerStateSchema.detachedProcesses`）。キーが無いのは「分からない」（0 ではない）。 */
+  sessionDetachedProcesses?: Readonly<Record<string, number>>;
   /** 欄を名乗った委譲だけが載る（`runnerManagerStateSchema.classifierDenials`）。キーが無いのは「分からない」。 */
   sessionClassifierDenials?: Readonly<Record<string, readonly ClassifierDenialOverLimit[]>>;
   /** 確認待ちの peer が居る委譲だけが載る（`runnerManagerStateSchema.pendingPeerApprovals`）。 */
@@ -2107,6 +2109,8 @@ interface RegistrySessionObservation {
 
 interface RegistrySessionState {
   readonly backgroundTasks: number;
+  /** 数えた委譲だけに在る（`runnerManagerStateSchema.detachedProcesses`）: 無いのは「分からない」（0 ではない）。 */
+  readonly detachedProcesses?: number;
   /** 欄を名乗った委譲だけに在る: 無いのは「分からない」（空配列は「居ない」）。 */
   readonly classifierDenials?: readonly ClassifierDenialOverLimit[];
   /** 待っている peer が無い委譲は無い（欄が無い = 0 本）。 */
@@ -2122,6 +2126,7 @@ function sessionObservationFieldsOf(
   | 'sessions'
   | 'sessionsObservedAt'
   | 'sessionBackgroundTasks'
+  | 'sessionDetachedProcesses'
   | 'sessionClassifierDenials'
   | 'sessionPeerApprovals'
   | 'sessionTokenFingerprints'
@@ -2139,6 +2144,7 @@ function sessionObservationFieldsOf(
     sessions: states.map(([managerId]) => managerId),
     sessionsObservedAt: observation.observedAt,
     sessionBackgroundTasks: pick((state) => state.backgroundTasks),
+    sessionDetachedProcesses: pick((state) => state.detachedProcesses),
     sessionClassifierDenials: pick((state) => state.classifierDenials),
     sessionPeerApprovals: pick((state) => state.peerApprovals),
     sessionTokenFingerprints: pick((state) => state.tokenFingerprint),
@@ -2782,6 +2788,9 @@ class Registry implements RunnerRegistry {
             state.managerId,
             {
               backgroundTasks: state.liveBackgroundTasks,
+              ...(state.detachedProcesses === undefined
+                ? {}
+                : { detachedProcesses: state.detachedProcesses }),
               ...(state.classifierDenials === undefined
                 ? {}
                 : { classifierDenials: state.classifierDenials }),

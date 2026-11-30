@@ -9,6 +9,7 @@ import {
 import { formatDurationMinutes, formatMinutesAgo } from './format-elapsed.js';
 import type { InboxBacklogBreakdown } from './inbox-backlog.js';
 import type { ManagerSummary } from './manager.js';
+import { detachedProcessesWhileDoneOf } from './manager-detached-processes.js';
 import { MANAGER_SILENT_TURN_MS } from './manager-silent-turn.js';
 import type { RunnerLiveness } from './runner-protocol.js';
 import { sectionBlock } from './section-block.js';
@@ -85,7 +86,15 @@ const SILENT_TURN_NOTICE =
   '⟹ **この本数のぶん、「走行中」「背景処理待ち」は「進んでいる」を意味しない。** ' +
   readingRef(READING.silentTurn);
 
-// 横断する軸（reachable / lastTurnFailed* / usageStopped* / runnerVanished / silentTurn）を6つの区分と足し合わせない: status と独立に立ち、走行中にも返事待ちにも重なりうるため。
+// done のまま、知らせの来ないプロセスを残している軸（#6886）。区分にしない: 「手が空いている」にも「背景処理待ち」にも座り、外すと「置けない」と読まれるため
+const DETACHED_PROCESSES_LABEL = 'done のまま、CLI の木の外へ切り離された生きたプロセスを残している';
+
+const DETACHED_PROCESSES_NOTICE =
+  `**${DETACHED_PROCESSES_LABEL}委譲は、区分の中では見分けが付かない。** ` +
+  '⟹ **この本数のぶん、「手が空いている」は「仕事を終えて空いた」を意味しない。** ' +
+  readingRef(READING.detachedProcesses);
+
+// 横断する軸（reachable / lastTurnFailed* / usageStopped* / runnerVanished / silentTurn / detachedProcesses）を6つの区分と足し合わせない: status と独立に立ち、走行中にも返事待ちにも重なりうるため。
 // lost を other に入れない: 毎ターン載る節で other に潰れて、どの面からも本数が読めなかったため。
 // lastTurnFailed / usageStopped を区分にしない: done のまま座るのは仕様で、idle から外すと「置けない」と読まれるため。
 // lastUnreported / lastSystemError を lastTurnFailed に畳まない: 別の軸で、畳むと本数と ⚠ 行がまた食い違うため。
@@ -107,6 +116,8 @@ interface ManagerSituationCounts {
   readonly runnerVanished: number;
   // silentTurn に idle 側の部分集合を作らない: 担当の手番（running・背景処理待ち）にしか立たず、idle には座らないため
   readonly silentTurn: number;
+  // detachedProcesses に idle 側の部分集合を作らない: 背景処理待ちの done にも立ち、idle だけに割ると片方が落ちるため
+  readonly detachedProcesses: number;
 }
 
 // 背景処理待ちを status より先に見る: case 'report' は status を awaitingBackground の分岐より前に書くので握り潰された回の status は done へ潰れており、先に status を見ると idle へ吸い込まれて問いが消えるため。
@@ -125,6 +136,7 @@ export function countManagerSituation(managers: readonly ManagerSummary[]): Mana
   let usageStoppedIdle = 0;
   let runnerVanished = 0;
   let silentTurn = 0;
+  let detachedProcesses = 0;
   for (const manager of managers) {
     if (manager.live) reachable += 1;
     // 区分の分岐より前に数える: 横断する軸を else if の鎖に混ぜると、どの区分に入ったかでこの軸が落ちるため
@@ -132,6 +144,7 @@ export function countManagerSituation(managers: readonly ManagerSummary[]): Mana
     if (manager.usageStoppedAt !== undefined) usageStopped += 1;
     if (manager.runnerVanished !== undefined) runnerVanished += 1;
     if (manager.silentTurn !== undefined) silentTurn += 1;
+    if (detachedProcessesWhileDoneOf(manager) !== undefined) detachedProcesses += 1;
     if (manager.awaitingBackground !== undefined) awaitingBackground += 1;
     else if (manager.status === 'running') running += 1;
     else if (manager.status === 'waiting_human') waitingHuman += 1;
@@ -158,6 +171,7 @@ export function countManagerSituation(managers: readonly ManagerSummary[]): Mana
     usageStoppedIdle,
     runnerVanished,
     silentTurn,
+    detachedProcesses,
   };
 }
 
@@ -476,6 +490,10 @@ export function describeSituationParts(input: SituationInput): SituationPart[] {
       ? ''
       : `${SILENT_TURN_LABEL}のは ${counts.silentTurn} 本` +
         '（「走行中」か「背景処理待ち」の内側。上の区分とは足し合わせない）。') +
+    (counts.detachedProcesses === 0
+      ? ''
+      : `${DETACHED_PROCESSES_LABEL}のは ${counts.detachedProcesses} 本` +
+        '（status が done の委譲の内側。上の区分とは足し合わせない）。') +
     // 0 本でも出す: 0 が合図で、閾値も ⚠ も持たないため
     `直近${RECENT_MANAGER_START_WINDOW_HOURS}時間に起こした ${recentStarts} 本${startClause}。`;
   const runnerLine = `器 ${input.runners.length} 台${runnerBreakdown === '' ? '' : `: ${runnerBreakdown}`}。`;
@@ -500,6 +518,9 @@ export function describeSituationParts(input: SituationInput): SituationPart[] {
       ? []
       : [{ name: 'runnerVanishedNotice', line: RUNNER_VANISHED_NOTICE }]),
     ...(counts.silentTurn === 0 ? [] : [{ name: 'silentTurnNotice', line: SILENT_TURN_NOTICE }]),
+    ...(counts.detachedProcesses === 0
+      ? []
+      : [{ name: 'detachedProcessesNotice', line: DETACHED_PROCESSES_NOTICE }]),
     { name: 'runners', line: runnerLine },
     { name: 'readings', line: READINGS_REF },
     ...(inboxBacklogLine === null ? [] : [{ name: 'inboxBacklog', line: inboxBacklogLine }]),
