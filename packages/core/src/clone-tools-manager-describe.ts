@@ -182,7 +182,8 @@ export function describeSilentTurn(manager: ManagerSummary): string | null {
     (silent.basis === 'observing-since'
       ? `（${silent.since} はデーモンがこの委譲を見始めた時刻。それより前の動きは分からない）。`
       : `（最後の動きは ${silent.since}）。`);
-  if (manager.usageStoppedAt !== undefined) return `${head}止まっている理由は上の ⚠ 枠(利用上限)で止まっている を見ること。`;
+  if (manager.usageStoppedAt !== undefined)
+    return `${head}止まっている理由は上の ⚠ 枠(利用上限)で止まっている を見ること。`;
   if (manager.runnerVanished !== undefined)
     return `${head}止まっている理由は上の ⚠ 宛先の runner が名簿から消えている を見ること。`;
   if (manager.runnerLostSince !== undefined || manager.sessionMissingSince !== undefined)

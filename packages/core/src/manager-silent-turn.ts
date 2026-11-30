@@ -31,7 +31,10 @@ export interface ManagerSilentTurn {
  */
 export function silentTurnOf(
   record: {
-    readonly job: Pick<Job, 'status' | 'awaitingBackgroundSince' | 'lastReportAt' | 'turnStartedAt'>;
+    readonly job: Pick<
+      Job,
+      'status' | 'awaitingBackgroundSince' | 'lastReportAt' | 'turnStartedAt'
+    >;
     readonly lastEventAt?: string;
     readonly waiting: readonly unknown[];
   },
