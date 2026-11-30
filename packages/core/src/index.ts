@@ -304,6 +304,13 @@ export {
 } from './removal-journal-first.js';
 export { compareCodeUnits } from './code-unit-order.js';
 export {
+  SKIP_PRECOMPACT_THRESHOLD_BYTES,
+  classifySessionEntry,
+  selectResumeSeed,
+  sessionEntryLineBytes,
+  type SessionEntryKind,
+} from './resume-seed.js';
+export {
   classifyArchiveContinuity,
   classifyArchiveContinuityYielding,
   fingerprintArchiveBody,

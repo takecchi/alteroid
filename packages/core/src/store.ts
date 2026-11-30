@@ -1808,6 +1808,26 @@ export interface SessionTranscriptTail {
    * - 測れないとき（実装が対応していない、またはエラー）は `null`。`0` を返さない: `0` は「測って0バイトだった」という実測で、「測れなかった」の代用にしない（AGENTS.md 地雷表「取れない軸に 0 の行を作る」）。
    */
   measureSize(key: LostSessionGrave): Promise<number | null>;
+
+  /**
+   * マネージャーの resume の材料（主の記録。subpath '' だけ）を、CLI が読み込みのときに捨てる分を除いて返す。
+   * `SessionStore.load()` は SDK の契約（全件）で変えない: クローンが `sessionStore` としてそのまま使っているため。
+   * 省略可能: 対応しない預かり先は `load()` に落ちる（呼び出し側は `SessionLoaders#loadSession`）。
+   */
+  loadForResume?(key: LostSessionGrave): Promise<ResumeSeedLoad | null>;
+}
+
+/** {@link SessionTranscriptTail.loadForResume} の返り値。 */
+export interface ResumeSeedLoad {
+  entries: unknown[];
+  /** 減らしたか。 */
+  reduced: boolean;
+  /** 減らした／減らさなかった理由（日誌に書く）。 */
+  reason: 'unclassified-rows' | 'under-threshold' | 'no-boundary' | 'after-last-boundary';
+  /** 預かっている主の記録の全体のバイト（`line_bytes` の合計。未判定の行が在れば測っていない）。 */
+  totalBytes: number | undefined;
+  /** 送るバイト。 */
+  sentBytes: number | undefined;
 }
 
 /**
