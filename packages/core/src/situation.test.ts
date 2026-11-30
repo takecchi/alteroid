@@ -168,6 +168,7 @@ describe('countManagerSituation', () => {
       usageStopped: 0,
       usageStoppedIdle: 0,
       runnerVanished: 0,
+      silentTurn: 0,
     });
   });
 
