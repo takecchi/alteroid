@@ -1637,8 +1637,9 @@ class Pool implements ManagerPool {
   /**
    * このプールが委譲の動きを観測し始めた時刻（#6883）。`ManagerRecord.lastEventAt` はプロセス内にしか無いので、
    * これより前の動きは分からない。黙っている委譲の起点をこれより前へ倒さない（再起動の直後に一度に印を出さない）。
+   * 時計が読めなかったときは `undefined` で、黙っている委譲を判じない（印を作らない側へ倒す）。
    */
-  readonly #observingSinceMs: number;
+  readonly #observingSinceMs: number | undefined;
   /** 委譲の状態を結び付いた task へ写す（`#persist` が `readBefore`・`stampEndedAt`・`sync` を、`restore()` と見回りが `repairStranded` を呼ぶ）。 */
   readonly #taskLink: ManagerTaskLink;
   /** 構築時に一度だけ確定し、以後 `process.env` を読み直さない。 */
@@ -1890,7 +1891,7 @@ class Pool implements ManagerPool {
     this.#runners = runners;
     this.#codexAuth = codexAuth;
     this.#now = now ?? (() => Date.now());
-    this.#observingSinceMs = this.#now();
+    this.#observingSinceMs = this.#tryNow();
     this.#taskLink = new ManagerTaskLink({
       stores: () => this.#stores,
       journal: (entry) => this.#journal(entry),
@@ -3228,8 +3229,17 @@ class Pool implements ManagerPool {
       registeredRunnerIds: this.#registeredRunnerIds(),
       activeTokenGeneration: this.#tokenIdentity?.()?.generation,
       tokenGenerationPoolWired: this.#tokenIdentity !== undefined,
-      nowMs: this.#now(),
+      nowMs: this.#tryNow(),
     };
+  }
+
+  // 時計が投げても一覧と1件の読みを落とさない（`list()` は計器が投げても同じ結果を返す）: 黙っている委譲を判じないだけにする
+  #tryNow(): number | undefined {
+    try {
+      return this.#now();
+    } catch {
+      return undefined;
+    }
   }
 
   #summarize(record: ManagerRecord, context: SummaryContext): ManagerSummary {
@@ -3277,7 +3287,7 @@ class Pool implements ManagerPool {
       // `record.job.usageStoppedAt` を直接渡さない: `ManagerSummary.usageStoppedAt` の doc のとおり門を通す。
       usageStoppedAt: this.#usageStopped.has(job.id) ? job.usageStoppedAt : undefined,
       silentTurn:
-        view.silentTurnNowMs === undefined
+        view.silentTurnNowMs === undefined || this.#observingSinceMs === undefined
           ? undefined
           : silentTurnOf(record, view.silentTurnNowMs, this.#observingSinceMs),
     });

@@ -29,8 +29,8 @@ export interface SummaryContext {
   registeredRunnerIds: ReadonlySet<string> | null;
   activeTokenGeneration: number | undefined;
   tokenGenerationPoolWired: boolean;
-  /** 黙っている委譲を判じる時刻（#6883）。同じ応答の中では全件を同じ時刻で比べる: 1回だけ読む。 */
-  nowMs: number;
+  /** 黙っている委譲を判じる時刻（#6883）。同じ応答の中では全件を同じ時刻で比べる: 1回だけ読む。時計が投げたら `undefined`（判じない）。 */
+  nowMs: number | undefined;
 }
 
 /**
