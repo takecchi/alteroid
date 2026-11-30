@@ -373,7 +373,7 @@ export class ManagerReattach {
     // 古い写し（ループ先頭の `job`）で判定しない: 待っている間に `abort()` が `stopped` を書いて `#retire` していると、`stopped` を `running` で上書きして起こし直す。`known` が無いときは読み直した `fresh` で判定し、record も同じ行から作る。
     const current = this.#records.get(job.id) ?? known;
     const status = current?.job.status ?? fresh.status;
-    if (!isResumableAfterSwap(current?.job ?? fresh, this.#now())) return false;
+    if (!isResumableAfterSwap(current?.job ?? fresh, () => this.#now())) return false;
 
     const record = current ?? { job: { ...fresh }, waiting: [], attached: false };
     this.#records.set(job.id, record);

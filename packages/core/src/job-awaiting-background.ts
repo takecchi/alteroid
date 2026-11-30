@@ -33,7 +33,10 @@ export function isAwaitingBackgroundHold(
  */
 export function isResumableAfterSwap(
   job: Pick<Job, 'status' | 'awaitingBackgroundSince'>,
-  nowMs: number,
+  now: () => number,
 ): boolean {
-  return isManagerInFlight(job.status) || isAwaitingBackgroundHold(job, nowMs);
+  if (isManagerInFlight(job.status)) return true;
+  // 時計は背景待ちの印があるときだけ読む: 走行中の委譲の引き取りの経路で時計の呼び出しを増やさない（`manager-resume-timing-pin.test.ts` が順と回数を縛る）
+  if (job.status !== 'done' || job.awaitingBackgroundSince === undefined) return false;
+  return isAwaitingBackgroundHold(job, now());
 }

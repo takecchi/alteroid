@@ -3138,7 +3138,7 @@ class Pool implements ManagerPool {
     for (const record of this.#records.values()) {
       const runnerId = record.job.runnerId;
       if (runnerId === undefined) continue;
-      if (!isResumableAfterSwap(record.job, this.#now())) continue;
+      if (!isResumableAfterSwap(record.job, () => this.#now())) continue;
       const observed = sessions.get(runnerId);
       if (observed === undefined) continue;
       const since = record.runnerSessionSince ?? record.job.createdAt;
@@ -4086,7 +4086,7 @@ class Pool implements ManagerPool {
 
       // 古い写し（ループ先頭の `job`）で resume を決めない: 待っている間に `abort()` が `stopped` を書いて `#retire` していると、`stopped` を `running` で上書きして起こし直す。resume しうる写しだけ像を載せる直前に読み直し、`await` の間に像が載りうるので読んだ後にもう一度 `#records` を見る。
       // 背景処理の完了待ちで閉じた `done` も起こす（`isResumableAfterSwap`）: runner がセッションを持っていない以上、完了の知らせは背景処理ごと消えている。
-      const resumable = isResumableAfterSwap(job, this.#now());
+      const resumable = isResumableAfterSwap(job, () => this.#now());
       const fresh = resumable ? ((await this.#latestJobOf(job.id)) ?? job) : job;
       if (resumable && this.#records.has(job.id)) continue;
       if (fresh.status === 'lost') continue;
@@ -4094,7 +4094,7 @@ class Pool implements ManagerPool {
       const record: ManagerRecord = { job: { ...fresh }, waiting: [], attached: false };
       this.#records.set(job.id, record);
 
-      if (!isResumableAfterSwap(fresh, this.#now())) continue;
+      if (!isResumableAfterSwap(fresh, () => this.#now())) continue;
 
       const runner = await this.#runnerOf(record);
       if (!runner) continue;
