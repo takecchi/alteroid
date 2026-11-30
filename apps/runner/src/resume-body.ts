@@ -94,7 +94,8 @@ class SplittingReader {
         break;
       }
     }
-    if (this.#skipWhitespace(i) !== bytes.length) throw new ResumeBodyError('JSON の形が崩れている');
+    if (this.#skipWhitespace(i) !== bytes.length)
+      throw new ResumeBodyError('JSON の形が崩れている');
     return result;
   }
 
