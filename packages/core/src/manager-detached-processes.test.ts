@@ -149,7 +149,9 @@ afterEach(() => {
 
 describe('運び（runner の一覧の欄が ManagerSummary に載る）', () => {
   it('⭐ 背景処理待ち 0 本の done でも、runner が数えた切り離したプロセスの本数が載り、manager_list の印が立つ', async () => {
-    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval'] });
+    vi.useFakeTimers({
+      toFake: ['Date', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval'],
+    });
     vi.setSystemTime(new Date('2026-11-30T06:00:00.000Z'));
     const stores = createMemoryStores();
     await stores.jobs.putJob(doneJob('mgr-busy'));

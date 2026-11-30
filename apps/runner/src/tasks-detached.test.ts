@@ -222,10 +222,9 @@ describe('CLI の木の外へ切り離された生きたプロセスを委譲ご
 
   it('⭐ tini を挟む構成: tini 自身と CLI の枝は数えず、tini に引き取られた枝（setsid したものを含む）を数える', async () => {
     placeTiniTree();
-    const reader = readerOf(
-      () => ({ live: new Set([700]), owners: new Map([[700, 'mgr-a']]) }),
-      { subreaper: '/usr/bin/tini' },
-    );
+    const reader = readerOf(() => ({ live: new Set([700]), owners: new Map([[700, 'mgr-a']]) }), {
+      subreaper: '/usr/bin/tini',
+    });
 
     const counts = await countsAfterScan(reader);
 

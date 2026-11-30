@@ -215,8 +215,7 @@ export class TaskBreakdownReader {
     const value = scanned?.breakdown;
     this.#cache = { at: now, value };
     // 読めなかった回は前の数えを残さない: 古い本数を今の本数として見せないため
-    this.#detached =
-      scanned?.detached === undefined ? undefined : { at: now, ...scanned.detached };
+    this.#detached = scanned?.detached === undefined ? undefined : { at: now, ...scanned.detached };
     return value;
   }
 }

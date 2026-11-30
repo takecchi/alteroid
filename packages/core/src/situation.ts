@@ -87,7 +87,8 @@ const SILENT_TURN_NOTICE =
   readingRef(READING.silentTurn);
 
 // done のまま、知らせの来ないプロセスを残している軸（#6886）。区分にしない: 「手が空いている」にも「背景処理待ち」にも座り、外すと「置けない」と読まれるため
-const DETACHED_PROCESSES_LABEL = 'done のまま、CLI の木の外へ切り離された生きたプロセスを残している';
+const DETACHED_PROCESSES_LABEL =
+  'done のまま、CLI の木の外へ切り離された生きたプロセスを残している';
 
 const DETACHED_PROCESSES_NOTICE =
   `**${DETACHED_PROCESSES_LABEL}委譲は、区分の中では見分けが付かない。** ` +
