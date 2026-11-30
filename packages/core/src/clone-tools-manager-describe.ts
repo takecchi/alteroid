@@ -8,6 +8,7 @@ import { isManagerOutcomeUnobserved } from './digest.js';
 import { denialActorTag, describeDenialFollowUp } from './denial-format.js';
 import { HELD_MESSAGE_TTL_MS } from './held-messages.js';
 import { type ManagerSummary } from './manager.js';
+import { MANAGER_SILENT_TURN_MS } from './manager-silent-turn.js';
 import type { ManagerDenial } from './denial-key.js';
 import {
   externalOutputLimits,
@@ -163,6 +164,32 @@ export function describeRunnerVanished(manager: ManagerSummary): string | null {
     `⚠ 宛先の runner が名簿から消えている（この委譲の走り始めは ${manager.startedAt}。` +
     '消えた時刻は名簿に残っていないので分からない）。resume を試したわけではないので lost ではない' +
     '——manager_list status: ["lost"] の絞りには掛からない。'
+  );
+}
+
+/** 黙っている委譲の行で名乗る長さ（分）。閾値の定数から作り、文面に数字を書き下ろさない。 */
+const SILENT_TURN_MINUTES = String(MANAGER_SILENT_TURN_MS / 60_000);
+
+/**
+ * 黙っている委譲の注記（#6883）。止まり方を名乗る別の ⚠ が同じ行に既に在るときは、それを指すだけにする:
+ * 同じ止まりを2つの文で説明すると、どちらの打つ手を読むべきかが割れるため。
+ */
+export function describeSilentTurn(manager: ManagerSummary): string | null {
+  const silent = manager.silentTurn;
+  if (silent === undefined) return null;
+  const head =
+    `⚠ 黙っている: 担当の手番のまま ${SILENT_TURN_MINUTES} 分以上、報告も動き（担当と作業者の道具の出来事・ターンの始まり）も無い` +
+    (silent.basis === 'observing-since'
+      ? `（${silent.since} はデーモンがこの委譲を見始めた時刻。それより前の動きは分からない）。`
+      : `（最後の動きは ${silent.since}）。`);
+  if (manager.usageStoppedAt !== undefined) return `${head}止まっている理由は上の ⚠ 枠(利用上限)で止まっている を見ること。`;
+  if (manager.runnerVanished !== undefined)
+    return `${head}止まっている理由は上の ⚠ 宛先の runner が名簿から消えている を見ること。`;
+  if (manager.runnerLostSince !== undefined || manager.sessionMissingSince !== undefined)
+    return `${head}止まっている理由は同じ行の印（［runner 消失］／［セッション無し］）を見ること。`;
+  return (
+    `${head}止まり方（担当の固まり・器だけの消失・知らせの欠落など）はここからは言えない。` +
+    '自動では起こし直さない —— manager_report で生ログを確かめてから、打つ手を決めること。'
   );
 }
 

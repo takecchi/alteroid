@@ -27,6 +27,7 @@ export const READING = {
   lastFailure: '直近の失敗',
   usageStopped: '枠で止まった委譲',
   runnerVanished: '宛先の消えた委譲',
+  silentTurn: '黙っている委譲',
   queue: '待ち行列',
   intake: '取り込み',
   report: '報告',
@@ -108,6 +109,17 @@ export const RUNNER_VANISHED_READING =
   '名指しで引くなら `manager_list` の各行に付く注記（⚠ 宛先の runner が名簿から消えている）を見る' +
   '——絞りでは切り出せない（`status` の値ではない）。' +
   '中身は `manager_report <managerId>` で読める。';
+
+/** 黙っている委譲の断りのうち、数えているものと打つ手（#6883）。 */
+export const SILENT_TURN_READING =
+  '担当の手番（`running`、または背景処理の完了待ちで閉じた `done`）のまま、' +
+  '報告も動き（担当と作業者の道具の出来事・ターンの始まり）も長く無い委譲（長さは「いまの全体」の行が名乗る）を、止まり方を問わず数えている' +
+  '（担当の固まり・器だけの消失・知らせの欠落・器の入れ替えのどれでも立つ）。' +
+  '返事待ち・ただの `done`（報告して手が空いた）は、あなたの手番なので数えない。' +
+  'デーモンを起こし直した直後は、見始めた時刻から数え直す（それより前の動きは分からない）。' +
+  'デーモンは起こし直しも停止もしない——打つ手は止まり方で変わるので、' +
+  '`manager_list` の各行に付く注記（⚠ 黙っている）で委譲を名指しし、`manager_report <managerId>` で確かめてから決めること。' +
+  '絞りでは切り出せない（`status` の値ではない）。';
 
 /** 待ち行列の先頭の行の読み方。 */
 export const TASK_QUEUE_HEAD_GUIDE =
@@ -219,6 +231,11 @@ export const TURN_READING_ENTRIES: readonly { name: ReadingName; where: string; 
     name: READING.runnerVanished,
     where: '「いまの全体」の、宛先の runner が名簿から消えている委譲の断り',
     text: RUNNER_VANISHED_READING,
+  },
+  {
+    name: READING.silentTurn,
+    where: '「いまの全体」の、担当の手番のまま黙っている委譲の断り',
+    text: SILENT_TURN_READING,
   },
   {
     name: READING.queue,

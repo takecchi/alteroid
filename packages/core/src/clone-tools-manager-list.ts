@@ -60,6 +60,7 @@ import {
   describeManagerFailure,
   describeManagerSystemError,
   describeRunnerVanished,
+  describeSilentTurn,
   describeUnpushedWorkObservation,
   describeUsageStopped,
   isFoldedTurnReport,
@@ -225,6 +226,11 @@ function usageStoppedLine(manager: ManagerSummary): string | null {
 
 function runnerVanishedLine(manager: ManagerSummary): string | null {
   const note = describeRunnerVanished(manager);
+  return note === null ? null : `  ${note}`;
+}
+
+function silentTurnLine(manager: ManagerSummary): string | null {
+  const note = describeSilentTurn(manager);
   return note === null ? null : `  ${note}`;
 }
 
@@ -628,6 +634,12 @@ const COUNTS_RUNNER_VANISHED =
   '（⚠ 宛先の runner が名簿から消えている）を見て、どの委譲かを辿ること。' +
   RESTART_BEFORE_CHECK_ADVICE;
 
+// 起こし直さない・止めないと書く: 打つ手は止まり方で変わり、決めるのはクローン（#6883）
+const COUNTS_SILENT_TURN =
+  ' **「担当の手番のまま黙っている」も横断する軸である** — 走行中か背景処理待ちの委譲のうち、' +
+  '報告も動きも長く無いものを止まり方を問わず数えている。名指しで絞る綴りは無い' +
+  '——各行の注記（⚠ 黙っている）を見て辿ること。デーモンは起こし直しも停止もしない。';
+
 // 絞り込みの注記の固定の言い回し。絞りの値・件数は毎回出す
 const FILTER_COUNTS_SCOPE = '（すぐ上の件数は絞る前の全体である）。';
 
@@ -685,6 +697,12 @@ function describeManagerCounts(managers: readonly ManagerSummary[]): string {
     parts.push(
       `宛先の runner が名簿から消えている ${runnerVanished} 本（横断する軸。他の区分とは足し合わせない）`,
     );
+  // `silentTurn` も横断する軸: 止まり方を問わず、担当の手番のまま黙っている本数で、枠・宛先の消失の本と重なりうる
+  const silentTurn = managers.filter((m) => m.silentTurn !== undefined).length;
+  if (silentTurn > 0)
+    parts.push(
+      `担当の手番のまま黙っている ${silentTurn} 本（横断する軸。他の区分とは足し合わせない）`,
+    );
   return (
     `件数: ${parts.join(' / ')}。話しかけられる委譲は全体で ${live} 本である。` +
     COUNTS_RUNNING +
@@ -692,7 +710,8 @@ function describeManagerCounts(managers: readonly ManagerSummary[]): string {
     (lost === 0 ? '' : COUNTS_LOST) +
     (usageStopped === 0 ? '' : COUNTS_USAGE_STOPPED) +
     // `lost` を条件に混ぜない: `lost` が 0 のまま器が黙って消えた委譲だけが在る回を取りこぼすため
-    (runnerVanished === 0 ? '' : COUNTS_RUNNER_VANISHED)
+    (runnerVanished === 0 ? '' : COUNTS_RUNNER_VANISHED) +
+    (silentTurn === 0 ? '' : COUNTS_SILENT_TURN)
   );
 }
 
@@ -904,6 +923,8 @@ function managerRowReportLines(
     failureLine(manager),
     usageStoppedLine(manager),
     runnerVanishedLine(manager),
+    // 止まり方の ⚠（枠・宛先の消失）の直後に置く: 指す先の行と隣り合わせるため
+    silentTurnLine(manager),
     systemErrorLine(manager),
     cgroupEventsLine(manager),
     manager.lastReport === undefined

@@ -5,6 +5,7 @@ import type {
   ManagerSummary,
   TokenGenerationUnknownReason,
 } from './manager.js';
+import type { ManagerSilentTurn } from './manager-silent-turn.js';
 import type { NoticeResetMatch } from './token-reset-match.js';
 
 // 「デプロイ全体の話」を「この委譲固有の話」より先に見る: プールが配線されていなければ、living 枝を経由していてもこの委譲について言えることは無い。
@@ -28,6 +29,8 @@ export interface SummaryContext {
   registeredRunnerIds: ReadonlySet<string> | null;
   activeTokenGeneration: number | undefined;
   tokenGenerationPoolWired: boolean;
+  /** 黙っている委譲を判じる時刻（#6883）。同じ応答の中では全件を同じ時刻で比べる: 1回だけ読む。 */
+  nowMs: number;
 }
 
 /**
@@ -49,6 +52,7 @@ export interface SummaryFacts {
   tokenGenerationPoolWired: boolean;
   resetTimeSkewMatch: NoticeResetMatch | undefined;
   usageStoppedAt: string | undefined;
+  silentTurn: ManagerSilentTurn | undefined;
 }
 
 export function summaryOf(record: ManagerRecord, facts: SummaryFacts): ManagerSummary {
@@ -64,6 +68,7 @@ export function summaryOf(record: ManagerRecord, facts: SummaryFacts): ManagerSu
     tokenGenerationPoolWired,
     resetTimeSkewMatch,
     usageStoppedAt,
+    silentTurn,
   } = facts;
   // `record` から読める欄は、呼ぶ側に写させずここで読む: 呼ぶ側が同じ欄を位置で並べ直す写しを作らないため
   const {
@@ -163,6 +168,7 @@ export function summaryOf(record: ManagerRecord, facts: SummaryFacts): ManagerSu
         }),
     ...(tokenId === undefined ? {} : { tokenId }),
     ...(resetTimeSkewMatch === undefined ? {} : { resetTimeSkewMatch }),
+    ...(silentTurn === undefined ? {} : { silentTurn }),
   };
 }
 

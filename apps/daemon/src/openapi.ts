@@ -663,6 +663,10 @@ export const managerSummarySchema = z.object({
   supersededBy: jobSchema.shape.supersededBy,
   supersedes: jobSchema.shape.supersedes,
   runnerVanished: z.literal(true).optional(),
+  // 一覧と1件の読みのときだけ算出して載る（台帳には残らない）。#6883
+  silentTurn: z
+    .object({ since: isoDateTimeSchema, basis: z.enum(['activity', 'observing-since']) })
+    .optional(),
   runnerListedAt: isoDateTimeSchema.optional(),
   runnerId: z.string().optional(),
   workspace: workspaceLocatorSchema.optional(),

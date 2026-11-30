@@ -9,6 +9,7 @@ import {
 import { formatDurationMinutes, formatMinutesAgo } from './format-elapsed.js';
 import type { InboxBacklogBreakdown } from './inbox-backlog.js';
 import type { ManagerSummary } from './manager.js';
+import { MANAGER_SILENT_TURN_MS } from './manager-silent-turn.js';
 import type { RunnerLiveness } from './runner-protocol.js';
 import { sectionBlock } from './section-block.js';
 import type { CooldownSource } from './token-pool.js';
@@ -76,7 +77,15 @@ const RUNNER_VANISHED_NOTICE =
   '⟹ **必ず「走行中」の内側に座る**（区分とは足し合わせない）。' +
   readingRef(READING.runnerVanished);
 
-// 横断する軸（reachable / lastTurnFailed* / usageStopped* / runnerVanished）を6つの区分と足し合わせない: status と独立に立ち、走行中にも返事待ちにも重なりうるため。
+// 止まり方を問わない軸（#6883）。区分にしない: 走行中にも背景処理待ちにも座り、外すと「置けない」と読まれるため
+const SILENT_TURN_LABEL = `担当の手番のまま報告も動きも ${String(MANAGER_SILENT_TURN_MS / 60_000)} 分以上無い`;
+
+const SILENT_TURN_NOTICE =
+  `**${SILENT_TURN_LABEL}委譲は、区分の中では見分けが付かない。** ` +
+  '⟹ **この本数のぶん、「走行中」「背景処理待ち」は「進んでいる」を意味しない。** ' +
+  readingRef(READING.silentTurn);
+
+// 横断する軸（reachable / lastTurnFailed* / usageStopped* / runnerVanished / silentTurn）を6つの区分と足し合わせない: status と独立に立ち、走行中にも返事待ちにも重なりうるため。
 // lost を other に入れない: 毎ターン載る節で other に潰れて、どの面からも本数が読めなかったため。
 // lastTurnFailed / usageStopped を区分にしない: done のまま座るのは仕様で、idle から外すと「置けない」と読まれるため。
 // lastUnreported / lastSystemError を lastTurnFailed に畳まない: 別の軸で、畳むと本数と ⚠ 行がまた食い違うため。
@@ -96,6 +105,8 @@ interface ManagerSituationCounts {
   readonly usageStoppedIdle: number;
   // runnerVanished に idle 側の部分集合を作らない: status === 'running' のときしか立たず、値が常に 0 になる軸の行を作ることになるため
   readonly runnerVanished: number;
+  // silentTurn に idle 側の部分集合を作らない: 担当の手番（running・背景処理待ち）にしか立たず、idle には座らないため
+  readonly silentTurn: number;
 }
 
 // 背景処理待ちを status より先に見る: case 'report' は status を awaitingBackground の分岐より前に書くので握り潰された回の status は done へ潰れており、先に status を見ると idle へ吸い込まれて問いが消えるため。
@@ -113,12 +124,14 @@ export function countManagerSituation(managers: readonly ManagerSummary[]): Mana
   let usageStopped = 0;
   let usageStoppedIdle = 0;
   let runnerVanished = 0;
+  let silentTurn = 0;
   for (const manager of managers) {
     if (manager.live) reachable += 1;
     // 区分の分岐より前に数える: 横断する軸を else if の鎖に混ぜると、どの区分に入ったかでこの軸が落ちるため
     if (manager.lastFailure !== undefined) lastTurnFailed += 1;
     if (manager.usageStoppedAt !== undefined) usageStopped += 1;
     if (manager.runnerVanished !== undefined) runnerVanished += 1;
+    if (manager.silentTurn !== undefined) silentTurn += 1;
     if (manager.awaitingBackground !== undefined) awaitingBackground += 1;
     else if (manager.status === 'running') running += 1;
     else if (manager.status === 'waiting_human') waitingHuman += 1;
@@ -144,6 +157,7 @@ export function countManagerSituation(managers: readonly ManagerSummary[]): Mana
     usageStopped,
     usageStoppedIdle,
     runnerVanished,
+    silentTurn,
   };
 }
 
@@ -458,6 +472,10 @@ export function describeSituationParts(input: SituationInput): SituationPart[] {
       ? ''
       : `${RUNNER_VANISHED_LABEL}のは ${counts.runnerVanished} 本` +
         '（必ず「走行中」の内側。上の区分とは足し合わせない）。') +
+    (counts.silentTurn === 0
+      ? ''
+      : `${SILENT_TURN_LABEL}のは ${counts.silentTurn} 本` +
+        '（「走行中」か「背景処理待ち」の内側。上の区分とは足し合わせない）。') +
     // 0 本でも出す: 0 が合図で、閾値も ⚠ も持たないため
     `直近${RECENT_MANAGER_START_WINDOW_HOURS}時間に起こした ${recentStarts} 本${startClause}。`;
   const runnerLine = `器 ${input.runners.length} 台${runnerBreakdown === '' ? '' : `: ${runnerBreakdown}`}。`;
@@ -481,6 +499,7 @@ export function describeSituationParts(input: SituationInput): SituationPart[] {
     ...(counts.runnerVanished === 0
       ? []
       : [{ name: 'runnerVanishedNotice', line: RUNNER_VANISHED_NOTICE }]),
+    ...(counts.silentTurn === 0 ? [] : [{ name: 'silentTurnNotice', line: SILENT_TURN_NOTICE }]),
     { name: 'runners', line: runnerLine },
     { name: 'readings', line: READINGS_REF },
     ...(inboxBacklogLine === null ? [] : [{ name: 'inboxBacklog', line: inboxBacklogLine }]),
