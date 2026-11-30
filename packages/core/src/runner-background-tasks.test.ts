@@ -338,6 +338,12 @@ describe('report イベントの awaitingBackground（3条件すべてを満た�
 describe('終わった作業者が残した背景処理の完了で、止まっている担当を起こす', () => {
   const OUT = '/tmp/out-bash-1.txt';
 
+  // 「push しない」を測る前に、偽の SDK と runner の非同期の連鎖を流し切る。実時間で待たない（待ちは 0 ms の tick だけ。#2146）:
+  // 偽の時計にしない: 偽の SDK 自身が `setTimeout(0)` で進むので、時計を止めると詰まるため。
+  async function settle(): Promise<void> {
+    for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
   /** 担当が背景の作業者を待って閉じ → 作業者が bash-1 を残して消える → 担当が「試験を流している」と報告して done。 */
   async function workerLeavesBash(s: ReturnType<typeof setup>): Promise<FakeSession> {
     await s.host.start({ managerId: 'mgr-1', request: '調べて', cwd: '/work/project' });
@@ -395,7 +401,7 @@ describe('終わった作業者が残した背景処理の完了で、止まっ�
     await reportEvents(s.events, 1);
 
     await session.notify('bash-1', { outputFile: OUT });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await settle();
 
     expect(session.inputs).toHaveLength(1);
   });
@@ -416,7 +422,7 @@ describe('終わった作業者が残した背景処理の完了で、止まっ�
     await session.say('作業者の結果を確かめた');
     await session.finish('作業者の結果を確かめた');
     await reportEvents(s.events, 1);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await settle();
     expect(session.inputs).toHaveLength(1);
 
     // done になった後に別の子の完了が届く
@@ -425,7 +431,7 @@ describe('終わった作業者が残した背景処理の完了で、止まっ�
     ]);
     await session.backgroundTasksChanged([]);
     await session.notify('bash-fg2', { outputFile: OUT });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await settle();
     expect(session.inputs).toHaveLength(1);
   });
 
@@ -440,7 +446,7 @@ describe('終わった作業者が残した背景処理の完了で、止まっ�
     await session.backgroundTasksChanged([]);
 
     await session.notify('bash-own', { outputFile: OUT });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await settle();
 
     expect(session.inputs).toHaveLength(1);
   });
@@ -455,7 +461,7 @@ describe('終わった作業者が残した背景処理の完了で、止まっ�
     expect(waiting?.status).toBe('waiting_human');
 
     await session.notify('bash-1', { outputFile: OUT });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await settle();
     expect(session.inputs).toHaveLength(1);
 
     const requestId = s.host.list()[0]?.waiting[0]?.requestId;
