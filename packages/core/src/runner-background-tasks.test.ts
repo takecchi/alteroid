@@ -400,6 +400,35 @@ describe('終わった作業者が残した背景処理の完了で、止まっ�
     expect(session.inputs).toHaveLength(1);
   });
 
+  // 前景の（同期の）作業者は一覧に載らない。その子の Bash にも parent_task_id は付きうるが、作業者は生きているので「終わった」とは言えない
+  // （同期の作業者の残りは SubagentStop と #1554 が面倒を見る）
+  it('(e) 親が一度も一覧に載らなかった（前景の作業者の）子の完了では、ターン中でも done の後でも push しない', async () => {
+    const s = setup();
+    await s.host.start({ managerId: 'mgr-1', request: '調べて', cwd: '/work/project' });
+    const session = await firstSession(s.sessions);
+
+    // ターン中に子が載って消え、完了が届く（担当は running）。報告の区切りで配られてはならない
+    await session.backgroundTasksChanged([
+      { id: 'bash-fg', taskType: 'local_bash', parentTaskId: 'agent-fg' },
+    ]);
+    await session.backgroundTasksChanged([]);
+    await session.notify('bash-fg', { outputFile: OUT });
+    await session.say('作業者の結果を確かめた');
+    await session.finish('作業者の結果を確かめた');
+    await reportEvents(s.events, 1);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(session.inputs).toHaveLength(1);
+
+    // done になった後に別の子の完了が届く
+    await session.backgroundTasksChanged([
+      { id: 'bash-fg2', taskType: 'local_bash', parentTaskId: 'agent-fg' },
+    ]);
+    await session.backgroundTasksChanged([]);
+    await session.notify('bash-fg2', { outputFile: OUT });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(session.inputs).toHaveLength(1);
+  });
+
   it('(c) parent_task_id の無い背景処理（担当自身の Bash）の完了では、この経路で push しない', async () => {
     const s = setup();
     await s.host.start({ managerId: 'mgr-1', request: '調べて', cwd: '/work/project' });

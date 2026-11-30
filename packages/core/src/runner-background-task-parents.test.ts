@@ -20,6 +20,16 @@ describe('RunnerBackgroundTaskParents — 背景処理を起こした作業者�
     expect(parents.parentOf('agent-1')).toBeUndefined();
   });
 
+  it('wasListed は一度でも一覧に載った id だけ true（外れた後も残る。親として名指されただけの id は false）', () => {
+    const parents = new RunnerBackgroundTaskParents();
+    parents.noteLiveSet([{ id: 'agent-1' }, { id: 'bash-1', parentTaskId: 'agent-fg' }]);
+    parents.noteLiveSet([]);
+
+    expect(parents.wasListed('agent-1')).toBe(true);
+    expect(parents.wasListed('bash-1')).toBe(true);
+    expect(parents.wasListed('agent-fg')).toBe(false);
+  });
+
   it('上限を超えたら古い順に捨てる（新しい控えは残る）', () => {
     const parents = new RunnerBackgroundTaskParents();
     const tasks = Array.from({ length: BACKGROUND_TASK_PARENTS_LIMIT + 1 }, (_, i) => ({

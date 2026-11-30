@@ -4782,12 +4782,15 @@ class RunnerSession {
         this.#wakeForFinishedBackgroundTaskOutputs();
       } else {
         // 打ち切りの枝を先に見る: 打ち切った作業者の分は #1554 の文面（再開の案内つき）で起こす既存の挙動を変えないため。
-        // 起こす線は `awaitedBackgroundTasks` が待ちから外す線と同じ（`isParentGone`）: 待ちから外した分だけを起こし、
-        // 待ちに数えている間は起こさない（親が一覧に居れば完了は生きている作業者に届き、担当は待ちの側で起きる）。
+        // 起こす線は `awaitedBackgroundTasks` が待ちから外す線より狭い: 待ちから外した子（`isParentGone`）のうち、
+        // 親が一度は一覧に載った背景の作業者だったもの（`wasListed`）だけ起こす。待ちに数えている間は起こさない
+        // （親が一覧に居れば完了は生きている作業者に届き、担当は待ちの側で起きる）。一度も載らなかった親は前景の
+        // （同期の）作業者でありうる: 生きているのに「終わった」と言って起こすと誤りで、その残りは SubagentStop と #1554 が見る。
         // 控えが無い（担当自身の背景処理・控えより前のもの）なら起こさない: それは CLI が担当を起こす側で、二重に起こさないため。
         const parentTaskId = this.#backgroundTaskParents.parentOf(taskId);
         if (
           parentTaskId !== undefined &&
+          this.#backgroundTaskParents.wasListed(parentTaskId) &&
           isParentGone(parentTaskId, this.#sdkSession.liveBackgroundTasks)
         ) {
           this.#cutOffWorkers.recordPendingBackgroundTaskOutput({
