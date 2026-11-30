@@ -715,11 +715,13 @@ export interface RunnerHost {
   // ownerListed は観測の内訳用（#5157）: 持ち主が名簿に居る（または鍵の付け替えの戻り待ち）ので knownTerminated に入れていない CLI の pid。撃つ判定には使わない
   // abandonedOwnerListed は knownTerminated の部分集合（#5162）: 鍵の付け替えの畳みで背景処理を畳んだ（abandonTree）か failed / lost で閉じた（#5168）pid のうち、持ち主がまだ名簿に居る（または戻り待ち）もの。回収は CLI の枝だけを撃つ
   // 例外として、終わって久しい done の担当（CLI が全部終わって doneTreeReapAfterMs 以上、待ち・背景処理無し）の pid も ownerListed から abandonedOwnerListed へ回す（#5157）。引き取り手を挟む構成だけ: 挟まないと絞りが効かず木を丸ごと撃つ。resume で CLI が起きれば守る側へ戻る
+  // owners は持ち主が名簿に居る委譲の pid（生きている CLI も終わった CLI も）→ managerId（#6886）。CLI の木の外へ切り離されたプロセスを委譲ごとに数えるためだけに使い、撃つ判定には使わない
   delegationSessionPids(): {
     live: ReadonlySet<number>;
     knownTerminated: ReadonlySet<number>;
     ownerListed: ReadonlySet<number>;
     abandonedOwnerListed: ReadonlySet<number>;
+    owners: ReadonlyMap<number, string>;
   };
   // 所有者の記録（pid → managerId）の件数。上限で忘れた累計は runner を起こしてからの数（#5157）
   delegationPidOwnerRecords(): { remembered: number; cap: number; forgottenTotal: number };
@@ -1158,6 +1160,7 @@ class Host implements RunnerHost {
     knownTerminated: ReadonlySet<number>;
     ownerListed: ReadonlySet<number>;
     abandonedOwnerListed: ReadonlySet<number>;
+    owners: ReadonlyMap<number, string>;
   } {
     // 内部の集合への参照を渡さない: 渡した後に書き換えられないという前提が呼び出し側の実装に依存するため（写しを返す）
     const knownTerminated = new Set<number>();
@@ -1203,11 +1206,17 @@ class Host implements RunnerHost {
       if (ownerIsListed && this.#abandonedDelegationPids.has(pid)) abandonedOwnerListed.add(pid);
       knownTerminated.add(pid);
     }
+    // 戻り待ち（`#awaitingReturn`）は入れない: 名簿（`list()`）に居ない委譲の本数は、デーモンへ運ぶ口が無いため
+    const owners = new Map<number, string>();
+    for (const [pid, managerId] of this.#pidOwnerManagerId) {
+      if (this.#sessions.has(managerId)) owners.set(pid, managerId);
+    }
     return {
       live: new Set(this.#liveDelegationPids),
       knownTerminated,
       ownerListed,
       abandonedOwnerListed,
+      owners,
     };
   }
 

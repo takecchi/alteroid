@@ -163,6 +163,7 @@ describe('reclaimScanOf（孤児の観測を切る口）', () => {
       ownerListed: new Set<number>(),
       abandonedOwnerListed: new Set<number>(),
       anyTrackedDelegations: true,
+      owners: new Map<number, string>(),
     }),
   };
 

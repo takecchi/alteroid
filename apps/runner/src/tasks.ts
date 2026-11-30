@@ -66,6 +66,8 @@ export interface ReclaimSessionSnapshot {
   abandonedOwnerListed: ReadonlySet<number>;
   // `live` の大きさで代用しない: `childUser` 無しの構成では常に空集合で、生きた委譲があっても分岐1が撃ってしまうため。
   anyTrackedDelegations: boolean;
+  // 持ち主が名簿に居る委譲の CLI の pid（終わった CLI の pid も含む）→ 持ち主の managerId（#6886）。切り離されたプロセスを委譲ごとに数えるためだけに使い、撃つ判定には渡さない。
+  owners: ReadonlyMap<number, string>;
 }
 
 interface ReclaimHeldCounts {
@@ -120,6 +122,23 @@ const RECLAIM_EXCLUDED_STATES = new Set(['D', 'Z']);
 
 const RECLAIM_AGE_BUCKET_BOUNDARIES_SEC = [60, 600, 3600, 21600] as const;
 
+// 掃除の間隔（`RECLAIM_SWEEP_INTERVAL_MS`）の数回分。これより古い数えは出さない: 走査が止まった器で、古い本数を今の本数として見せないため。
+const DETACHED_COUNT_MAX_AGE_MS = 60_000;
+
+/**
+ * 委譲ごとの、CLI の木の外へ切り離された生きたプロセスの本数（#6886）。`scanned` に居て `byManager` に無い委譲は 0 本と数え切れている。
+ * `scanned` に居ない委譲（走査の後に名簿へ入ったもの）は数えていない。
+ * 走査が読めなかった回・観測しない構成（降ろす UID が分からない）では作らない: 取れない軸に 0 を作らないため。
+ */
+interface DetachedTally {
+  scanned: ReadonlySet<string>;
+  byManager: ReadonlyMap<string, number>;
+}
+
+export interface DetachedProcessCounts extends DetachedTally {
+  at: number;
+}
+
 export class TaskBreakdownReader {
   readonly #root: string;
   readonly #reclaim: ReclaimScanOptions | undefined;
@@ -135,6 +154,9 @@ export class TaskBreakdownReader {
   readonly #reaper = new Map<number, ReaperEntry>();
   readonly #lineage = new Map<number, LineageEntry>();
   readonly #branches = new Map<number, BranchEntry>();
+  // 回収の系譜（`#lineage`）と分ける: 数えるための帰属は名簿に居る持ち主の pid を起点にしていて、撃つ判定の系譜へ混ぜると撃つ範囲が変わるため。
+  readonly #detachedLineage = new Map<number, LineageEntry>();
+  #detached: DetachedProcessCounts | undefined;
 
   constructor(options: TaskBreakdownOptions = {}) {
     this.#root = options.procRoot ?? '/proc';
@@ -161,6 +183,13 @@ export class TaskBreakdownReader {
     await this.#scan(now);
   }
 
+  // 走査を待たない: `GET /managers` は送るかの判定に使われ、pids が枯れた器で走査に塞がると「消えた器」に化けるため。最後の走査の写しを返す。
+  detachedProcessCounts(now: number = Date.now()): DetachedProcessCounts | undefined {
+    const detached = this.#detached;
+    if (detached === undefined || now - detached.at > DETACHED_COUNT_MAX_AGE_MS) return undefined;
+    return detached;
+  }
+
   // 走っている走査があれば、新しく始めずにその結果を返す。返す値はその走査を始めた時点の写しで、`ttlMs` より古いことがある
   // （走査そのものが `ttlMs` より長くかかる器でだけ起きる。そういう器で走査を重ねるほうが、写しの古さより害が大きい）。
   #scan(now: number): Promise<TaskBreakdown | undefined> {
@@ -173,7 +202,7 @@ export class TaskBreakdownReader {
   }
 
   async #scanOnce(now: number): Promise<TaskBreakdown | undefined> {
-    const value = await scanTasks(this.#root, CLOCK_TICKS_PER_SECOND, now, this.#reclaim, {
+    const scanned = await scanTasks(this.#root, CLOCK_TICKS_PER_SECOND, now, this.#reclaim, {
       cgroupRoot: this.#cgroupRoot,
       procCgroupPath: this.#procCgroupPath,
       ownerUidOf: this.#ownerUidOf,
@@ -181,8 +210,13 @@ export class TaskBreakdownReader {
       reaper: this.#reaper,
       lineage: this.#lineage,
       branches: this.#branches,
+      detachedLineage: this.#detachedLineage,
     });
+    const value = scanned?.breakdown;
     this.#cache = { at: now, value };
+    // 読めなかった回は前の数えを残さない: 古い本数を今の本数として見せないため
+    this.#detached =
+      scanned?.detached === undefined ? undefined : { at: now, ...scanned.detached };
     return value;
   }
 }
@@ -245,8 +279,9 @@ async function scanTasks(
     reaper: Map<number, ReaperEntry>;
     lineage: Map<number, LineageEntry>;
     branches: Map<number, BranchEntry>;
+    detachedLineage: Map<number, LineageEntry>;
   },
-): Promise<TaskBreakdown | undefined> {
+): Promise<{ breakdown: TaskBreakdown; detached: DetachedTally | undefined } | undefined> {
   let entries: string[];
   try {
     entries = await readdir(root);
@@ -307,7 +342,7 @@ async function scanTasks(
   }
 
   if (reclaim !== undefined && !health.degraded) {
-    result.reclaim = await observeReclaim(
+    const observed = await observeReclaim(
       scanned,
       reclaim,
       clockTicksPerSecond,
@@ -315,9 +350,11 @@ async function scanTasks(
       nowMs,
       deps,
     );
+    result.reclaim = observed.observation;
+    return { breakdown: result, detached: observed.detached };
   }
 
-  return result;
+  return { breakdown: result, detached: undefined };
 }
 
 // 起動からの経過秒（`/proc/uptime`）から、プロセスの開始（`starttime` はクロック刻み）を引いて切り捨てる。
@@ -368,8 +405,9 @@ async function observeReclaim(
     reaper: Map<number, ReaperEntry>;
     lineage: Map<number, LineageEntry>;
     branches: Map<number, BranchEntry>;
+    detachedLineage: Map<number, LineageEntry>;
   },
-): Promise<ReclaimObservation> {
+): Promise<{ observation: ReclaimObservation; detached: DetachedTally }> {
   // 走査の索引は1回だけ作って、帰属・枝・判定・片付けへ渡す。
   const children = childrenByPpidOf(scanned);
   const byPid = new Map(scanned.map((entry) => [entry.pid, entry]));
@@ -419,6 +457,14 @@ async function observeReclaim(
     const branch = branches.get(entry.pid);
     if (branch !== undefined) deps.branches.set(entry.pid, { starttime: entry.starttime, branch });
   }
+  const detached = countDetachedByOwner(
+    scanned,
+    byPid,
+    children,
+    snapshot.owners,
+    tiniInUse,
+    deps.detachedLineage,
+  );
   const narrowToCliBranch: CliBranchNarrowing | undefined =
     tiniInUse && abandonedOwnerListedSessionPids.size > 0
       ? {
@@ -569,7 +615,81 @@ async function observeReclaim(
   });
   if (pids !== undefined) observation.pidsAtScan = pids;
 
-  return observation;
+  return { observation, detached };
+}
+
+/**
+ * 委譲ごとに、CLI の木の外へ切り離された生きたプロセスを数える（#6886）。`&`・`nohup`・`setsid` で切り離した試験やビルドは
+ * SDK の背景処理の一覧（`background_tasks_changed`）に載らず、終わっても誰も担当を起こさない。その本数を委譲の観測に載せるため。
+ *
+ * - 帰属: 自分の sid が持ち主の pid か、祖先・前の走査（`lineage`）から継いだ sid（`attributeSids` と同じ継ぎ方）。
+ *   `setsid` した子は sid が変わるが、引き取り手（tini）を挟む構成では tini の子として残るので祖先から継げる
+ * - 数えないもの: 持ち主の pid そのもの（CLI、または tini）と、CLI の子孫（いま走っている Bash・`run_in_background` の Bash・MCP サーバー。
+ *   SDK が追っているか、CLI と一緒に終わる）。ゾンビ（`Z`）は走っていないので数えない
+ * - CLI の pid: tini を挟む構成では tini の直の子のうち starttime がいちばん古いもの（`attributeBranches` と同じ見立て）、挟まない構成では持ち主の pid そのもの。
+ *   CLI が走査に居ない（終わった）委譲は、帰属したものを全部数える（追っている者が居ない）
+ *
+ * 枝（`deps.branches`）の台帳は使わない: 台帳の `adopted` は一度引き取られたら外さない作りで、ここで要るのは「いま CLI の子孫か」だけだから。
+ */
+function countDetachedByOwner(
+  scanned: readonly ScannedProcess[],
+  byPid: ReadonlyMap<number, ScannedProcess>,
+  childrenByPpid: ReadonlyMap<number, readonly ScannedProcess[]>,
+  owners: ReadonlyMap<number, string>,
+  tiniInUse: boolean,
+  lineage: Map<number, LineageEntry>,
+): DetachedTally {
+  const ownerSids = new Set(owners.keys());
+  const attributions = attributeSids(scanned, byPid, ownerSids, new Set(), lineage);
+  lineage.clear();
+  for (const entry of scanned) {
+    const attribution = attributions.get(entry.pid);
+    if (attribution === undefined || attribution.source === 'own') continue;
+    lineage.set(entry.pid, { starttime: entry.starttime, sid: attribution.sid });
+  }
+
+  const cliOf = new Map<number, number>();
+  for (const sid of ownerSids) {
+    if (!byPid.has(sid)) continue;
+    if (!tiniInUse) {
+      cliOf.set(sid, sid);
+      continue;
+    }
+    const oldest = (childrenByPpid.get(sid) ?? [])
+      .filter((child) => child.pid !== sid)
+      .sort((a, b) => a.starttime - b.starttime || a.pid - b.pid)[0];
+    if (oldest !== undefined) cliOf.set(sid, oldest.pid);
+  }
+
+  const counts = new Map<string, number>();
+  for (const entry of scanned) {
+    const attribution = attributions.get(entry.pid);
+    if (attribution === undefined) continue;
+    if (entry.pid === attribution.sid || entry.state === 'Z') continue;
+    const cli = cliOf.get(attribution.sid);
+    if (cli !== undefined && isWithinTree(entry, cli, byPid)) continue;
+    const managerId = owners.get(attribution.sid);
+    if (managerId === undefined) continue;
+    counts.set(managerId, (counts.get(managerId) ?? 0) + 1);
+  }
+  return { scanned: new Set(owners.values()), byManager: counts };
+}
+
+function isWithinTree(
+  entry: ScannedProcess,
+  rootPid: number,
+  byPid: ReadonlyMap<number, ScannedProcess>,
+): boolean {
+  const seen = new Set<number>();
+  for (
+    let current: ScannedProcess | undefined = entry;
+    current !== undefined && !seen.has(current.pid);
+    current = byPid.get(current.ppid)
+  ) {
+    if (current.pid === rootPid) return true;
+    seen.add(current.pid);
+  }
+  return false;
 }
 
 // 分岐1（委譲が0本）には pid 使い回しの守りを適用しない: 生きた委譲が無く使い回しの危険が無い上、`setsid nohup` で孤立したサーバの残骸が永久に残るため。

@@ -488,13 +488,14 @@ export async function main(): Promise<void> {
   const sessionView: ReclaimSessionView = {
     snapshot: () => {
       // 1回だけ呼ぶ: 欄ごとに呼ぶと別々の時点で振り分けられ、同じ pid が2つの欄に入りうるため。
-      const { live, knownTerminated, ownerListed, abandonedOwnerListed } =
+      const { live, knownTerminated, ownerListed, abandonedOwnerListed, owners } =
         host.delegationSessionPids();
       return {
         live,
         knownTerminated,
         ownerListed,
         abandonedOwnerListed,
+        owners,
         // `live` の集合の大きさでは代用しない: `ReclaimSessionSnapshot.anyTrackedDelegations` の理由と同じ。
         anyTrackedDelegations: host.list().length > 0,
       };

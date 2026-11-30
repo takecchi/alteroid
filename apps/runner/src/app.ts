@@ -482,6 +482,19 @@ export function createRunnerApp(deps: RunnerAppDeps) {
   const { host, outbox } = deps;
   const revision = resolveBuildRevision();
   const { taskBreakdownReader } = deps;
+  // 数えが無い（観測しない構成・走査が読めなかった・古い）ときは欄ごと付けない: 取れない軸に 0 を作らないため（#6886）
+  const withDetachedProcesses = <T extends { managerId: string }>(
+    managers: readonly T[],
+  ): Array<T & { detachedProcesses?: number }> => {
+    const counts = taskBreakdownReader.detachedProcessCounts();
+    if (counts === undefined) return [...managers];
+    // 走査の後に名簿へ入った委譲は数えていない: 0 本とは言わず欄を付けない
+    return managers.map((manager) =>
+      counts.scanned.has(manager.managerId)
+        ? { ...manager, detachedProcesses: counts.byManager.get(manager.managerId) ?? 0 }
+        : manager,
+    );
+  };
   const attachmentBodyMax = runnerAttachmentBodyLimit(readAttachmentLimits().limits);
   const resumeBodyMaxStringChars = deps.resumeBodyMaxStringChars ?? MAX_STRING_CHARS;
   const tooLarge = (c: Context) =>
@@ -827,7 +840,7 @@ export function createRunnerApp(deps: RunnerAppDeps) {
       });
     })
 
-    .get('/managers', (c) => c.json({ managers: host.list() }))
+    .get('/managers', (c) => c.json({ managers: withDetachedProcesses(host.list()) }))
 
     .post(
       '/managers',

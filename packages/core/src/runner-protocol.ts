@@ -79,6 +79,12 @@ export const runnerManagerStateSchema = z.object({
    */
   liveBackgroundAgents: z.number().int().nonnegative().optional(),
   /**
+   * 委譲の CLI の木の外へ切り離された生きたプロセスの本数（#6886）。`&`・`nohup`・`setsid` で切り離した試験やビルドで、
+   * `liveBackgroundTasks` には載らず、終わっても担当は起こされない。runner の pid の走査（`apps/runner/src/tasks.ts` の `countDetachedByOwner`）が数える。
+   * `undefined` は「数えていない」（古い runner・走査しない構成・走査が読めなかった・走査の後に名簿へ入った委譲）で、0 本とは読まない。
+   */
+  detachedProcesses: z.number().int().nonnegative().optional(),
+  /**
    * 起こしっぱなしの背景処理のうち、コマンドを控えられたものの字面（伏せ字にする前の生）。本数より少ないことがある（作業者の背景処理・peer・控えが枝刈りされたもの）。
    * `undefined` は「分からない」（古い runner）で、空配列は「控えが無い」。畳んだ背景処理を担当が起こし直せるよう、デーモンが伏せ字にして一言に載せる（#4850）。
    */

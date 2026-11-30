@@ -19,7 +19,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 
 // 実物の `/proc` を読まない: 走らせる器によって値が変わり、固定できないため。
 
-// 本番（`index.ts` の `sessionView`）は5つの欄を必ず返す。試験は、判定に関わる欄だけを書けるように、残りを「委譲が走っていて、他に何も無い」で埋める。
+// 本番（`index.ts` の `sessionView`）は6つの欄を必ず返す。試験は、判定に関わる欄だけを書けるように、残りを「委譲が走っていて、他に何も無い」で埋める。
 // 欄は関数で書ける（値が走査の時点で決まる試験のため）。`snapshot` が呼ばれたときに、まとめて1回だけ評価する。
 interface SessionViewParts {
   liveSessionPidsOf?: () => ReadonlySet<number>;
@@ -27,6 +27,7 @@ interface SessionViewParts {
   ownerListedSessionPidsOf?: () => ReadonlySet<number>;
   abandonedOwnerListedSessionPidsOf?: () => ReadonlySet<number>;
   anyTrackedDelegationsOf?: () => boolean;
+  ownersOf?: () => ReadonlyMap<number, string>;
 }
 function sessionView(parts: SessionViewParts = {}): ReclaimSessionView {
   const empty = (): ReadonlySet<number> => new Set<number>();
@@ -37,6 +38,7 @@ function sessionView(parts: SessionViewParts = {}): ReclaimSessionView {
       ownerListed: (parts.ownerListedSessionPidsOf ?? empty)(),
       abandonedOwnerListed: (parts.abandonedOwnerListedSessionPidsOf ?? empty)(),
       anyTrackedDelegations: (parts.anyTrackedDelegationsOf ?? (() => true))(),
+      owners: (parts.ownersOf ?? (() => new Map<number, string>()))(),
     }),
   };
 }
@@ -2407,6 +2409,7 @@ describe('鍵の付け替えで畳んだ担当は CLI の枝だけを撃つ（#5
           ownerListed: new Set(current.ownerListed),
           abandonedOwnerListed: new Set(current.abandonedOwnerListed),
           anyTrackedDelegations: true,
+          owners: new Map<number, string>(),
         };
       },
     });
