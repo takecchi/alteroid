@@ -1,3 +1,4 @@
+import { isManagerInFlight } from './job-status-running.js';
 import type { Job } from './schema.js';
 
 /**
@@ -22,4 +23,17 @@ export function isAwaitingBackgroundHold(
   const since = Date.parse(job.awaitingBackgroundSince);
   if (Number.isNaN(since)) return false;
   return nowMs - since < AWAITING_BACKGROUND_HOLD_LIMIT_MS;
+}
+
+/**
+ * runner がセッションを持っていないと分かった委譲（器の入れ替え・移送・デーモンの起動時の引き取り）を、resume で起こし直すか。
+ * 走行中（`isManagerInFlight`）に加えて、背景処理の完了待ちで閉じた `done`（`isAwaitingBackgroundHold`）も起こす。
+ * ただの `done` は起こさない: 死ではなく待機で、起こすと開いたままの窓を勝手に閉じる。背景待ちの `done` は違う —
+ * 次のターンは背景処理の完了の知らせが起こすはずだったが、その知らせは背景処理ごと器と一緒に消えていて、ここで起こさないと誰も起こさない。
+ */
+export function isResumableAfterSwap(
+  job: Pick<Job, 'status' | 'awaitingBackgroundSince'>,
+  nowMs: number,
+): boolean {
+  return isManagerInFlight(job.status) || isAwaitingBackgroundHold(job, nowMs);
 }

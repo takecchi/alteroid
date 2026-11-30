@@ -1,5 +1,6 @@
 import { reasonOf } from './dropped-record.js';
 import { EXCHANGE_KIND_FAILURE_PREFIX, EXCHANGE_KIND_RECOVERY_PREFIX } from './exchange-kind.js';
+import { isResumableAfterSwap } from './job-awaiting-background.js';
 import { isManagerInFlight } from './job-status-running.js';
 import { describeAmbiguousSighting, releaseLease, type LeaseSighting } from './lease.js';
 import type { ManagerRecord, ResumeOutcome } from './manager.js';
@@ -368,11 +369,11 @@ export class ManagerReattach {
     // 印は貸し出しの関門を通った直後（resume を挑む直前）に置き、戻れたときに消す: 関門の後で `#resumeOnce` が投げる回も「戻れなかった」側へ落ち、この節を抜けて印が立っている ⟺ 関門を通って resume を挑み、成功しなかった、が成り立つ。
     const missingAt = this.#nowIso();
 
-    // 手を動かしている最中だったものだけ戻す: `done` は死ではなく待機で、起こすと開いたままの窓を勝手に閉じる。判定より前に `#records` へ載せない: 終わった仕事まで `live: true` で見せ、話しかけると必ず失敗する相手が生まれる。
+    // 手を動かしている最中だったもの（背景処理の完了待ちで閉じた `done` を含む）だけ戻す: ただの `done` は死ではなく待機で、起こすと開いたままの窓を勝手に閉じる（`isResumableAfterSwap`）。判定より前に `#records` へ載せない: 終わった仕事まで `live: true` で見せ、話しかけると必ず失敗する相手が生まれる。
     // 古い写し（ループ先頭の `job`）で判定しない: 待っている間に `abort()` が `stopped` を書いて `#retire` していると、`stopped` を `running` で上書きして起こし直す。`known` が無いときは読み直した `fresh` で判定し、record も同じ行から作る。
     const current = this.#records.get(job.id) ?? known;
     const status = current?.job.status ?? fresh.status;
-    if (!isManagerInFlight(status)) return false;
+    if (!isResumableAfterSwap(current?.job ?? fresh, this.#now())) return false;
 
     const record = current ?? { job: { ...fresh }, waiting: [], attached: false };
     this.#records.set(job.id, record);

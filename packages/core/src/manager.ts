@@ -127,6 +127,7 @@ import type {
 } from './schema.js';
 import { externalOutputLimits } from './schema.js';
 import { describeUnreadableManagerRow, UnreadableJobError, type Stores } from './store.js';
+import { isResumableAfterSwap } from './job-awaiting-background.js';
 import { isManagerInFlight } from './job-status-running.js';
 import { type ManagerClosedApply, pidsSaturationSignsOf } from './manager-closed-apply.js';
 import type { ManagerClosedFrontReceiver } from './manager-closed-front.js';
@@ -3126,8 +3127,9 @@ class Pool implements ManagerPool {
 
   /**
    * 観測しかしない: `attached` も `status` も動かさず、resume も挑まない（挑めば10秒ごとに全台へ resume を撃つことになる）。
-   * `running` / `waiting_human` だけを見る: `done` は待機で runner がセッションを畳んでいるのが正常な回もあり、
-   * ⚠ を付けると起動のたびに終わった委譲へ警告が並んで本当に困っている1本が埋もれる。
+   * `running` / `waiting_human`（と背景処理の完了待ちで閉じた `done`）だけを見る: ただの `done` は待機で runner がセッションを畳んでいるのが正常な回もあり、
+   * ⚠ を付けると起動のたびに終わった委譲へ警告が並んで本当に困っている1本が埋もれる。背景待ちの `done` は、セッションが名簿から消えたら
+   * 待っていた完了の知らせが来ないので、走行中と同じく困っている側に数える（`isResumableAfterSwap`）。
    * その委譲がその器に置かれる前の観測（`runnerSessionSince`）は使わない: `start` から応答までの窓の「まだ載っていない」を「消えた」と読まない。
    */
   #noteMissingSessions(): void {
@@ -3136,8 +3138,7 @@ class Pool implements ManagerPool {
     for (const record of this.#records.values()) {
       const runnerId = record.job.runnerId;
       if (runnerId === undefined) continue;
-      const status = record.job.status;
-      if (!isManagerInFlight(status)) continue;
+      if (!isResumableAfterSwap(record.job, this.#now())) continue;
       const observed = sessions.get(runnerId);
       if (observed === undefined) continue;
       const since = record.runnerSessionSince ?? record.job.createdAt;
@@ -4084,7 +4085,8 @@ class Pool implements ManagerPool {
       if (job.status === 'lost') continue;
 
       // 古い写し（ループ先頭の `job`）で resume を決めない: 待っている間に `abort()` が `stopped` を書いて `#retire` していると、`stopped` を `running` で上書きして起こし直す。resume しうる写しだけ像を載せる直前に読み直し、`await` の間に像が載りうるので読んだ後にもう一度 `#records` を見る。
-      const resumable = isManagerInFlight(job.status);
+      // 背景処理の完了待ちで閉じた `done` も起こす（`isResumableAfterSwap`）: runner がセッションを持っていない以上、完了の知らせは背景処理ごと消えている。
+      const resumable = isResumableAfterSwap(job, this.#now());
       const fresh = resumable ? ((await this.#latestJobOf(job.id)) ?? job) : job;
       if (resumable && this.#records.has(job.id)) continue;
       if (fresh.status === 'lost') continue;
@@ -4092,7 +4094,7 @@ class Pool implements ManagerPool {
       const record: ManagerRecord = { job: { ...fresh }, waiting: [], attached: false };
       this.#records.set(job.id, record);
 
-      if (!isManagerInFlight(fresh.status)) continue;
+      if (!isResumableAfterSwap(fresh, this.#now())) continue;
 
       const runner = await this.#runnerOf(record);
       if (!runner) continue;
