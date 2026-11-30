@@ -184,10 +184,11 @@ async function livePool(jobs: readonly Job[]) {
   const runner = new TalkingRunner();
   for (const job of jobs) {
     await stores.jobs.putJob(job);
+    const awaiting = job.status === 'done' && job.awaitingBackgroundSince !== undefined;
     runner.alive.push({
-      liveBackgroundTasks: 0,
+      liveBackgroundTasks: awaiting ? 1 : 0,
       managerId: job.id,
-      status: 'running',
+      status: awaiting ? 'done' : 'running',
       cwd: '/work/project',
       request: '直して',
       waiting: [],
@@ -238,6 +239,37 @@ describe('長い作業: 作業者の tool_use が流れ続けていれば、黙�
       // 動きが戻れば、次の読みでは下りる（印は算出するだけで、台帳に残らない）
       await env.runner.push(workerToolUse('mgr-long'));
       expect(await env.silentOf('mgr-long')).toBeUndefined();
+    } finally {
+      await env.close();
+    }
+  });
+
+  // 担当は作業者を残して背景処理の完了待ちでターンを閉じ（done・awaitingBackgroundSince）、作業者だけが長い試験を回している形。
+  // 実際の日誌（2026-11-30 06:12Z〜06:34Z の mgr-ea4fd611）でも、担当の Stop の後に担当の tool_use は無く、作業者の tool_use だけが 10 分未満の間隔で届いていた
+  it('背景処理待ちの done: 担当が黙っていても作業者の tool_use が 10 分ごとに 3 時間届けば立たず、止まってから 59 分では立たず 60 分で立つ', async () => {
+    const closedAt = new Date(START).toISOString();
+    const env = await livePool([
+      {
+        ...runningJob('mgr-bg', closedAt),
+        status: 'done',
+        awaitingBackgroundSince: closedAt,
+      },
+    ]);
+    try {
+      const listed = (await env.pool.list()).find((m) => m.managerId === 'mgr-bg');
+      expect(listed?.status).toBe('done');
+      for (let i = 0; i < 18; i += 1) {
+        env.advance(10 * MINUTE);
+        await env.runner.push(workerToolUse('mgr-bg'));
+        expect(await env.silentOf('mgr-bg'), `${String((i + 1) * 10)} 分`).toBeUndefined();
+      }
+      const lastEventAt = new Date(START + 180 * MINUTE).toISOString();
+      env.advance(THRESHOLD_MS - MINUTE);
+      expect(await env.silentOf('mgr-bg')).toBeUndefined();
+      env.advance(MINUTE);
+      expect(await env.silentOf('mgr-bg')).toEqual({ since: lastEventAt, basis: 'activity' });
+      // 3 時間のあいだ担当のターンは始まっていない（印は背景処理待ちの done のまま判じた）
+      expect((await env.pool.list()).find((m) => m.managerId === 'mgr-bg')?.status).toBe('done');
     } finally {
       await env.close();
     }
