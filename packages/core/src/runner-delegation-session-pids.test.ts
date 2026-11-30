@@ -1122,11 +1122,13 @@ describe('鍵の付け替えで畳んでから resume で戻るまでの間も�
     const { host } = await foldWithoutResume(0);
 
     // abandonedOwnerListed（#5162）は新しい欄: 背景処理を畳んだ回ではないので、この3集合の期待値は変えず空で足すだけ
+    // owners（#6886）は名簿（list()）に居る委譲だけ: 戻り待ちの間は名簿に居ないので、切り離したプロセスを数える持ち主にもならない
     expect(host.delegationSessionPids()).toEqual({
       live: new Set(),
       knownTerminated: new Set(),
       ownerListed: new Set([555]),
       abandonedOwnerListed: new Set(),
+      owners: new Map(),
     });
 
     vi.setSystemTime(new Date(Date.now() + PEER_PARK_TTL_MS));
@@ -1135,6 +1137,7 @@ describe('鍵の付け替えで畳んでから resume で戻るまでの間も�
       knownTerminated: new Set([555]),
       ownerListed: new Set(),
       abandonedOwnerListed: new Set(),
+      owners: new Map(),
     });
     await host.shutdown();
   });
@@ -1167,11 +1170,13 @@ describe('委譲の観測の内訳の材料（#5157。撃つ判定の集合は�
 
     expect(host.delegationSessionPids().ownerListed).toEqual(new Set());
     fake.emitExit();
+    // owners（#6886）: CLI が終わっても名簿に居る間は持ち主として残す（残った切り離しのプロセスを数えるため）
     expect(host.delegationSessionPids()).toEqual({
       live: new Set(),
       knownTerminated: new Set(),
       ownerListed: new Set([555]),
       abandonedOwnerListed: new Set(),
+      owners: new Map([[555, 'mgr-1']]),
     });
 
     await host.stop('mgr-1');
@@ -1180,6 +1185,7 @@ describe('委譲の観測の内訳の材料（#5157。撃つ判定の集合は�
       knownTerminated: new Set([555]),
       ownerListed: new Set(),
       abandonedOwnerListed: new Set(),
+      owners: new Map(),
     });
   });
 
