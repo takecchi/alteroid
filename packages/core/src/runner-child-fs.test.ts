@@ -207,6 +207,46 @@ describe('子プロセスの中身（CHILD_FS_SCRIPT）の入出力', () => {
   });
 });
 
+describe('主の生ログを1本の文字列にせずに、子の uid の子プロセスへ渡して置く', () => {
+  it('3 MiB を超える生ログでも、子の stdin への1回の書き込みは塊（1 MiB と1行）を超えず、置いた jsonl は元と同じ', async () => {
+    // 1行は 10 KiB 余り。全体は 3 MiB を超える（1本に join していれば、1回の書き込みが全体の大きさになる）
+    const seed = Array.from({ length: 320 }, (_, index) => ({
+      type: 'user',
+      uuid: `u-${String(index)}`,
+      text: `続き🙂${'あx'.repeat(5 * 1024)}`,
+    }));
+    const lines = seed.map((entry) => `${JSON.stringify(entry)}\n`);
+    const longestLine = Math.max(...lines.map((text) => text.length));
+    expect(lines.join('').length).toBeGreaterThan(3 * 1024 * 1024);
+    const writes: number[] = [];
+    const recording: typeof sameUidSpawn = (options) => {
+      const child = sameUidSpawn(options);
+      const stdin = child.stdin!;
+      const write = stdin.write.bind(stdin) as (chunk: unknown, ...rest: unknown[]) => boolean;
+      stdin.write = ((chunk: unknown, ...rest: unknown[]) => {
+        writes.push(typeof chunk === 'string' ? chunk.length : (chunk as Buffer).length);
+        return write(chunk, ...rest);
+      }) as typeof stdin.write;
+      return child;
+    };
+
+    const configDir = join(dir, 'home');
+    const result = await placeResumeMaterialAsChild(
+      configDir,
+      KEY,
+      seed,
+      [],
+      childFileWriter(recording, process.env),
+    );
+
+    expect(result.seed).toBe('placed');
+    expect(Math.max(...writes)).toBeLessThanOrEqual(1024 * 1024 + longestLine);
+    expect(
+      await readFile(join(configDir, 'projects', KEY.projectKey, `${KEY.sessionId}.jsonl`), 'utf8'),
+    ).toBe(lines.join(''));
+  });
+});
+
 describe('失敗の扱い: 子プロセスが落ちたら投げる（黙って落とさない）', () => {
   it('子プロセスが非 0 で終わる・起こせないと、writer も reader も投げる', async () => {
     const crashing = (options: Parameters<typeof sameUidSpawn>[0]) =>

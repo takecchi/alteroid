@@ -458,7 +458,10 @@ async function readResumeCommand(
     try {
       bytes = new Uint8Array(await c.req.arrayBuffer());
     } catch (error) {
-      return { ok: false, error: `再開命令の本文を読み切れなかった（置いていない）: ${reasonOf(error)}` };
+      return {
+        ok: false,
+        error: `再開命令の本文を読み切れなかった（置いていない）: ${reasonOf(error)}`,
+      };
     }
     try {
       value = parseResumeBody(bytes, maxStringChars);
