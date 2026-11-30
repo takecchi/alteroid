@@ -49,6 +49,7 @@ import type { Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import { streamSSE } from 'hono/streaming';
 
+import { MAX_STRING_CHARS, parseResumeBody, ResumeBodyError } from './resume-body.js';
 import type { TaskBreakdownReader } from './tasks.js';
 
 // 逆向きのコールバックを足さない: runner の中の子プロセス（マネージャー）がその経路で記憶へ届くようになるため。
@@ -62,6 +63,8 @@ interface RunnerAppDeps {
   // hello で名乗るモデル（既定の帯で埋めず、起動の側が env から決めた値を載せる）。
   managerModel: string;
   workerModel: string;
+  /** resume の本文を1本の文字列で読む上限（既定は V8 の上限）。試験だけが小さくする: 5 億字を超える本文を作らずに、切って読む道を通すため。 */
+  resumeBodyMaxStringChars?: number;
 }
 
 const TRANSCRIPT_TAIL_MAX_CHARS = 2_000_000;
@@ -434,11 +437,50 @@ function validated<Target extends 'json' | 'query', Schema extends z.ZodType>(
   });
 }
 
+// hono の検証器（`validator.js` の `jsonRegex`）と同じ: JSON と名乗らない本文は読まずに空として検め、形の誤りで断る
+const JSON_CONTENT_TYPE = /^application\/([a-z-.]+\+)?json(;\s*[a-zA-Z0-9-]+=([^;]+))*$/i;
+
+const RESUME_SHAPE_ERROR = '再開命令の入力の形が不正（置いていない）';
+
+/**
+ * resume の本文を読んで schema で検める。`validated('json', …)` を使わない: hono の検証器は本文を1本の文字列にしてから読み、
+ * 文字列の上限（5 億字余り）を超える本文（長く続いた委譲の生ログ）を `Malformed JSON in request body` の 400 にして、原因の分からないまま断るため。
+ */
+async function readResumeCommand(
+  c: Context,
+  maxStringChars: number,
+): Promise<
+  { ok: true; command: z.infer<typeof runnerResumeCommandSchema> } | { ok: false; error: string }
+> {
+  let value: unknown = {};
+  if (JSON_CONTENT_TYPE.test(c.req.header('content-type') ?? '')) {
+    let bytes: Uint8Array;
+    try {
+      bytes = new Uint8Array(await c.req.arrayBuffer());
+    } catch (error) {
+      return { ok: false, error: `再開命令の本文を読み切れなかった（置いていない）: ${reasonOf(error)}` };
+    }
+    try {
+      value = parseResumeBody(bytes, maxStringChars);
+    } catch (error) {
+      if (!(error instanceof ResumeBodyError)) throw error;
+      return {
+        ok: false,
+        error: `再開命令の本文（${String(bytes.byteLength)} バイト）を JSON として読めなかった（置いていない）: ${error.message}`,
+      };
+    }
+  }
+  const parsed = runnerResumeCommandSchema.safeParse(value);
+  if (!parsed.success) return { ok: false, error: RESUME_SHAPE_ERROR };
+  return { ok: true, command: parsed.data };
+}
+
 export function createRunnerApp(deps: RunnerAppDeps) {
   const { host, outbox } = deps;
   const revision = resolveBuildRevision();
   const { taskBreakdownReader } = deps;
   const attachmentBodyMax = runnerAttachmentBodyLimit(readAttachmentLimits().limits);
+  const resumeBodyMaxStringChars = deps.resumeBodyMaxStringChars ?? MAX_STRING_CHARS;
   const tooLarge = (c: Context) =>
     c.json(
       { ok: false, error: `本文が大きすぎる（${attachmentBodyMax} バイトまで。置いていない）` },
@@ -796,41 +838,39 @@ export function createRunnerApp(deps: RunnerAppDeps) {
       },
     )
 
-    .post(
-      '/managers/:id/resume',
-      validated('json', runnerResumeCommandSchema, '再開命令の入力の形が不正（置いていない）'),
-      async (c) => {
-        const command = c.req.valid('json');
-        // `bodyLimit` を掛けない: 本文の生ログ `entries` は上限が無く大きく、掛けると正当な resume を壊すため。添付の `data` の合計だけを比べる。
-        const attachmentDataBytes = (command.attachments ?? []).reduce(
-          (sum, item) => sum + (item.data?.length ?? 0),
-          0,
-        );
-        if (attachmentDataBytes > attachmentBodyMax) return tooLarge(c);
-        if (command.managerId !== c.req.param('id')) {
-          return c.json({ error: 'manager_id が経路と本文で食い違っている' as const }, 400);
+    .post('/managers/:id/resume', async (c) => {
+      const read = await readResumeCommand(c, resumeBodyMaxStringChars);
+      if (!read.ok) return c.json(read, 400);
+      const { command } = read;
+      // `bodyLimit` を掛けない: 本文の生ログ `entries` は上限が無く大きく、掛けると正当な resume を壊すため。添付の `data` の合計だけを比べる。
+      const attachmentDataBytes = (command.attachments ?? []).reduce(
+        (sum, item) => sum + (item.data?.length ?? 0),
+        0,
+      );
+      if (attachmentDataBytes > attachmentBodyMax) return tooLarge(c);
+      if (command.managerId !== c.req.param('id')) {
+        return c.json({ error: 'manager_id が経路と本文で食い違っている' as const }, 400);
+      }
+      try {
+        const resumed = await rejectingAttachment(() => host.resume(command));
+        if (!resumed.ok) return c.json(resumed, 422);
+        return c.json({
+          ok: true,
+          cwd: resumed.value.cwd,
+          reusedLiveSession: resumed.value.reusedLiveSession,
+          sessionGeneration: resumed.value.sessionGeneration,
+        });
+      } catch (error) {
+        // 世代が古い resume を 500 に落とさない: 5xx は再試行されるため、古い命令を延々と投げ直される。
+        if (error instanceof RunnerFenceError) {
+          return c.json(
+            { error: 'fenced' as const, expected: error.expected, given: error.given },
+            409,
+          );
         }
-        try {
-          const resumed = await rejectingAttachment(() => host.resume(command));
-          if (!resumed.ok) return c.json(resumed, 422);
-          return c.json({
-            ok: true,
-            cwd: resumed.value.cwd,
-            reusedLiveSession: resumed.value.reusedLiveSession,
-            sessionGeneration: resumed.value.sessionGeneration,
-          });
-        } catch (error) {
-          // 世代が古い resume を 500 に落とさない: 5xx は再試行されるため、古い命令を延々と投げ直される。
-          if (error instanceof RunnerFenceError) {
-            return c.json(
-              { error: 'fenced' as const, expected: error.expected, given: error.given },
-              409,
-            );
-          }
-          throw error;
-        }
-      },
-    )
+        throw error;
+      }
+    })
 
     .post(
       '/managers/:id/messages',
