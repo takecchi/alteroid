@@ -58,6 +58,7 @@ function fakeSdk() {
 
 let dir: string;
 let hosts: RunnerHost[] = [];
+let lastRun: { host: RunnerHost; events: RunnerEvent[] } | undefined;
 
 beforeEach(() => {
   dir = makeTempDirSync('alteroid-runner-reseed-fp-');
@@ -91,6 +92,7 @@ async function resumeAndArchive(extra: Partial<RunnerHostOptions>) {
     ...extra,
   });
   hosts.push(host);
+  lastRun = { host, events };
   await host.resume({
     managerId: MANAGER_ID,
     sessionId: 'sess-old',
@@ -144,6 +146,22 @@ describe('置いた resume の材料の指紋を、退避の出来事に添え�
     const archived = await resumeAndArchive(selfAsChild(home));
 
     expect(archived.reseed).toBeUndefined();
+  });
+
+  it('取られなかった退避の送り直し（body＋id）にも、預けた時点の reseed が載る', async () => {
+    const home = join(dir, 'home');
+    mkdirSync(home);
+    const archived = await resumeAndArchive(selfAsChild(home));
+    const { host, events } = lastRun!;
+    await host.shutdown();
+    expect(host.inlineUnpickedArchives()).toBe(1);
+    const inlined = events.find(
+      (event): event is Extract<RunnerEvent, { type: 'archive' }> =>
+        event.type === 'archive' && event.body !== undefined,
+    );
+    expect(inlined?.id).toBe(archived.ref?.id);
+    expect(archived.reseed).toBeDefined();
+    expect(inlined?.reseed).toEqual(archived.reseed);
   });
 
   it('SDK の一時ディレクトリへ落ちる回（材料を SDK に返す）も、同じ形の指紋を載せる', async () => {

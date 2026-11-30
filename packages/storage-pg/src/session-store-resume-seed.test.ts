@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto';
+
 import { SKIP_PRECOMPACT_THRESHOLD_BYTES, selectResumeSeed } from '@alteroid/core';
 import type { SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
 import { sql } from 'drizzle-orm';
@@ -113,6 +115,28 @@ describe('PgSessionStore の resume 用の読み出し', () => {
     await stores.sessionStore.append({ ...KEY, subpath: 'subagents/agent-1' }, bigTranscript());
     const seed = await stores.sessionStore.loadForResume(KEY);
     expect(seed?.entries).toHaveLength(1);
+  });
+
+  it('束は行数に加えて大きさの予算でも締まる（大きな行が混ざると束が分かれる。予算を超える1行は単独の束）', async () => {
+    // 圧縮されない中身にする: `pg_column_size` は圧縮後の大きさなので、同じ字の繰り返しでは大きさが見えない
+    const heavy = (id: string, bytes: number): SessionStoreEntry => ({
+      type: 'user',
+      uuid: id,
+      parentUuid: 'p',
+      message: { content: randomBytes(bytes / 2).toString('hex') },
+    });
+    const entries = [heavy('a', 4_000), heavy('b', 4_000), heavy('big', 60_000), heavy('c', 4_000)];
+    await stores.sessionStore.append(KEY, entries);
+    await db.execute(sql`update session_entries set kind = null, line_bytes = null`);
+    // 予算 20KB: 行数の上限（200）では1束に収まるが、a+b / big（単独）/ c の3束に分かれる
+    const result = await stores.sessionStore.backfillKinds({ batchBytes: 20_000 });
+    expect(result).toEqual({ updated: entries.length, batches: 3, aborted: false });
+    expect((await kindsOf()).every((row) => row.kind !== null)).toBe(true);
+
+    // 対照: 予算が十分なら1束
+    await db.execute(sql`update session_entries set kind = null, line_bytes = null`);
+    const single = await stores.sessionStore.backfillKinds({ batchBytes: 1_000_000_000 });
+    expect(single.batches).toBe(1);
   });
 
   it('打ち切りの signal が立てば、埋め直しは止まる', async () => {

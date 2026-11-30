@@ -1774,7 +1774,8 @@ class Host implements RunnerHost {
       ...(this.#readPids === undefined
         ? {}
         : { pidsPressureFn: () => this.#pidsPressureReading() }),
-      stashArchive: (body: string) => this.#stashArchive(managerId, body),
+      stashArchive: (body: string, reseed?: { chars: number; md5: string }) =>
+        this.#stashArchive(managerId, body, reseed),
     });
     this.#generations.set(session, sessionGeneration);
     this.#sessions.set(managerId, session);
@@ -2029,7 +2030,14 @@ class Host implements RunnerHost {
       const body = this.#archiveStash.get(entry.managerId, entry.id);
       if (body === undefined) continue;
       // 元の id を載せる: デーモンが同じ id を参照で取り寄せ中・取り終えなら、本文を二重に置かないため（#4899）
-      this.#emit({ type: 'archive', managerId: entry.managerId, id: entry.id, body });
+      this.#emit({
+        type: 'archive',
+        managerId: entry.managerId,
+        id: entry.id,
+        body,
+        // 預けた時点の指紋を添える: 送り直しが先に着いても、置き直しの退避を diverged（誤報）にしないため
+        ...(entry.reseed === undefined ? {} : { reseed: entry.reseed }),
+      });
       this.deleteArchive(entry.managerId, entry.id);
       sent += 1;
     }
@@ -2091,8 +2099,12 @@ class Host implements RunnerHost {
   // いつも預けて参照を送る（#4485）: 2026-10-13T16:54Z、デーモンの名乗りを覚えていない回に 155MB の本文が SSE の1行で届き、
   // デーモンのループが 3.8 秒塞がった（ヒープ 1722/1759MB）。本文を載せる道を残すと、いつでも同じことが起きる。
   // そのため名乗りで切り替えず、名乗り自体も消した（#5701）
-  #stashArchive(managerId: string, body: string): { id: string; chars: number } {
-    return this.#archiveStash.put(managerId, body);
+  #stashArchive(
+    managerId: string,
+    body: string,
+    reseed?: { chars: number; md5: string },
+  ): { id: string; chars: number } {
+    return this.#archiveStash.put(managerId, body, reseed);
   }
 
   #attachmentInput(
@@ -2569,7 +2581,10 @@ interface RunnerSessionOptions {
   /** 器の pids と、器の上の担当の本数。渡されたときだけ、上限に近ければ道具の結果へ知らせを添える。 */
   pidsPressureFn?: () => Promise<PidsPressureReading | undefined>;
   /** 生ログの退避の本文を runner に預け、参照を返す（#4485）。 */
-  stashArchive: (body: string) => { id: string; chars: number };
+  stashArchive: (
+    body: string,
+    reseed?: { chars: number; md5: string },
+  ) => { id: string; chars: number };
   finishUnpushedWorkFn?: (options?: { signal?: AbortSignal }) => Promise<UnpushedWorkResult>;
 }
 
@@ -2663,7 +2678,10 @@ class RunnerSession {
   readonly #rescueMaxWorktrees: number | undefined;
   readonly #readCgroupEventCountersFn: () => Promise<CgroupEventCounters>;
   readonly #pidsPressureFn: (() => Promise<PidsPressureReading | undefined>) | undefined;
-  readonly #stashArchive: (body: string) => { id: string; chars: number };
+  readonly #stashArchive: (
+    body: string,
+    reseed?: { chars: number; md5: string },
+  ) => { id: string; chars: number };
   readonly #pidsPressureNotices = new PidsPressureNotices();
   readonly #staleUntrackedNotices = new StaleUntrackedNotices();
   readonly #peerApprovalNotices = new PeerApprovalNotices();
@@ -5929,7 +5947,7 @@ class RunnerSession {
     }
     if (result.body.length === 0) return;
     // 本文を SSE の1行で運ばない（#4485）: 数十 MB の行を受け取って解析する間、デーモンのループが塞がるため
-    const ref = this.#stashArchive(result.body);
+    const ref = this.#stashArchive(result.body, this.#seedFingerprint);
     // 材料を自分で置いた回だけ指紋を添える（`'present'` の回は持たない）
     this.#emit({
       type: 'archive',

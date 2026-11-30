@@ -236,6 +236,22 @@ describe('置き直した resume の材料から始まる退避は、reseed の�
     expect(await failureRows(stores)).toEqual([]);
   });
 
+  it('送り直し（body＋id）に reseed が載っていれば、同じく reseeded で通知は出ない', async () => {
+    const { stores, fake } = await setup(new Map());
+    await stores.archive.archive(job.id, '{"a":1,"b":2}\n');
+    fake.emit({
+      type: 'archive',
+      managerId: job.id,
+      id: ARCHIVE_ID,
+      body: `${SEED}{"next":1}\n`,
+      reseed,
+    });
+
+    await vi.waitFor(async () => expect(await archiveIdsOf(stores)).toHaveLength(1));
+    expect(await archiveContinuities(stores)).toEqual(['first', 'reseeded']);
+    expect(await failureRows(stores)).toEqual([]);
+  });
+
   it('reseed が無く前と合わなければ diverged で、障害の通知が出る（本当の食い違いは残す）', async () => {
     const { stores, fake } = await setup(new Map());
     await stores.archive.archive(job.id, '{"a":1,"b":2}\n');
