@@ -28,6 +28,8 @@ interface StashedArchive {
   readonly managerId: string;
   readonly body: string;
   readonly at: number;
+  /** 預けた時点の、置いた resume の材料の指紋。送り直しの出来事にも添える（`archive.reseed`）。 */
+  readonly reseed?: { chars: number; md5: string };
   /** デーモンが本文を全部取り終えた（GET の応答を返し終えた）。DELETE が落ちても、畳みの待ちと送り直しの対象にしない（#4899）。 */
   fetched: boolean;
 }
@@ -68,10 +70,20 @@ export class ArchiveStash {
     this.#maxChars = options.maxChars ?? ARCHIVE_STASH_MAX_CHARS;
   }
 
-  put(managerId: string, body: string): { id: string; chars: number } {
+  put(
+    managerId: string,
+    body: string,
+    reseed?: { chars: number; md5: string },
+  ): { id: string; chars: number } {
     this.#expire();
     const id = randomUUID();
-    this.#entries.set(id, { managerId, body, at: this.#now(), fetched: false });
+    this.#entries.set(id, {
+      managerId,
+      body,
+      at: this.#now(),
+      fetched: false,
+      ...(reseed === undefined ? {} : { reseed }),
+    });
     this.#chars += body.length;
     // 入れたばかりの1本は捨てない: 1本で上限を超える本文でも、デーモンが取りに来るまでは持つ
     while (
@@ -112,13 +124,20 @@ export class ArchiveStash {
   }
 
   /** いま預かっている退避（本文は含めない）。畳み始めに、まだ取られていない分を数えるのに使う（#4896）。 */
-  list(): { managerId: string; id: string; chars: number; fetched: boolean }[] {
+  list(): {
+    managerId: string;
+    id: string;
+    chars: number;
+    fetched: boolean;
+    reseed?: { chars: number; md5: string };
+  }[] {
     this.#expire();
     return [...this.#entries].map(([id, entry]) => ({
       managerId: entry.managerId,
       id,
       chars: entry.body.length,
       fetched: entry.fetched,
+      ...(entry.reseed === undefined ? {} : { reseed: entry.reseed }),
     }));
   }
 
