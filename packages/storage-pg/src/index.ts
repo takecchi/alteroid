@@ -129,7 +129,7 @@ const LONG_QUERY_METHODS = {
   // `humanReplies` は件数で締めずに人間への返答を全履歴から読む（#5089）
   journal: ['list', 'listPage', 'humanReplies', 'clear'],
   archive: ['archive', 'read', 'readTail', 'remove', 'clear'],
-  sessionStore: ['load', 'append', 'readTail', 'delete', 'clearAll'],
+  sessionStore: ['load', 'loadForResume', 'append', 'readTail', 'delete', 'clearAll'],
   attachments: ['put', 'open', 'get', 'prune', 'clear'],
   plugins: ['get', 'put'],
   // 件数で締めずに表を走査する（全行を読んで並びを作る）。advisory lock の待ちも含めるので、書く口も延ばす

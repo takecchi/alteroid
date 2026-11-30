@@ -100,6 +100,7 @@ import {
 } from './token-assignment.js';
 import { startManagerPolling } from './manager-poller.js';
 import { readArchiveFoldConfig, startArchiveFolding } from './archive-folder.js';
+import { startSessionEntryKindBackfill } from './session-entry-kind-backfill.js';
 import {
   readAttachmentPruneConfig,
   reportAttachmentPruned,
@@ -928,6 +929,10 @@ export async function main(): Promise<void> {
     everyMinutes: archiveFoldConfig.everyMinutes,
   });
 
+  const sessionEntryKindBackfill = startSessionEntryKindBackfill({
+    run: storage.backfillSessionEntryKinds,
+  });
+
   const attachmentPruneConfig = readAttachmentPruneConfig();
   for (const note of [
     ...readAttachmentLimits().notes,
@@ -1383,6 +1388,7 @@ export async function main(): Promise<void> {
     tokenLoadSampler.stop();
     managerPoller.stop();
     archiveFolder.stop();
+    sessionEntryKindBackfill.stop();
     attachmentPruner.stop();
     cloneMcpConfigSweeper.stop();
     tokenWatch?.stop();

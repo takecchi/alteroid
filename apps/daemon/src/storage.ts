@@ -31,6 +31,12 @@ import {
 
 export const DATABASE_URL_ENV = 'ALTEROID_DATABASE_URL';
 
+export interface SessionEntryKindBackfillResult {
+  updated: number;
+  batches: number;
+  aborted: boolean;
+}
+
 export interface Storage {
   stores: Stores;
   paths: AlteroidPaths;
@@ -50,6 +56,8 @@ export interface Storage {
   close(): Promise<void>;
   // `resetWorkspaceState` の `clear()` 一式には含めない: `sessionStore` は `Storage` 側にしか無いフィールドのため。
   clearSessionLog?: () => Promise<number>;
+  // pg 構成だけ: 預かった生ログの既存の行へ、分類とバイトを埋める（`PgSessionStore#backfillKinds`）。起動の移行では埋めない
+  backfillSessionEntryKinds?: (signal: AbortSignal) => Promise<SessionEntryKindBackfillResult>;
   probe: () => Promise<void>;
 }
 
@@ -263,6 +271,7 @@ export async function openStorage(env: NodeJS.ProcessEnv = process.env): Promise
     description: plan.description,
     close: () => pg.close(),
     clearSessionLog: () => pg.sessionStore.clearAll(),
+    backfillSessionEntryKinds: (signal) => pg.sessionStore.backfillKinds({ signal }),
     probe: async () => {
       await pg.db.execute(sql`select 1`);
     },

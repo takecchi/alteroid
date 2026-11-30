@@ -201,6 +201,10 @@ export const sessionEntries = pgTable(
     subpath: text('subpath').notNull().default(''),
     uuid: text('uuid'),
     entry: jsonb('entry').notNull(),
+    // 行の分類（`SessionEntryKind`）。null は「まだ判定していない」（起動時の移行では埋めず、デーモンの背景の処理が埋める）
+    kind: text('kind'),
+    // runner が置く1行のバイト（`sessionEntryLineBytes`）。null は未判定
+    lineBytes: integer('line_bytes'),
   },
   (table) => [
     index('session_entries_key_idx').on(
@@ -209,6 +213,9 @@ export const sessionEntries = pgTable(
       table.subpath,
       table.seq,
     ),
+    index('session_entries_boundary_idx')
+      .on(table.projectKey, table.sessionId, table.subpath, table.seq)
+      .where(sql`kind = 'boundary'`),
     // `uuid` を持つ行だけ冪等キーにする: SDK が再送・再取り込みしうる。持たない行（タイトル・タグ等）はそのまま積む。
     uniqueIndex('session_entries_uuid_idx')
       .on(table.projectKey, table.sessionId, table.subpath, table.uuid)

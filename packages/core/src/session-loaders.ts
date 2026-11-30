@@ -2,6 +2,7 @@ import { noteDroppedRecord, noteUnreadableRecord, reasonOf } from './dropped-rec
 import { EXCHANGE_KIND_FAILURE_PREFIX } from './exchange-kind.js';
 import type { LeaseSighting } from './lease.js';
 import { jsonLinesYielding } from './loop-yield.js';
+import { SKIP_PRECOMPACT_THRESHOLD_BYTES } from './resume-seed.js';
 import type { Job, JournalEntryInput } from './schema.js';
 import type { Stores } from './store.js';
 import type { RunnerClient, RunnerEvent, RunnerRegistry } from './runner-protocol.js';
@@ -46,7 +47,7 @@ type SessionMaterial =
 
 interface SessionLoadersDeps {
   /** `sessionStore` は呼ぶたびに読む（構築時に控えない）。 */
-  stores: Pick<Stores, 'sessionStore'>;
+  stores: Pick<Stores, 'sessionStore' | 'sessionTranscriptTail'>;
   runners: Pick<RunnerRegistry, 'get'>;
   journal: (entry: JournalEntryInput) => Promise<void>;
   journalExchange: (role: 'inbound' | 'outbound', text: string) => Promise<void>;
@@ -61,7 +62,7 @@ interface SessionLoadersDeps {
  * 読むのは `stores`・`runners` と、止まったかだけ（`PushLedger` と同じく、必要なものを束で受け取る）。
  */
 export class SessionLoaders {
-  readonly #stores: Pick<Stores, 'sessionStore'>;
+  readonly #stores: Pick<Stores, 'sessionStore' | 'sessionTranscriptTail'>;
   readonly #runners: Pick<RunnerRegistry, 'get'>;
   readonly #journal: SessionLoadersDeps['journal'];
   // 接頭辞（EXCHANGE_KIND_*_PREFIX）は呼び出し箇所の text に字面で置く（exchange-kind-coverage.test.ts が第2引数を走査する）。
@@ -83,10 +84,40 @@ export class SessionLoaders {
   /**
    * 「無い」と「読めなかった」を分けて返す: `null` に畳むと下流が恒久の結論へ変える（`Pool#resume` 参照）。本文は stderr に出さない（`noteDroppedRecord` と同じ）。
    */
-  async loadSession(projectKey: string | undefined, sessionId: string): Promise<SessionMaterial> {
+  async loadSession(
+    projectKey: string | undefined,
+    sessionId: string,
+    /**
+     * resume の材料として読むときだけ渡す（`managerId` は日誌の決定の行に書く）。渡さない読み（表示のための本文）は、今までどおり全件。
+     * `loadForResume` を持つ預かり先だけ減らし、持たない預かり先（fs・テスト用）は `load()` に落ちる。
+     */
+    forResume?: { managerId: string },
+  ): Promise<SessionMaterial> {
     const store = this.#stores.sessionStore;
     if (store === undefined || projectKey === undefined) return { kind: 'absent' };
     try {
+      const tail = this.#stores.sessionTranscriptTail;
+      if (forResume !== undefined && tail?.loadForResume !== undefined) {
+        const seed = await tail.loadForResume({ projectKey, sessionId });
+        if (seed === null || seed.entries.length === 0) return { kind: 'absent' };
+        if (seed.reduced) {
+          // 日誌が書けなくても材料は返す: ここで投げると「読めなかった」に化けて resume が止まる
+          await this.#journal({
+            type: 'decision',
+            decision: `[${forResume.managerId}] resume の材料を、最後の要約の境目から後に減らして runner へ送る（境目より前の会話の行は送らない）`,
+            grounds:
+              `預かっている主の生ログは ${String(seed.totalBytes)} バイトで、同梱の CLI が読み込みのときに境目より前を捨てる閾値（${String(SKIP_PRECOMPACT_THRESHOLD_BYTES)} バイト）を超えている。` +
+              `送るのは ${String(seed.sentBytes)} バイト（最後の境目の行から後と、境目より前の会話の鎖に乗らない行）。`,
+          }).catch((error: unknown) => {
+            noteDroppedRecord(
+              'resume の材料を減らした決定の日誌',
+              `managerId=${forResume.managerId}`,
+              error,
+            );
+          });
+        }
+        return { kind: 'loaded', entries: seed.entries };
+      }
       const entries = await store.load({ projectKey, sessionId });
       // 空と不在を分けない: どちらも引けてはいて、待っても変わらない。
       if (entries === null || entries.length === 0) return { kind: 'absent' };

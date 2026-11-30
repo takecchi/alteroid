@@ -394,7 +394,9 @@ export class ManagerResume {
     onClaimed?.();
 
     // runner のディスクに生ログが残っている前提を置かない: 器は作り直される。
-    const material = await this.#sessionLoaders.loadSession(projectKey, sessionId);
+    const material = await this.#sessionLoaders.loadSession(projectKey, sessionId, {
+      managerId: record.job.id,
+    });
 
     // 引けなかったものを「無い」として進めない: 材料無しで resume すると `resume_failed` の `recovered: false` が `lost` に確定し、一時的に DB が読めなかっただけで委譲が恒久に終端する。
     if (material.kind === 'unreadable') return 'unreadable';

@@ -118,6 +118,10 @@ export const STATEMENTS = [
   `create unique index if not exists session_entries_uuid_idx
      on session_entries (project_key, session_id, subpath, uuid)
      where uuid is not null`,
+  // 行の分類とバイト（resume の材料を要約の境目から後に減らす）。既存の行は null のまま（起動時には埋めない。数 GB 級で起動が止まる）。
+  // 埋めるのはデーモンの背景の処理（`PgSessionStore#backfillKinds`）。境目の部分索引は書き込みを止めない `concurrently` で、起動の後に作る（`DEFERRED_JOURNAL_INDEXES`）
+  `alter table session_entries add column if not exists kind text`,
+  `alter table session_entries add column if not exists line_bytes integer`,
 
   `create table if not exists sessions (
      project_key text not null,
@@ -564,6 +568,8 @@ export const JOURNAL_CONVERSATION_SEQ_INDEX = 'journal_conversation_seq_idx';
 export const JOURNAL_HUMAN_EXCHANGE_SEQ_INDEX = 'journal_human_exchange_seq_idx';
 /** 種別で絞った日誌を `seq` の順に読むための索引（#5264） */
 export const JOURNAL_TYPE_SEQ_INDEX = 'journal_type_seq_idx';
+/** 預かった生ログの、要約の境目（`kind = 'boundary'`）だけを持つ部分索引。日誌ではないが、起動の後に `concurrently` で作る同じ道に載せる */
+export const SESSION_ENTRIES_BOUNDARY_INDEX = 'session_entries_boundary_idx';
 
 interface DeferredIndexSpec {
   readonly name: string;
@@ -626,6 +632,13 @@ export const DEFERRED_JOURNAL_INDEXES: readonly DeferredIndexSpec[] = [
    on journal (type, seq)`,
     slow: '日報の一覧・進捗の GitHub の観測の記録など、種別で絞った読み出しが遅いだけ',
     ref: '（#5264）',
+  },
+  {
+    // 述語は `PgSessionStore#loadForResume` の `kind = 'boundary'` の絞りと同じ式にする
+    name: SESSION_ENTRIES_BOUNDARY_INDEX,
+    create: `create index concurrently if not exists ${SESSION_ENTRIES_BOUNDARY_INDEX}
+   on session_entries (project_key, session_id, subpath, seq) where kind = 'boundary'`,
+    slow: 'マネージャーの resume の材料を減らすときの、最後の要約の境目の探索が遅いだけ',
   },
 ];
 
