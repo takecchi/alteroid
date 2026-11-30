@@ -162,6 +162,7 @@ import {
   managerScratchDirOf,
   type BashGuardsInPrompt,
 } from './prompt.js';
+import { RunnerBackgroundTaskParents } from './runner-background-task-parents.js';
 import { RunnerCutOffWorkers, type PendingBackgroundTaskOutput } from './runner-cut-off-workers.js';
 import { readCgroupEventCounters, type CgroupEventCounters } from './runner-resources.js';
 import { RunnerSdkSession } from './runner-sdk-session.js';
@@ -264,7 +265,7 @@ import { owedWakeReopenedNudge, RunnerOwedWake } from './runner-owed-wake.js';
 import { RunnerDenialJudge } from './runner-denial-judge.js';
 import { RunnerDenialNotice } from './runner-denial-notice.js';
 import { RunnerFailureClassifier, resultTextOf } from './runner-failure-classify.js';
-import { RunnerReportEmitter, reportText } from './runner-report-emit.js';
+import { RunnerReportEmitter, isParentGone, reportText } from './runner-report-emit.js';
 import { RunnerScratchTick } from './runner-scratch-tick.js';
 import { decideAnswer } from './runner-decide-answer.js';
 import { type PendingRequest, RunnerRequestQueue } from './runner-request-queue.js';
@@ -2796,6 +2797,7 @@ class RunnerSession {
   readonly #toolUseIdByTaskId = new Map<string, string>();
 
   readonly #cutOffWorkers = new RunnerCutOffWorkers();
+  readonly #backgroundTaskParents = new RunnerBackgroundTaskParents();
   readonly #stopState = new RunnerSubagentStopState();
   readonly #turnTally = new RunnerTurnTally();
   readonly #owedWake = new RunnerOwedWake();
@@ -4435,6 +4437,8 @@ class RunnerSession {
       case 'background_tasks': {
         // 借りの帳面は差し替える前の一覧と比べる（消えた分が借り）。在り高そのものは差分計算をしない（REPLACE 意味論）
         this.#owedWake.noteLiveSet(event.tasks);
+        // 親を控える: 完了の知らせに親は載らず、完了した子は一覧から外れるため（`#onTaskNotification` が引く）
+        this.#backgroundTaskParents.noteLiveSet(event.tasks);
         this.#sdkSession.replaceLiveBackgroundTasks(event.tasks);
         // 起こしを `'result'` の枝だけに任せない: 背景処理の完了は新しい入力を伴わない単独のイベントとしてターンの外で届きうるため
         //    [sdk-verbatim SDKBackgroundTasksChangedMessage]
@@ -4766,14 +4770,35 @@ class RunnerSession {
 
     if (taskId !== undefined) {
       const owner = this.#stopState.backgroundTaskOwner(taskId);
-      if (owner !== undefined && owner !== '' && this.#cutOffWorkers.isCutOff(owner)) {
+      const ownerId = owner !== undefined && owner !== '' ? owner : undefined;
+      const outputFile = typeof event.outputFile === 'string' ? event.outputFile : null;
+      if (ownerId !== undefined && this.#cutOffWorkers.isCutOff(ownerId)) {
         this.#cutOffWorkers.recordPendingBackgroundTaskOutput({
-          agentId: owner,
+          agentId: ownerId,
           taskId,
           command: this.#stopState.backgroundTaskCommand(taskId),
-          outputFile: typeof event.outputFile === 'string' ? event.outputFile : null,
+          outputFile,
         });
         this.#wakeForFinishedBackgroundTaskOutputs();
+      } else {
+        // 打ち切りの枝を先に見る: 打ち切った作業者の分は #1554 の文面（再開の案内つき）で起こす既存の挙動を変えないため。
+        // 起こす線は `awaitedBackgroundTasks` が待ちから外す線と同じ（`isParentGone`）: 待ちから外した分だけを起こし、
+        // 待ちに数えている間は起こさない（親が一覧に居れば完了は生きている作業者に届き、担当は待ちの側で起きる）。
+        // 控えが無い（担当自身の背景処理・控えより前のもの）なら起こさない: それは CLI が担当を起こす側で、二重に起こさないため。
+        const parentTaskId = this.#backgroundTaskParents.parentOf(taskId);
+        if (
+          parentTaskId !== undefined &&
+          isParentGone(parentTaskId, this.#sdkSession.liveBackgroundTasks)
+        ) {
+          this.#cutOffWorkers.recordPendingBackgroundTaskOutput({
+            agentId: ownerId ?? parentTaskId,
+            taskId,
+            command: this.#stopState.backgroundTaskCommand(taskId),
+            outputFile,
+            reason: 'worker_finished',
+          });
+          this.#wakeForFinishedBackgroundTaskOutputs();
+        }
       }
     }
   }
@@ -4906,12 +4931,33 @@ class RunnerSession {
   // `waiting_human` では起こさない（`done` のときだけ）: `push()` が状態を `running` へ戻し、確認待ちが残ったまま「確認待ちではない」と名乗って `answer()` の宛先との対応が崩れるため
   #wakeForFinishedBackgroundTaskOutputs(): void {
     if (this.#sdkSession.stopped || this.#sdkSession.status !== 'done') return;
-    const body = this.#drainFinishedBackgroundTaskOutputs();
-    if (body === null) return;
-    this.#note('打ち切った作業者の背景処理の完了で、止まっていたマネージャーを起こした（#1554）');
+    const drained = this.#drainFinishedBackgroundTaskOutputs();
+    if (drained === null) return;
+    const { body, hasCutOff, hasWorkerFinished } = drained;
+    // 理由ごとに頭を書き分ける。打ち切りだけのときは、日誌・push とも #1554 の文面のまま（1文字も変えない）
+    if (!hasWorkerFinished) {
+      this.#note('打ち切った作業者の背景処理の完了で、止まっていたマネージャーを起こした（#1554）');
+      this.push(
+        'alteroid が自動で送った知らせである（#1554）。作業者は打ち切られていて、' +
+          `自分では再開しない。\n\n${body}`,
+      );
+      return;
+    }
+    if (!hasCutOff) {
+      this.#note('終わった作業者が残した背景処理の完了で、止まっていたマネージャーを起こした');
+      this.push(
+        'alteroid が自動で送った知らせである。この背景処理を起こした作業者は既に終わっていて、' +
+          `完了の知らせを受け取る者が居ない。\n\n${body}`,
+      );
+      return;
+    }
+    this.#note(
+      '打ち切った作業者と終わった作業者の背景処理の完了で、止まっていたマネージャーを起こした（#1554）',
+    );
     this.push(
-      'alteroid が自動で送った知らせである（#1554）。作業者は打ち切られていて、' +
-        `自分では再開しない。\n\n${body}`,
+      'alteroid が自動で送った知らせである（#1554）。背景処理が終わった。打ち切られた作業者の分は、' +
+        '作業者が自分では再開しない。終わった作業者の分は、この背景処理を起こした作業者が既に終わっていて、' +
+        `完了の知らせを受け取る者が居ない。\n\n${body}`,
     );
   }
 
@@ -5785,7 +5831,7 @@ class RunnerSession {
     const pending = this.#drainPendingCutOffNotifications();
     if (pending !== null) parts.push(pending);
     const finished = this.#drainFinishedBackgroundTaskOutputs();
-    if (finished !== null) parts.push(finished);
+    if (finished !== null) parts.push(finished.body);
     return parts.length === 0 ? null : parts.join('\n\n');
   }
 
@@ -5808,26 +5854,45 @@ class RunnerSession {
     );
   }
 
-  #drainFinishedBackgroundTaskOutputs(): string | null {
+  // 打ち切りの分の行・日誌は #1554 のまま、終わった作業者の分だけ別の形で書く（`reason` で分ける）
+  // 終わった作業者の分には「待たずに続きを進めよ」を添える: 担当は完了の知らせを待ってターンを閉じており、
+  // 任意に読めと言うと「待つだけ」へ戻るため（`owedWakeReopenedNudge` と同じ理由）
+  #drainFinishedBackgroundTaskOutputs(): {
+    body: string;
+    hasCutOff: boolean;
+    hasWorkerFinished: boolean;
+  } | null {
     const items = this.#cutOffWorkers.drainPendingBackgroundTaskOutputs();
     if (items.length === 0) return null;
+    const outputOf = (item: PendingBackgroundTaskOutput): string =>
+      item.outputFile === null ? '取れなかった' : ` ${item.outputFile}`;
     const describe = (item: PendingBackgroundTaskOutput): string =>
       `agent_id=${item.agentId} が残した背景処理（id=${item.taskId}` +
       `${item.command === undefined ? '' : `・command=${item.command}`}）`;
-    for (const item of items) {
+    const lines = items.map((item) => {
+      if (item.reason === 'worker_finished') {
+        this.#note(
+          `終わった作業者の背景処理が終わった: ${describe(item)}が完了した。出力は${outputOf(item)}`,
+        );
+        return (
+          `⚠️ 終わった作業者の背景処理: id=${item.taskId}${item.command === undefined ? '' : ` command=${item.command}`} が終わった。` +
+          `出力は${outputOf(item)}。 ${this.#resumeGuidance(item.agentId)}`
+        );
+      }
       this.#note(
-        `打ち切った作業者の背景処理が終わった（#1554）: ${describe(item)}が完了した。` +
-          `出力は${item.outputFile === null ? '取れなかった' : ` ${item.outputFile}`}`,
+        `打ち切った作業者の背景処理が終わった（#1554）: ${describe(item)}が完了した。出力は${outputOf(item)}`,
+      );
+      return `⚠️ ${describe(item)}が終わった。出力は${outputOf(item)}。 ${this.#resumeGuidance(item.agentId)}`;
+    });
+    const hasWorkerFinished = items.some((item) => item.reason === 'worker_finished');
+    const hasCutOff = items.some((item) => item.reason !== 'worker_finished');
+    if (hasWorkerFinished) {
+      lines.push(
+        '「終わった作業者の背景処理」の項は、待たずに出力を読み、' +
+          '続き（結果の確認・報告で約束したこと）を進めること。完了の知らせは他に来ない。',
       );
     }
-    return items
-      .map(
-        (item) =>
-          `⚠️ ${describe(item)}が終わった。出力は` +
-          `${item.outputFile === null ? '取れなかった' : ` ${item.outputFile}`}。 ` +
-          this.#resumeGuidance(item.agentId),
-      )
-      .join('\n\n');
+    return { body: lines.join('\n\n'), hasCutOff, hasWorkerFinished };
   }
 
   // フックの `agent_id` どうしで結ばない: `Task` の `PostToolUse` はマネージャー側で発火するので `agent_id` が付かないため（`tool_response.agentId` と `SubagentStop` の `agent_id` で結ぶ）

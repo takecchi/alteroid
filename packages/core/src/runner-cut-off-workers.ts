@@ -112,6 +112,12 @@ export interface PendingBackgroundTaskOutput {
   readonly agentId: string;
   readonly taskId: string;
   readonly command?: string;
+  /**
+   * 積んだ理由。無ければ打ち切った作業者の分（#1554）。`worker_finished` は打ち切りではなく、
+   * 起こした作業者が普通に終わっていて完了の知らせを受け取る者が居ない分（担当の待ちから外した子）。
+   * 必須にしない: 打ち切りの分の文面と既存の呼び出しを1文字も変えないため。
+   */
+  readonly reason?: 'worker_finished';
   /** 読めなかったときは `null`。作り物のパスを主張しない。 */
   readonly outputFile: string | null;
 }

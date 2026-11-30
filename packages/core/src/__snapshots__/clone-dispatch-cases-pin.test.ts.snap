@@ -73,7 +73,7 @@ exports[`clone.ts の振り分け（#handle・#apply）の各 case の中身を�
   "delegation_notified: this.#onTaskNotification(event); return;",
   "usage_notice: this.#emit({type: 'usage_notice', managerId: this.#id, notice: event.notice}); return;",
   "assistant_message: if (event.parentToolUseId === null) {this.#owedWake.noteTurnActivity(); const said = assistantText(event.blocks); const rejected = assistantFailureOf(event.errorCode, said); if (rejected !== undefined) {this.#turnTally.setRejected(rejected); return;} if (said.length > 0) {this.#turnTally.recordSaid(said, event.id); this.#observeReportLanguage(said);}} else {const workerText = assistantText(event.blocks); const rejected = assistantFailureOf(event.errorCode, ''); if (rejected !== undefined) {this.#turnTally.pushWorkerRejection(rejected.code); if (turnFailureKindOf(assistantFailureOf(event.errorCode, workerText)) === 'quota') {this.#recordWorkerLimit(workerLimitIdentities([event.parentToolUseId], event.agentId), workerLimitLabel(event.parentToolUseId, event.agentId), workerText.length > 0 ? workerText : rejected.code);}}} return;",
-  "background_tasks: this.#owedWake.noteLiveSet(event.tasks); this.#sdkSession.replaceLiveBackgroundTasks(event.tasks); if (this.#sdkSession.wantsTokenRecycle) this.#sdkSession.wakeInput(); return;",
+  "background_tasks: this.#owedWake.noteLiveSet(event.tasks); this.#backgroundTaskParents.noteLiveSet(event.tasks); this.#sdkSession.replaceLiveBackgroundTasks(event.tasks); if (this.#sdkSession.wantsTokenRecycle) this.#sdkSession.wakeInput(); return;",
   "text_delta: （中括弧なし）",
   "tool_result: （中括弧なし）",
   "compaction: （中括弧なし）",

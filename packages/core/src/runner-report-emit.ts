@@ -165,12 +165,24 @@ export class RunnerReportEmitter {
  * 30分のまとめ配りまで届かない。親がまだ一覧に居る子は数える（親が待ちに入っているので、子も同じ待ちの内）。
  * 外すのは報告の握りの判定だけで、在り高（畳み直しの境界・`liveBackgroundTasks` の観測）は変えない: 子はまだ走っており、
  * 畳むと子ごと落ちるため。
+ * 外した子の完了は `RunnerSession#onTaskNotification` が担当を起こす（`isParentGone` で同じ線を引く）。
+ * 待ちから外したものだけを起こす対応なので、ここの線を変えるなら向こうも変えること。
  */
 export function awaitedBackgroundTasks<T extends AgentLiveBackgroundTask>(
   tasks: readonly T[],
 ): readonly T[] {
-  const live = new Set(tasks.map((task) => task.id));
-  return tasks.filter((task) => task.parentTaskId === undefined || live.has(task.parentTaskId));
+  return tasks.filter(
+    (task) => task.parentTaskId === undefined || !isParentGone(task.parentTaskId, tasks),
+  );
+}
+
+/**
+ * 親の作業者が一覧から消えている（子が「終わった作業者が残した背景処理」になった）。`awaitedBackgroundTasks` が待ちから
+ * 外す線と、完了で担当を起こす線（`RunnerSession#onTaskNotification`）の両方がこれを通る: 線が二重になると、
+ * 待ちから外したのに起こさない（握り潰し）か、待ちに数えたのに起こす（二重の起こし）が静かに生まれるため。
+ */
+export function isParentGone(parentTaskId: string, live: readonly { id: string }[]): boolean {
+  return !live.some((task) => task.id === parentTaskId);
 }
 
 function summarizeBackgroundTasks(tasks: readonly { id: string; taskType: string }[]): string {

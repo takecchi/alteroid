@@ -378,6 +378,7 @@ describe('終わった作業者が残した背景処理の完了で、止まっ�
     expect(pushed).toContain('id=bash-1');
     expect(pushed).toContain('agentId=agent-1');
     expect(pushed).toContain('既に終わっていて');
+    expect(pushed).toContain('待たずに出力を読み');
     expect(pushed).not.toContain('#1554');
   });
 
