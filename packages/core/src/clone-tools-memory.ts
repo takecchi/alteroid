@@ -2103,7 +2103,7 @@ export function memoryTools(context: ToolContext, shared: CloneToolsShared) {
         summary: z
           .string()
           .describe(
-            'なぜ消したかの一行要約（日誌に残る。消した節の見出しと文字数は自動で添わる。本文は残らない）',
+            'なぜ消したかの一行要約（日誌に残る。消した節の見出しと文字数は自動で添えられる。本文は残らない）',
           ),
       },
       async ({ slug, sections: ids, summary }) => {

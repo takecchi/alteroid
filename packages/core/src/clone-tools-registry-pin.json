@@ -249,7 +249,7 @@
         },
         "summary": {
           "type": "string",
-          "description": "なぜ消したかの一行要約（日誌に残る。消した節の見出しと文字数は自動で添わる。本文は残らない）"
+          "description": "なぜ消したかの一行要約（日誌に残る。消した節の見出しと文字数は自動で添えられる。本文は残らない）"
         }
       },
       "required": ["slug", "sections", "summary"],
