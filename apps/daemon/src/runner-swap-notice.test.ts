@@ -192,7 +192,9 @@ describe('noteRunnerSwap', () => {
     expect(wakeCalls[0]).toContain('入れ替えの知らせ');
     expect(wakeCalls[0]).toContain('引き取りの対象になりうる委譲は 0 本でした');
     expect(journalCalls).toHaveLength(1);
-    expect(journalCalls[0]?.decision).toContain('0 本だったが、器の入れ替わりを知らせるためクローンを起こした');
+    expect(journalCalls[0]?.decision).toContain(
+      '0 本だったが、器の入れ替わりを知らせるためクローンを起こした',
+    );
     // 起こした回は次の手のきっかけなので、定型の行の印は付けない
     expect(journalCalls[0]?.routine).toBeUndefined();
   });

@@ -160,7 +160,10 @@ describe('クローン — 暇なときの報告・外部の合図の束ね待�
       undefined,
       undefined,
       {},
-      { [INBOX_SETTLE_MS_ENV_KEY]: String(SETTLE_MS), [REPORT_SETTLE_MS_ENV_KEY]: String(SETTLE_MS) },
+      {
+        [INBOX_SETTLE_MS_ENV_KEY]: String(SETTLE_MS),
+        [REPORT_SETTLE_MS_ENV_KEY]: String(SETTLE_MS),
+      },
       viaEnv,
     );
     waiting.clone.post(report('r1', '報告1本目'));
