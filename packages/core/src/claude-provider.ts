@@ -757,7 +757,7 @@ export function buildManagerSessionOptions(request: ManagerSessionOptionsRequest
       ],
       // `PostToolUse` と `PostToolUseFailure` の片方だけを登録しない: 失敗・中断した道具呼び出しが日誌に1件も残らなくなるため
       PostToolUseFailure: postToolUseFailureMatchers(onPostToolUseFailure),
-      // クローンと同じ口（返り値の `systemMessage`）で、マネージャー用の指示を渡す: 窓を絞ると要約が起きるので、依頼の決まりを逐語で残させるため
+      // クローンと同じ口（返り値の `systemMessage`）で、マネージャー用の指示を渡す: 文脈が窓（SDK の既定）に達すれば要約は起きるので、依頼の決まりを逐語で残させるため
       PreCompact: [
         {
           hooks: [
