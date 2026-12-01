@@ -1394,7 +1394,7 @@ function coverageOf(
       source: 'journal の turn_input.signals',
       note:
         turnRows > 0
-          ? '実測。先頭 20 件まで。chars は 8000 字で切る前の長さ'
+          ? '実測。先頭 20 件まで。chars は本文の長さ（報告の本文は切らない）'
           : 'turn_input が無いので取れない（0 ではない）',
     },
     {

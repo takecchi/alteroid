@@ -260,8 +260,9 @@ describe('tick の要約は、同じ会話の中でも前回からの差分に�
   });
 
   // 日報は人間が普段読む唯一の層で、聞かずに決めたことを人間が後から読んで否定できることが最終承認の実体のため、
-  // 履歴の3節（決めたこと・記憶の更新・外部イベント）を縮めない（2026-11-17 のレビューでの判断。オーナーには未確認）。同じ材料の発意の tick は 5 件に縮む
-  it('⭐ 日報の要約は、節約が有効でも聞かずに決めたことと外部イベントを 15 件まで出す（発意の tick は 5 件）', async () => {
+  // 履歴の3節（決めたこと・記憶の更新・外部イベント）を縮めない（2026-11-17 のレビューでの判断。オーナーには未確認）。
+  // 以前は同じ材料の発意の tick だけ 5 件に縮んだ。2026-12-01 に縮めを外し、発意の tick も日報と同じ 15 件になった
+  it('⭐ 日報の要約も発意の tick の要約も、聞かずに決めたことと外部イベントを 15 件まで出す', async () => {
     const s = boot();
     await seed(s.stores);
 
@@ -279,15 +280,14 @@ describe('tick の要約は、同じ会話の中でも前回からの差分に�
     await waitFor(() => s.inputs.length > before, '日報の入力');
     const report = s.inputs[before] ?? '';
 
-    // 決めたこと 6 件: 日報は全部、発意の tick は新しい 5 件だけ（いちばん古い 0 番が省略の行へ回る）
+    // 決めたこと 6 件: どちらも全部
     for (const i of [0, 1, 2, 3, 4, 5]) expect(report).toContain(`聞かずに決めたこと ${i}（根拠`);
-    expect(self).not.toContain('聞かずに決めたこと 0（根拠');
-    for (const i of [1, 2, 3, 4, 5]) expect(self).toContain(`聞かずに決めたこと ${i}（根拠`);
-    // 外部イベント 20 件: 日報は新しい 15 件（19〜5）、発意の tick は新しい 5 件（19〜15）
+    for (const i of [0, 1, 2, 3, 4, 5]) expect(self).toContain(`聞かずに決めたこと ${i}（根拠`);
+    // 外部イベント 20 件: どちらも新しい 15 件（19〜5）
     expect(report).toContain('届いた出来事 5。');
     expect(report).not.toContain('届いた出来事 4。');
-    expect(self).toContain('届いた出来事 15。');
-    expect(self).not.toContain('届いた出来事 14。');
+    expect(self).toContain('届いた出来事 5。');
+    expect(self).not.toContain('届いた出来事 4。');
     await s.clone.stop();
   });
 });
@@ -478,10 +478,9 @@ describe('tick・報告の包みの固定文は、2回目以降も毎回同じ�
         expect(text).not.toContain(INSTRUCTION_REF);
         expectCompleteFull(text);
         expect(text).toContain('担当 7 の途中経過');
-        // 決めたことは新しい側から DIGEST_BODY_SHAPE_LIMIT（5）件まで: 6 件のうち古い 0 番は省略の行へ回る
+        // 決めたことは MAX_ITEMS（15）件まで（以前は 5 件で、6 件のうち古い 0 番は省略の行へ回った）: 6 件とも出る
         expect(text).toContain('聞かずに決めたこと 1');
-        expect(text).not.toContain('聞かずに決めたこと 0');
-        expect(text).toContain('…ほか 1 件');
+        expect(text).toContain('聞かずに決めたこと 0（根拠');
         expect(text).not.toContain(UNCHANGED_SECTION);
         expect(text).not.toMatch(/変わらない節:/u);
         expect(text).toContain('この件数は届いた合図の実数ではない');
@@ -522,9 +521,9 @@ describe('tick・報告の包みの固定文は、2回目以降も毎回同じ�
   });
 });
 
-// ALTEROID_TOKEN_SAVING_EXCERPT: Clone は要約を組むとき trimHistory をこの系統から渡す（切ると、履歴の節の件数の上限が節約の前の形に戻る）
-// 以前は「この期間に片付けた仕事」の節の件数（5 / 8）で測っていた。その節は #5469 P6b で無くなったので、同じ trimHistory が効く履歴の節（外部イベントの本文の形。DIGEST_BODY_SHAPE_LIMIT = 5 / MAX_ITEMS）で測る
-describe('抜粋の系統（ALTEROID_TOKEN_SAVING_EXCERPT）は、自発の tick の要約の履歴の節の件数に効く', () => {
+// 以前は抜粋の系統のスイッチ（既定は入り）で、自発の tick の要約の履歴の節（外部イベントの本文の形）が 5 件に縮み、切る（0・off）と全件出た。
+// スイッチは外れ、常に全件側（MAX_ITEMS まで）
+describe('自発の tick の要約の履歴の節は、MAX_ITEMS まで出る', () => {
   async function bodyShapeShown(env: NodeJS.ProcessEnv): Promise<number> {
     const s = boot({ env });
     for (let i = 0; i < 8; i += 1) {
@@ -541,9 +540,7 @@ describe('抜粋の系統（ALTEROID_TOKEN_SAVING_EXCERPT）は、自発の tick
     ).length;
   }
 
-  it('⭐ 既定（入り）は 5 件、切り（0）は 8 件すべてが出る', async () => {
-    expect(await bodyShapeShown({})).toBe(5);
-    expect(await bodyShapeShown({ ALTEROID_TOKEN_SAVING_EXCERPT: '0' })).toBe(8);
-    expect(await bodyShapeShown({ ALTEROID_TOKEN_SAVING_EXCERPT: 'off' })).toBe(8);
+  it('⭐ 既定で、8 件すべてが出る（以前の既定は 5 件）', async () => {
+    expect(await bodyShapeShown({})).toBe(8);
   });
 });

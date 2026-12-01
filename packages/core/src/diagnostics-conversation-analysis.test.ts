@@ -194,17 +194,17 @@ describe('会話の分析: turn_input（実測）', () => {
     expect(text).toContain('★ DENIAL_REPLY_ROUTE');
   });
 
-  it('signals: kind ごとの件数・chars、委譲ごと、8000 字超、取れなかった分（0 を置かない）', () => {
+  // 「8000 字超（切られた分）」の計器（overLimit / overLimitTotal）は、報告 1 件を切らなくなった（2026-12-01）ので外した。件数・chars は変わらず測る
+  it('signals: kind ごとの件数・chars、委譲ごと、取れなかった分（0 を置かない）', () => {
     const s = m.signals;
     expect(s.byKind.find((k) => k.kind === 'manager_report')).toMatchObject({
       count: 1,
-      overLimit: 1,
       chars: { sum: 9000, max: 9000 },
     });
-    expect(s.byKind.find((k) => k.kind === 'denial_notice')?.overLimit).toBe(0);
+    expect(s.byKind.find((k) => k.kind === 'denial_notice')).not.toHaveProperty('overLimit');
     // 本文を持たない種類は束で 0 が書かれ、取れない: 字数の集計は出さない
     expect(s.byKind.find((k) => k.kind === 'distill')).toMatchObject({ count: 1, chars: null });
-    expect(s.overLimitTotal).toBe(1);
+    expect(s).not.toHaveProperty('overLimitTotal');
     expect(s.omitted).toEqual({ rows: 1, total: 5 });
     expect(s.byManager.totalManagers).toBe(2);
     expect(s.byManager.rows.map((r) => [r.managerId, r.count, r.chars])).toEqual([
@@ -489,9 +489,9 @@ describe('会話の分析: 作業途中の混入の目安', () => {
     expect(f.intermediateChars.sum).toBe(Math.max(0, 300 - noisy.length));
   });
 
-  it('8000 字超の報告（切られる条件を満たす行）の件数と、報告1件の字数の分布', () => {
-    expect(c.overLimit).toMatchObject({ limit: 8000, reportRows: 2, rowsOverLimit: 1, share: 0.5 });
-    expect(c.overLimit.reportChars.max).toBe(8001);
+  // 「8000 字超の報告」の計器（c.overLimit）は、報告 1 件を切らなくなったので外した
+  it('8000 字超の報告も切らないので、「切られた分」の計器（overLimit）は節に無い', () => {
+    expect(c).not.toHaveProperty('overLimit');
   });
 
   it('コードブロック・パス風・スタックトレース風・Error:・tool_result 風を、注記を除いた主文で測る（行の割合は空行と囲みを除く）', () => {

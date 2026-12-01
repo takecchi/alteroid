@@ -32,7 +32,7 @@ import { READING, readingRef } from './turn-readings.js';
 // B1（`buildActivityDigest` の節ごとの切り出し）の純関数が、切り出し前の式と 1 文字も違わないことの歯。
 // 「移し替えで 1 文字も変えていない」ことの歯であって、文面の正しさの保証ではない（文面そのものは digest-full-text-pin.test.ts が全文で固定している）。
 // 下の `legacy*` は、切り出し前の `buildActivityDigest` の局所クロージャ・式の写しである。
-// `window.since` → `since`、`options.trimHistory !== false` → `foldOldTerminated` のように、局所の変数を引数の名前に置き換えただけで、式は変えていない。
+// `window.since` → `since`、（外れた）履歴の縮めの欄の判定 → `foldOldTerminated` のように、局所の変数を引数の名前に置き換えただけで、式は変えていない。
 // 切り出しの対象でない非公開の道具（`brief` / `omitted` / `journalWhere` / `classifyManagerForDigest` ほか）は、そのまま写してここに持つ
 // （これらは切り出し前から動いていない。写しが本体と食い違ったら、それは別の変更である）。
 

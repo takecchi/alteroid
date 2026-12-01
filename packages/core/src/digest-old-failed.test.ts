@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildActivityDigest, MAX_ITEMS } from './digest.js';
+import { buildActivityDigest, MAX_ITEMS, renderManagersSection } from './digest.js';
 import type { Job } from './schema.js';
 import type { Stores } from './store.js';
 import { createMemoryStores } from './testing.js';
@@ -66,16 +66,26 @@ describe('窓より前に終端した failed は、別の1行に畳む', () => {
     expect(section).not.toContain('boom');
   });
 
-  // ALTEROID_TOKEN_SAVING_EXCERPT=0（Clone は trimHistory: false を渡す）: 節約の前の形に戻り、窓より前の failed も1本ずつ出る
-  it('⭐ trimHistory: false なら、窓より前に終端した failed も1本ずつ出る（畳まない）', async () => {
+  // 以前は抜粋の系統のスイッチを切ると（Clone が履歴の縮めを止めて渡す）、節約の前の形に戻り窓より前の failed も1本ずつ出た。
+  // スイッチは外れ、digest は常に畳む（#5331 は別の PR で扱う）。畳まない経路は節の描画関数へ直に `foldOldTerminated: false` を渡して測る
+  it('⭐ 節の描画へ foldOldTerminated: false を渡すと、窓より前に終端した failed も1本ずつ出る（畳まない）', async () => {
     const stores = createMemoryStores();
     await put(stores, 'old-failed-a', 'failed', releasedAgo(14 * DAY));
     await put(stores, 'old-failed-b', 'failed', failureAgo(14 * DAY));
+    const managers = [
+      await stores.jobs.getJob('old-failed-a'),
+      await stores.jobs.getJob('old-failed-b'),
+    ].filter((job): job is Job => job !== null);
 
-    const section = sectionOf(
-      await buildActivityDigest(stores, window(), undefined, undefined, { trimHistory: false }),
-      '## マネージャー',
-    );
+    const section = renderManagersSection({
+      managers,
+      unreadableJobNote: null,
+      liveness: undefined,
+      awaitingBackground: undefined,
+      since: window().since,
+      foldOldTerminated: false,
+      excerptLimit: 200,
+    }).join('\n');
 
     expect(section).toMatch(/- old-failed-a \[/u);
     expect(section).toMatch(/- old-failed-b \[/u);

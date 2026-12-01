@@ -99,7 +99,7 @@ interface ManualSetup {
 
 async function runningManualSetup(
   managerId = 'mgr-withhold',
-  options: { withheldReportFlushMs?: number; tokenSavingExcerpt?: boolean } = {},
+  options: { withheldReportFlushMs?: number } = {},
 ): Promise<ManualSetup> {
   const job: Job = {
     id: managerId,
@@ -135,9 +135,6 @@ async function runningManualSetup(
     runners: registry,
     now: () => clock,
     withheldReportFlushMs: options.withheldReportFlushMs,
-    ...(options.tokenSavingExcerpt === undefined
-      ? {}
-      : { tokenSavingExcerpt: options.tokenSavingExcerpt }),
   });
 
   await pool.restore();
@@ -1074,42 +1071,10 @@ describe('畳んだ報告の冒頭は、配る知らせから消えない（最�
     await pool.stop();
   });
 
-  // トークン節約: 注記は直後の本報告と重なることが多いので、抜粋は新しい側の2本までに絞る
-  it('240字超の報告を6本畳んでも、抜粋は新しい側の2本だけで、注記は900字を超えない。古い4本は1行に回る', async () => {
+  // 反転（2026-12-01、オーナー「費用の心配は一切しない」）: 以前は「注記は直後の本報告と重なることが多いので、抜粋は新しい側の2本までに絞る」（予算 600 字。注記は 900 字未満・古い4本は1行へ）だった。
+  // 予算は節約の前の 1,500 字へ戻り、同じ6本で抜粋が2本を超えて載る（旧「抜粋の系統を切る」試験の期待）
+  it('⭐ 240字超の報告を6本畳むと、注記の予算は 1,500 字で、抜粋が2本を超えて載る', async () => {
     const { pool, stores, inbox, fake } = await runningManualSetup();
-
-    for (let n = 1; n <= 6; n += 1) {
-      fake.report('mgr-withhold', `報告${String(n).padStart(2, '0')} ${'あ'.repeat(300)}`, 'done', {
-        awaitingBackground: AWAITING,
-      });
-    }
-    await withheldDecisions(stores, 6);
-
-    fake.report('mgr-withhold', '本物の報告', 'done');
-    const text = await lastReportText(inbox, '本物の報告');
-    const note = text.slice(text.indexOf('（この間に'));
-    expect(note.length).toBeLessThan(900);
-    expect(note.split('\n').filter((line) => line.startsWith('- 20'))).toHaveLength(2);
-    expect(note).toContain('報告06 ');
-    expect(note).toContain('報告05 ');
-    expect(note).not.toContain('報告04 ');
-    expect(note).toContain('古い 4 本の冒頭は字数の予算で省いた');
-    expect(note).toContain('6 本配っていない');
-
-    // 落とした分の全文は日誌に在る（注記から引ける）
-    const exchanged = await stores.journal.list({ types: ['exchange'] });
-    expect(
-      exchanged.some((entry) => JSON.stringify(entry).includes(`報告01 ${'あ'.repeat(300)}`)),
-    ).toBe(true);
-
-    await pool.stop();
-  });
-
-  // ALTEROID_TOKEN_SAVING_EXCERPT=0: 注記の字数の予算を節約の前（1,500字）へ戻す。同じ6本で、抜粋が2本を超えて載る
-  it('⭐ 抜粋の系統を切ると、同じ240字超の6本でも注記の予算は 1,500 字になり、抜粋が2本を超えて載る', async () => {
-    const { pool, stores, inbox, fake } = await runningManualSetup('mgr-withhold', {
-      tokenSavingExcerpt: false,
-    });
 
     for (let n = 1; n <= 6; n += 1) {
       fake.report('mgr-withhold', `報告${String(n).padStart(2, '0')} ${'あ'.repeat(300)}`, 'done', {
@@ -1128,6 +1093,12 @@ describe('畳んだ報告の冒頭は、配る知らせから消えない（最�
     expect(note).toContain('報告04 ');
     expect(note.length).toBeGreaterThan(900);
     expect(note).toContain('6 本配っていない');
+
+    // 落とした分の全文は日誌に在る（注記から引ける）
+    const exchanged = await stores.journal.list({ types: ['exchange'] });
+    expect(
+      exchanged.some((entry) => JSON.stringify(entry).includes(`報告01 ${'あ'.repeat(300)}`)),
+    ).toBe(true);
 
     await pool.stop();
   });

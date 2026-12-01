@@ -93,8 +93,6 @@ const FILE = {
 const REJECTED = [{ name: 'link.txt', reason: 'symlink は送れない' }];
 
 interface Spec {
-  /** `tokenSavingExcerpt`（既定 true） */
-  excerpt?: boolean;
   /** 畳む判断の `decision` の日誌だけ、開けるまで止める（畳む前の `await` の中に報告を居させる） */
   gate?: boolean;
   /** 台帳の `status` */
@@ -215,7 +213,6 @@ async function open(spec: Spec = {}) {
     },
     post: () => {},
     runners: createRunnerRegistry([runner]),
-    tokenSavingExcerpt: spec.excerpt ?? true,
   });
   opened.push(pool);
   await pool.restore();
@@ -673,24 +670,22 @@ describe('段4: 背景処理の完了待ち（awaitingBackground）の畳み', (
     `);
   });
 
-  it('追い越された報告の foldedTurn: unreported が在れば真（failure でも真）、無ければ偽。fullText と excerpt の組み合わせで配る text が変わる', async () => {
+  // 以前は excerpt（節約の有効/無効）の組み合わせでも配る text が変わった。スイッチは外れ、配る text は常に全文（旧「excerpt 無効」側）
+  it('追い越された報告の foldedTurn: unreported が在れば真（failure でも真）、無ければ偽。fullText の有無で配る text が変わる（常に全文）', async () => {
     const seen: Record<string, unknown> = {};
-    const cases: Record<string, { excerpt: boolean; fields: Partial<ReportEvent> }> = {
-      'excerpt 有効・fullText 無し・unreported': {
-        excerpt: true,
+    const cases: Record<string, { fields: Partial<ReportEvent> }> = {
+      'fullText 無し・unreported': {
         fields: { unreported: { reason: '畳む直前の書き出し' } },
       },
-      'excerpt 有効・fullText 有り・failure': {
-        excerpt: true,
+      'fullText 有り・failure': {
         fields: { fullText: '途中\n結論', text: '結論', failure: CRASH_FAILURE },
       },
-      'excerpt 無効・fullText 有り・どちらも無し': {
-        excerpt: false,
+      'fullText 有り・どちらも無し': {
         fields: { fullText: '途中\n結論', text: '結論' },
       },
     };
     for (const [label, c] of Object.entries(cases)) {
-      const s = await open({ gate: true, excerpt: c.excerpt });
+      const s = await open({ gate: true });
       s.push(report({ awaitingBackground: AWAITING, ...c.fields }));
       await s.reached;
       s.push({ type: 'closed', managerId: ID, status: 'done', reason: '背景処理が終わった' });
@@ -701,31 +696,19 @@ describe('段4: 背景処理の完了待ち（awaitingBackground）の畳み', (
     }
     expect(seen).toMatchInlineSnapshot(`
       {
-        "excerpt 有効・fullText 有り・failure": [
+        "fullText 有り・failure": [
           [
             "mgr-deliver-pin",
             "report",
-            "結論
-
-      （途中の発言を含む全文 5 字は manager_report managerId=mgr-deliver-pin で読める。これはターンの最後の発言だけである）",
+            "途中
+      結論",
             null,
             null,
             "full",
             true,
           ],
         ],
-        "excerpt 有効・fullText 無し・unreported": [
-          [
-            "mgr-deliver-pin",
-            "report",
-            "調べ終えた",
-            null,
-            null,
-            "full",
-            true,
-          ],
-        ],
-        "excerpt 無効・fullText 有り・どちらも無し": [
+        "fullText 有り・どちらも無し": [
           [
             "mgr-deliver-pin",
             "report",
@@ -735,6 +718,17 @@ describe('段4: 背景処理の完了待ち（awaitingBackground）の畳み', (
             null,
             "full",
             false,
+          ],
+        ],
+        "fullText 無し・unreported": [
+          [
+            "mgr-deliver-pin",
+            "report",
+            "調べ終えた",
+            null,
+            null,
+            "full",
+            true,
           ],
         ],
       }
@@ -942,9 +936,10 @@ describe('段4: 添付つきの背景待ち（成果物を握り潰さない）'
   });
 });
 
-describe('段4: 配る text（excerpt の有無・fullText）と foldedTurn', () => {
-  it('excerpt 有効: fullText が無ければ text、有れば text に全文の在りかの1行を添える。emit の全欄（kind・requestId・markup・full・foldedTurn・reportFiles）', async () => {
-    const s = await open({ excerpt: true });
+// 以前は「excerpt 有効」（既定）で、fullText が在れば text に全文の在りかの1行を添えて配っていた（#5269）。いまは常に全文を配る
+describe('段4: 配る text（fullText）と foldedTurn', () => {
+  it('fullText が無ければ text。emit の全欄（kind・requestId・markup・full・foldedTurn・reportFiles）', async () => {
+    const s = await open();
     const plain = await s.report(report());
     expect(plain).toMatchInlineSnapshot(`
       {
@@ -965,33 +960,10 @@ describe('段4: 配る text（excerpt の有無・fullText）と foldedTurn', ()
         "withholds": [],
       }
     `);
-    const withFull = await open({ excerpt: true });
-    const r = await withFull.report(report({ text: '結論', fullText: '途中の発言\n結論' }));
-    expect(r).toMatchInlineSnapshot(`
-      {
-        "decisions": [],
-        "emits": [
-          [
-            "mgr-deliver-pin",
-            "report",
-            "結論
-
-      （途中の発言を含む全文 8 字は manager_report managerId=mgr-deliver-pin で読める。これはターンの最後の発言だけである）",
-            null,
-            null,
-            "full",
-            false,
-            null,
-          ],
-        ],
-        "queues": [],
-        "withholds": [],
-      }
-    `);
   });
 
-  it('excerpt 無効: fullText が在れば全文を配る（無ければ text）', async () => {
-    const s = await open({ excerpt: false });
+  it('fullText が在れば途中の発言を含む全文を配る（全文の在りかの行は添えない）。無ければ text', async () => {
+    const s = await open();
     const withFull = await s.report(report({ text: '結論', fullText: '途中の発言\n結論' }));
     expect(withFull).toMatchInlineSnapshot(`
       {
@@ -1013,7 +985,7 @@ describe('段4: 配る text（excerpt の有無・fullText）と foldedTurn', ()
         "withholds": [],
       }
     `);
-    const plain = await open({ excerpt: false });
+    const plain = await open();
     const r = await plain.report(report());
     expect(r).toMatchInlineSnapshot(`
       {

@@ -3,12 +3,11 @@ import type { InboxEvent } from './schema.js';
 import { createMemoryStores, humanMessage } from './testing.js';
 import { setup, lineStartingWith, waitFor, withoutQueueNotice } from './clone-test-harness.js';
 import type { FakeCall } from './clone-test-harness.js';
-import {
-  MANAGER_REPORT_BODY_LIMIT,
-  REPORT_FOLLOW_UP_GUIDE,
-  REPORT_FOLLOW_UP_REF,
-} from './clone-batch-prompts.js';
+import { REPORT_FOLLOW_UP_GUIDE, REPORT_FOLLOW_UP_REF } from './clone-batch-prompts.js';
 import { CONFIRMATION_GUIDE, READING, readingRef } from './turn-readings.js';
+
+// 外した報告 1 件の本文の上限（#5466。2026-12-01 に外した）の値。かつては超えると頭だけを出していた。いまは超えても切らないことを測る目安に使う
+const FORMER_BODY_LIMIT = 8_000;
 
 // 3つの describe で共有する: 定義を describe ごとに置くと、実時間の待ちの数（scripts/wallclock-waits-baseline.json、#2146）が describe の数だけ増えるため
 const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 400));
@@ -76,8 +75,8 @@ describe('クローン — 同じマネージャーの連続する report をま
   }, 15_000);
 
   it(
-    '巨大な報告8件（各1.5万字。1件の上限で頭だけになるが、合計はなお予算超過）の束は予算に収まり、' +
-      '切った件数と journal_read での取り方を名乗る。省いた分の全文は journal_read で実際に引ける（issue #955）',
+    '巨大な報告8件（各1.5万字。1件は切らないが、合計は予算超過）の束は予算に収まり、' +
+      '省いた件数と journal_read での取り方を名乗る。省いた分の全文は journal_read で実際に引ける（issue #955）',
     async () => {
       const s = setup();
 
@@ -103,9 +102,9 @@ describe('クローン — 同じマネージャーの連続する report をま
 
       expect(merged.length).toBeLessThan(60_000);
 
-      // 最新の報告は頭だけが出る（1件の上限）。末尾は切れる
+      // 最新の報告は全文が出る（1件は切らない。反転: 以前は頭だけで末尾が切れていた）。古い側は束の予算で省く
       expect(merged).toContain('報告8先頭');
-      expect(merged).not.toContain('報告8末尾');
+      expect(merged).toContain('報告8末尾');
       expect(merged).not.toContain('報告1先頭');
 
       const noticeLine = lineStartingWith(merged, '⚠ 本文の合計が文字数の予算');
@@ -133,7 +132,8 @@ describe('クローン — 同じマネージャーの連続する report をま
     20_000,
   );
 
-  it('巨大な単発の報告（6万字）は1件の上限で頭だけにし、全体の字数と全文の取り方を名乗る。その取り方で全文が引ける（issue #955）', async () => {
+  // 反転: 以前は「6万字の単発は1件の上限で頭だけにし、全体の字数と全文の取り方を名乗る」ことを測っていた。いまは切らず全文で届く（日誌にも全文が在る）
+  it('巨大な単発の報告（6万字）は切らず全文で届き、日誌にも全文が在る（issue #955）', async () => {
     const s = setup();
     const huge = '単発先頭' + 'y'.repeat(60_000) + '単発末尾';
     s.clone.post(managerMessage('huge-single', 'mgr-single', huge));
@@ -150,21 +150,11 @@ describe('クローン — 同じマネージャーの連続する report をま
         text.includes('マネージャー mgr-single から届いた。（報告）'),
       ) ?? '';
 
-    expect(input.length).toBeLessThan(11_000);
-    expect(input).toContain('単発先頭');
-    expect(input).not.toContain('単発末尾');
-    const notice = lineStartingWith(input, '⚠ 本文が長いので');
-    // 全体の字数（'単発先頭' 4 ＋ 60,000 ＋ '単発末尾' 4）と、直近は manager_report・それ以前は journal_read の両方
-    expect(notice).toContain('全体 60,008 字');
-    expect(notice).toContain('manager_report');
-    expect(notice).toContain('managerId: "mgr-single"');
-    expect(notice).toContain('journal_read');
-    const since = /since: "([^"]+)"/.exec(notice)?.[1] ?? '';
-    expect(since).not.toBe('');
+    expect(input).toContain(huge);
+    expect(input).not.toContain('⚠ 本文が長いので');
     const exchanges = (await s.stores.journal.list({
       types: ['exchange'],
       with: ['manager'],
-      since,
       limit: 200,
     })) as { text: string }[];
     expect(exchanges.some((entry) => entry.text.includes(huge))).toBe(true);
@@ -172,8 +162,9 @@ describe('クローン — 同じマネージャーの連続する report をま
     await s.clone.stop();
   }, 20_000);
 
-  it('⭐ 抜粋の系統を切る（ALTEROID_TOKEN_SAVING_EXCERPT=0）と、巨大な単発の報告も1件の上限で切らず全文で届く', async () => {
-    const s = setup(undefined, createMemoryStores(), {}, { ALTEROID_TOKEN_SAVING_EXCERPT: '0' });
+  // 旧題は「抜粋の系統を切る（環境変数の切）と」。スイッチを外して常にこの形になったので、環境変数なしの既定で測る
+  it('⭐ 既定で、巨大な単発の報告も1件の上限で切らず全文で届く', async () => {
+    const s = setup(undefined, createMemoryStores());
     const huge = '単発先頭' + 'y'.repeat(60_000) + '単発末尾';
     s.clone.post(managerMessage('huge-single-off', 'mgr-single', huge));
     await waitFor(
@@ -201,10 +192,10 @@ describe('クローン — 同じマネージャーの連続する report をま
     await s.clone.stop();
   });
 
-  it('1件の上限ちょうどの報告は1文字も切らない', async () => {
+  it('かつての1件の上限ちょうどの報告は1文字も切らない', async () => {
     const s = setup();
-    const exact = `ちょうど先頭${'y'.repeat(MANAGER_REPORT_BODY_LIMIT - 12)}ちょうど末尾`;
-    expect(exact.length).toBe(MANAGER_REPORT_BODY_LIMIT);
+    const exact = `ちょうど先頭${'y'.repeat(FORMER_BODY_LIMIT - 12)}ちょうど末尾`;
+    expect(exact.length).toBe(FORMER_BODY_LIMIT);
     s.clone.post(managerMessage('exact', 'mgr-exact', exact));
     await waitFor(
       () => (s.calls[0]?.inputs ?? []).some((input) => input.includes('ちょうど先頭')),
@@ -217,9 +208,9 @@ describe('クローン — 同じマネージャーの連続する report をま
     await s.clone.stop();
   });
 
-  it('質問・許可確認は、1件の上限を超えても切らない（返事を書くのに本文が要る）', async () => {
+  it('質問・許可確認は、かつての1件の上限を超えても切らない（返事を書くのに本文が要る）', async () => {
     const s = setup();
-    const longQuestion = `質問の先頭${'q'.repeat(MANAGER_REPORT_BODY_LIMIT * 2)}質問の末尾`;
+    const longQuestion = `質問の先頭${'q'.repeat(FORMER_BODY_LIMIT * 2)}質問の末尾`;
     s.clone.post(managerMessage('long-q', 'mgr-q', longQuestion, 'question', 'req-q'));
     await waitFor(
       () => (s.calls[0]?.inputs ?? []).some((input) => input.includes('質問の先頭')),
@@ -231,7 +222,7 @@ describe('クローン — 同じマネージャーの連続する report をま
     expect(question).toContain(longQuestion);
     expect(question).not.toContain('本文が長いので');
 
-    const longPermission = `許可の先頭${'p'.repeat(MANAGER_REPORT_BODY_LIMIT * 2)}許可の末尾`;
+    const longPermission = `許可の先頭${'p'.repeat(FORMER_BODY_LIMIT * 2)}許可の末尾`;
     s.clone.post(managerMessage('long-p', 'mgr-p', longPermission, 'permission', 'req-p'));
     await waitFor(
       () => (s.calls[0]?.inputs ?? []).some((input) => input.includes('許可の先頭')),
@@ -246,7 +237,8 @@ describe('クローン — 同じマネージャーの連続する report をま
     await s.clone.stop();
   }, 20_000);
 
-  it('切った報告でも、本文の末尾に付く「途中の発言を含む全文」の案内は消えない', async () => {
+  // 反転: 以前は「切った報告でも末尾の案内は残る」（切ったことを示す注記が出る）を測っていた。いまは切らないので、長い報告でも本文も案内も全部そのまま出る
+  it('長い報告でも、本文の末尾に付く「途中の発言を含む全文」の案内は消えず、本文も切らない', async () => {
     const s = setup();
     const tail =
       '\n\n（途中の発言を含む全文 99999 字は manager_report managerId=mgr-tail で読める。' +
@@ -255,7 +247,7 @@ describe('クローン — 同じマネージャーの連続する report をま
       managerMessage(
         'tail',
         'mgr-tail',
-        `案内先頭${'t'.repeat(MANAGER_REPORT_BODY_LIMIT * 2)}${tail}`,
+        `案内先頭${'t'.repeat(FORMER_BODY_LIMIT * 2)}${tail}`,
       ),
     );
     await waitFor(
@@ -263,12 +255,12 @@ describe('クローン — 同じマネージャーの連続する report をま
       '単発の報告のターンが投げられる',
     );
     const input = (s.calls[0] as FakeCall).inputs.find((text) => text.includes('案内先頭')) ?? '';
-    expect(input).toContain('本文が長いので');
-    expect(input).toContain(tail);
+    expect(input).not.toContain('本文が長いので');
+    expect(input).toContain(`案内先頭${'t'.repeat(FORMER_BODY_LIMIT * 2)}${tail}`);
     await s.clone.stop();
   });
 
-  it('全文の案内が無い長い報告でも、在庫・重複の注記（配っていない報告の冒頭の一覧）は切らない', async () => {
+  it('全文の案内が無い長い報告でも、在庫・重複の注記（配っていない報告の冒頭の一覧）も本文も切らない', async () => {
     const s = setup();
     const withheldNote =
       '\n\n（この間に、背景処理の完了待ちで畳んだターンの報告を 3 本配っていない（最初 A / 最後 B）。' +
@@ -280,7 +272,7 @@ describe('クローン — 同じマネージャーの連続する report をま
       managerMessage(
         'inv',
         'mgr-inv',
-        `在庫先頭${'i'.repeat(MANAGER_REPORT_BODY_LIMIT * 2)}${withheldNote}${dupNote}`,
+        `在庫先頭${'i'.repeat(FORMER_BODY_LIMIT * 2)}${withheldNote}${dupNote}`,
       ),
     );
     await waitFor(
@@ -288,19 +280,21 @@ describe('クローン — 同じマネージャーの連続する report をま
       '単発の報告のターンが投げられる',
     );
     const input = (s.calls[0] as FakeCall).inputs.find((text) => text.includes('在庫先頭')) ?? '';
-    expect(input).toContain('本文が長いので');
+    expect(input).not.toContain('本文が長いので');
     expect(input).toContain(withheldNote + dupNote);
     expect(input).toContain('畳報告の冒頭XYZ');
     await s.clone.stop();
   });
 
-  it('束の中の巨大な報告も1件ずつ頭だけになり、小さい報告は落ちない（issue #955）', async () => {
+  // 反転: 以前は「束の中の巨大な報告は1件ずつ頭だけになる」を測っていた。いまは1件は切らず、小さい報告が落ちないことを測る。
+  // 束の合計の予算（47,500 字。プロンプトの長さの理由で残した）の内に収まる 4 万字の報告で測る。予算を超える1件は束の予算で頭が残る（上の「束の予算」の試験が持つ）
+  it('束の中の巨大な報告も1件は切らず、小さい報告は落ちない（issue #955）', async () => {
     const s = setup();
     s.clone.post(humanMessage('先客'));
     await waitFor(() => (s.calls[0]?.inputs.length ?? 0) === 1, '先客のターンが投げられる');
     s.clone.post(managerMessage('small-1', 'mgr-mix', '小さい報告'));
     s.clone.post(
-      managerMessage('huge-last', 'mgr-mix', '最新先頭' + 'z'.repeat(60_000) + '最新末尾'),
+      managerMessage('huge-last', 'mgr-mix', '最新先頭' + 'z'.repeat(40_000) + '最新末尾'),
     );
     const batchHeadline = 'マネージャー mgr-mix から届いた報告を、処理待ちのあいだに続けて';
     await waitFor(
@@ -310,12 +304,9 @@ describe('クローン — 同じマネージャーの連続する report をま
     await settle();
     const merged =
       (s.calls[0] as FakeCall).inputs.find((input) => input.includes(batchHeadline)) ?? '';
-    expect(merged.length).toBeLessThan(20_000);
     expect(merged).toContain('最新先頭');
-    expect(merged).not.toContain('最新末尾');
-    const notice = lineStartingWith(merged, '⚠ 本文が長いので');
-    expect(notice).toContain('journal_read');
-    expect(notice).toContain('manager_report');
+    expect(merged).toContain('最新末尾');
+    expect(merged).not.toContain('本文が長いので');
     expect(merged).toContain('小さい報告');
     expect(merged).not.toContain('本文の合計が');
     await s.clone.stop();
@@ -1280,7 +1271,7 @@ describe('クローン — 起点の違う合図をまとめて読む', () => {
 
     const inputs = (s.calls[0] as FakeCall).inputs;
     expect(inputs).toHaveLength(3);
-    // 束の分け方は届いた本文の字数で決まる（20,000 字 × 3 は予算 47,500 字を超える）。各件の表示は 1 件の上限（`MANAGER_REPORT_BODY_LIMIT`）で頭だけになる
+    // 束の分け方は届いた本文の字数で決まる（20,000 字 × 3 は予算 47,500 字を超える）。各件は切らずに出る（1 件の上限は外した）
     expect(inputs[1] ?? '').toContain('大A');
     expect(inputs[1] ?? '').toContain('大B');
     expect(inputs[1] ?? '').not.toContain('大C');

@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import {
   buildActivityDigest,
   DIGEST_COUNTS_TOOLS_NOTE,
-  DIGEST_BODY_SHAPE_LIMIT,
   DIGEST_COUNTS_TOOLS_REF,
   DIGEST_MANAGER_EXCERPT_LIMIT,
   MAX_ITEMS,
@@ -268,8 +267,9 @@ describe('件数の形の要約（#4938 の案2）', () => {
   });
 });
 
-// 節約の入り切り（`trimHistory`）で、マネージャー節の抜粋の長さと履歴の節の件数が変わる。切（false）の出力は節約の前のまま
-describe('マネージャー節の抜粋は、節約が有効なとき DIGEST_MANAGER_EXCERPT_LIMIT 字に収まる', () => {
+// 以前は節約の入り切り（digest の履歴の縮めの欄）で、マネージャー節の抜粋の長さ（80 字 / 200 字）と履歴の節の件数（5 件 / 15 件）が変わっていた。
+// 2026-12-01 にスイッチを外し、常に節約の前の形（200 字・15 件）になった。以下は、その既定の形を測る（旧「切」側の期待値を既定に移した）
+describe('マネージャー節の抜粋は、既定で DIGEST_MANAGER_EXCERPT_LIMIT（200）字に収まる', () => {
   const LONG = 300;
 
   async function seedLongManagers(stores: Stores): Promise<void> {
@@ -294,27 +294,23 @@ describe('マネージャー節の抜粋は、節約が有効なとき DIGEST_MA
   it.each([
     ['全体の形', undefined],
     ['件数の形', 'counts' as const],
-  ])('%s: 有効（既定）なら依頼も直近の報告も 80 字、切なら 200 字', async (_name, shape) => {
+  ])('%s: 既定で依頼も直近の報告も 200 字', async (_name, shape) => {
     const stores = createMemoryStores();
     await seedLongManagers(stores);
-    const build = (trimHistory: boolean | undefined) =>
-      buildActivityDigest(stores, window(), undefined, undefined, { shape, trimHistory });
     const requestRow = /\] (あ+)…（/gu;
     const reportRow = /直近の報告: (い+)…（/gu;
 
-    const trimmed = sectionOf(await build(undefined), '## マネージャー');
-    expect(DIGEST_MANAGER_EXCERPT_LIMIT).toBe(80);
-    expect(bodyLengths(trimmed, requestRow)).toEqual([80, 80, 80]);
-    expect(bodyLengths(trimmed, reportRow)).toEqual([80, 80, 80]);
-    expect(trimmed).toContain(`…（${LONG - 80} 文字省略。全 ${LONG} 文字）`);
-
-    const untrimmed = sectionOf(await build(false), '## マネージャー');
-    expect(bodyLengths(untrimmed, requestRow)).toEqual([200, 200, 200]);
-    expect(bodyLengths(untrimmed, reportRow)).toEqual([200, 200, 200]);
-    expect(untrimmed).toContain(`…（${LONG - 200} 文字省略。全 ${LONG} 文字）`);
+    const section = sectionOf(
+      await buildActivityDigest(stores, window(), undefined, undefined, { shape }),
+      '## マネージャー',
+    );
+    expect(DIGEST_MANAGER_EXCERPT_LIMIT).toBe(200);
+    expect(bodyLengths(section, requestRow)).toEqual([200, 200, 200]);
+    expect(bodyLengths(section, reportRow)).toEqual([200, 200, 200]);
+    expect(section).toContain(`…（${LONG - 200} 文字省略。全 ${LONG} 文字）`);
   });
 
-  it('上限より短い依頼と報告は、有効でも切れない', async () => {
+  it('上限より短い依頼と報告は切れない', async () => {
     const stores = createMemoryStores();
     const now = new Date().toISOString();
     await stores.jobs.putJob({
@@ -333,7 +329,7 @@ describe('マネージャー節の抜粋は、節約が有効なとき DIGEST_MA
   });
 });
 
-describe('履歴の節の件数は、節約が有効なとき DIGEST_BODY_SHAPE_LIMIT 件に縮み、切なら MAX_ITEMS 件のまま', () => {
+describe('履歴の節の件数は、既定で MAX_ITEMS 件（5 件に縮めない）', () => {
   const TOTAL = 20;
 
   async function seedHistory(stores: Stores): Promise<void> {
@@ -386,26 +382,19 @@ describe('履歴の節の件数は、節約が有効なとき DIGEST_BODY_SHAPE_
     ['聞かずに決めたこと', '## 聞かずに決めたこと'],
     ['記憶の更新', '## 記憶の更新'],
     ['届いた外部イベント', '## 届いた外部イベント'],
-  ])('%s: 有効なら 5 件と「…ほか 15 件」、切なら 15 件と「…ほか 5 件」', async (_name, heading) => {
+  ])('%s: 既定で 15 件と「…ほか 5 件」（旧: 有効なら 5 件と「…ほか 15 件」）', async (_name, heading) => {
     const stores = createMemoryStores();
     await seedHistory(stores);
 
-    const trimmed = await buildActivityDigest(stores, window());
-    expect(rowsOf(trimmed, heading)).toHaveLength(DIGEST_BODY_SHAPE_LIMIT);
-    expect(omittedOf(trimmed, heading)).toEqual([
-      expect.stringContaining(`…ほか ${TOTAL - DIGEST_BODY_SHAPE_LIMIT} 件`),
-    ]);
-
-    const untrimmed = await buildActivityDigest(stores, window(), undefined, undefined, {
-      trimHistory: false,
-    });
-    expect(rowsOf(untrimmed, heading)).toHaveLength(MAX_ITEMS);
-    expect(omittedOf(untrimmed, heading)).toEqual([
+    const digest = await buildActivityDigest(stores, window());
+    expect(MAX_ITEMS).toBe(15);
+    expect(rowsOf(digest, heading)).toHaveLength(MAX_ITEMS);
+    expect(omittedOf(digest, heading)).toEqual([
       expect.stringContaining(`…ほか ${TOTAL - MAX_ITEMS} 件`),
     ]);
   });
 
-  it('有効でも、エスカレーションと人間の回答待ちは MAX_ITEMS 件のまま出る（発行元別の件数の表も縮まない）', async () => {
+  it('エスカレーションと人間の回答待ちも MAX_ITEMS 件のまま出る（発行元別の件数の表も縮まない）', async () => {
     const stores = createMemoryStores();
     await seedHistory(stores);
 
@@ -422,12 +411,13 @@ describe('履歴の節の件数は、節約が有効なとき DIGEST_BODY_SHAPE_
     expect(trimmed).toContain(`- ci: ${TOTAL} 件`);
   });
 
-  // 日報が渡す欄（`keepOversightHistory`）。日報は人間が後から読んで否定できる材料なので、履歴の3節を縮めない。担当の抜粋は日報でも 80 字のまま
+  // 旧: 日報が渡す欄（`keepOversightHistory`）。日報は人間が後から読んで否定できる材料なので、履歴の3節を縮めなかった。
+  // 欄は外した（既定が全日報の形になった）ので、日報も同じ既定の呼びで 15 件と、担当の抜粋 200 字が出ることを測る
   it.each([
     ['聞かずに決めたこと', '## 聞かずに決めたこと'],
     ['記憶の更新', '## 記憶の更新'],
     ['届いた外部イベント', '## 届いた外部イベント'],
-  ])('%s: 有効でも keepOversightHistory なら MAX_ITEMS 件出る', async (_name, heading) => {
+  ])('%s: 日報の材料も（欄を渡さず）MAX_ITEMS 件出る', async (_name, heading) => {
     const stores = createMemoryStores();
     await seedHistory(stores);
     const now = new Date().toISOString();
@@ -440,9 +430,7 @@ describe('履歴の節の件数は、節約が有効なとき DIGEST_BODY_SHAPE_
       request: 'あ'.repeat(300),
     });
 
-    const oversight = await buildActivityDigest(stores, window(), undefined, undefined, {
-      keepOversightHistory: true,
-    });
+    const oversight = await buildActivityDigest(stores, window());
 
     expect(rowsOf(oversight, heading)).toHaveLength(MAX_ITEMS);
     expect(omittedOf(oversight, heading)).toEqual([

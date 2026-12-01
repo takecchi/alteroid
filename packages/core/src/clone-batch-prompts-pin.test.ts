@@ -7,7 +7,6 @@ import {
   humanTurnText,
   managerReportBatchPrompt,
   mixedSignalBatchPrompt,
-  MANAGER_REPORT_BODY_LIMIT,
   ORIGIN_NO_TASK_GUIDE,
   REPORT_FOLLOW_UP_GUIDE,
 } from './clone-batch-prompts.js';
@@ -59,7 +58,6 @@ const NOW = new Date('2026-11-01T12:00:00.000Z');
 
 describe('定数', () => {
   it('値と文面', () => {
-    expect(MANAGER_REPORT_BODY_LIMIT).toBe(8_000);
     expect(REPORT_FOLLOW_UP_GUIDE).toMatchInlineSnapshot(`
       "続きが要るなら \`manager_send\` で指示を出し、要らないなら何もしなくてよい。
       学びや判断の基準になったことがあれば記憶へ移すこと。"
@@ -330,7 +328,8 @@ describe('managerReportBatchPrompt', () => {
     `);
   });
 
-  it('1件の本文の上限（ちょうど・+1・末尾の注記は残す・本文が上限内なら注記が長くても切らない）', () => {
+  // 反転: 以前は「1件の本文の上限」（頭だけを出す）を測っていた。費用を理由に報告を切らない方針（2026-12-01）で上限を外したので、長さによらず全文が出ることを測る
+  it('1件の本文は長さにかかわらず切らない（末尾の注記も本文も全部そのまま出る）', () => {
     const at = '2026-11-01T11:00:00.000Z';
     const tail = '\n\n（途中の発言を含む全文 journal_read で引ける）';
     const events = [
@@ -343,7 +342,7 @@ describe('managerReportBatchPrompt', () => {
         at,
       ),
     ];
-    expect(managerReportBatchPrompt(events, origin, NOW, new Map(), 50)).toMatchInlineSnapshot(`
+    expect(managerReportBatchPrompt(events, origin, NOW, new Map())).toMatchInlineSnapshot(`
       "[system] マネージャー mgr-a から届いた報告を、処理待ちのあいだに続けて **4 件** まとめて渡す（要約していない）。
       **まとめて読んでから答えよ。** 後の報告が前の報告を補足・訂正していることがある。**最後まで読んでから判断すること。**
 
@@ -354,16 +353,12 @@ describe('managerReportBatchPrompt', () => {
       aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
       **(2)** 受け取ってから約1時間経過（受け取った時刻: 2026-11-01T11:00:00.000Z）。
 
-      bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb…
-
-      ⚠ 本文が長いので、頭の 50 字だけを出した（全体 51 字）。全文は、この担当の直近の報告なら \`manager_report\`（managerId: "mgr-a"）、それ以前の報告なら \`journal_read\` で引ける。 全文の取り方: \`journal_read\` に \`types: ["exchange"]\` と \`since: "2026-11-01T11:00:00.000Z"\` を渡して絞り込む（マネージャー mgr-a からのreport が処理されるたびに、"[応答] [mgr-a/report] " で始まる全文を、この束を渡す前に日誌へ個別に書いてある）。
+      bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
       **(3)** 受け取ってから約1時間経過（受け取った時刻: 2026-11-01T11:00:00.000Z）。
 
-      cccccccccccccccccccccccccccccccccccccccccccccccccc…
+      cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
 
       （途中の発言を含む全文 journal_read で引ける）
-
-      ⚠ 本文が長いので、頭の 50 字だけを出した（全体 80 字）。全文は、この担当の直近の報告なら \`manager_report\`（managerId: "mgr-a"）、それ以前の報告なら \`journal_read\` で引ける。 全文の取り方: \`journal_read\` に \`types: ["exchange"]\` と \`since: "2026-11-01T11:00:00.000Z"\` を渡して絞り込む（マネージャー mgr-a からのreport が処理されるたびに、"[応答] [mgr-a/report] " で始まる全文を、この束を渡す前に日誌へ個別に書いてある）。
       **(4)** 受け取ってから約1時間経過（受け取った時刻: 2026-11-01T11:00:00.000Z）。
 
       dddddddddd
@@ -377,35 +372,29 @@ describe('managerReportBatchPrompt', () => {
     `);
   });
 
-  it('1件の本文の上限は、日本語・改行・空白をそのまま残して数える（畳まない）', () => {
+  // 反転: 以前は上限 8 字で日本語・改行・空白を残して頭だけを出すことを測っていた。いまは切らないので、そのまま全部出ることを測る
+  it('1件の本文は、日本語・改行・空白をそのまま残して全部出す（切らない）', () => {
     const at = '2026-11-01T11:00:00.000Z';
     const body = `あ\n\n い  う${'え'.repeat(10)}`;
-    const text = managerReportBatchPrompt([report('r1', body, at)], origin, NOW, new Map(), 8);
-    expect(text).toContain('\nあ\n\n い  う…\n');
-    expect(text).toContain('頭の 8 字だけを出した（全体 18 字）');
+    const text = managerReportBatchPrompt([report('r1', body, at)], origin, NOW, new Map());
+    expect(text).toContain(`\n${body}\n`);
+    expect(text).not.toContain('本文が長いので');
   });
 
-  it('1件の本文の上限は、補助面の文字をコードポイントで数え、切り口で孤立サロゲートを出さない', () => {
+  // 反転: 以前は補助面の文字をコードポイントで数えて切り口で孤立サロゲートを出さないことを測っていた。いまは切らないので、絵文字が1つも欠けずに出ることを測る
+  it('1件の本文は、補助面の文字も欠けずに全部出す（切らない）', () => {
     const at = '2026-11-01T11:00:00.000Z';
-    // 10 コードポイント（UTF-16 では 20）。上限 10 ちょうどなら切らない
-    const exact = '😀'.repeat(10);
-    expect(
-      managerReportBatchPrompt([report('r1', exact, at)], origin, NOW, new Map(), 10),
-    ).toContain(`\n${exact}\n`);
-    expect(
-      managerReportBatchPrompt([report('r1', exact, at)], origin, NOW, new Map(), 10),
-    ).not.toContain('本文が長いので');
-    // 1 超: 先頭 10 コードポイント + …（絵文字を割らない）
-    const over = '😀'.repeat(11);
-    const cut = managerReportBatchPrompt([report('r2', over, at)], origin, NOW, new Map(), 10);
-    expect(cut).toContain(`\n${exact}…\n`);
-    expect(cut).toContain('頭の 10 字だけを出した（全体 11 字）');
-    expect(cut).not.toMatch(
+    const long = '😀'.repeat(11);
+    const text = managerReportBatchPrompt([report('r2', long, at)], origin, NOW, new Map());
+    expect(text).toContain(`\n${long}\n`);
+    expect(text).not.toContain('本文が長いので');
+    expect(text).not.toMatch(
       /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/,
     );
   });
 
-  it('既定の上限（8,000 字）と、束の本文の予算（47,500 字）を超えた古い側の省略', () => {
+  // 反転: 以前は「既定の上限（8,000 字）」で h を 8,000 字に切った形と、上限を無限にした形の2つを固定していた。いまは常に後者（1件は切らない）で、束の本文の予算（47,500 字）を超えた古い側の省略だけが残る
+  it('束の本文の予算（47,500 字）を超えた古い側の省略（1件の本文は切らない）', () => {
     const at = '2026-11-01T11:00:00.000Z';
     const events = [
       report('r1', 'a'.repeat(20_000), at),
@@ -438,44 +427,13 @@ describe('managerReportBatchPrompt', () => {
       <g×7900>
       **(8)** 受け取ってから約1時間経過（受け取った時刻: 2026-11-01T11:00:00.000Z）。
 
-      <h×8000>…
-
-      ⚠ 本文が長いので、頭の 8,000 字だけを出した（全体 9,000 字）。全文は、この担当の直近の報告なら \`manager_report\`（managerId: "mgr-a"）、それ以前の報告なら \`journal_read\` で引ける。 全文の取り方: \`journal_read\` に \`types: ["exchange"]\` と \`since: "2026-11-01T11:00:00.000Z"\` を渡して絞り込む（マネージャー mgr-a からのreport が処理されるたびに、"[応答] [mgr-a/report] " で始まる全文を、この束を渡す前に日誌へ個別に書いてある）。
+      <h×9000>
 
       起点の会話: c1（読み方は〈起点の task〉）
       結び付いた task: t1（task_say で書ける。task_list で読める）
 
       （読み方は〈報告の束〉）"
     `);
-    expect(fold(managerReportBatchPrompt(events, origin, NOW, new Map(), Number.POSITIVE_INFINITY)))
-      .toMatchInlineSnapshot(`
-        "[system] マネージャー mgr-a から届いた報告を、処理待ちのあいだに続けて **8 件** まとめて渡す（要約していない）。
-        **まとめて読んでから答えよ。** 後の報告が前の報告を補足・訂正していることがある。**最後まで読んでから判断すること。**
-
-        ---
-
-        ⚠ 本文の合計が文字数の予算（47,500 文字）に当たったので、古い 3 件（8 件中、新しい 5 件だけを本文つきで出した）は本文を省いた。 全文の取り方: \`journal_read\` に \`types: ["exchange"]\` と \`since: "2026-11-01T11:00:00.000Z"\` を渡して絞り込む（マネージャー mgr-a からのreport が処理されるたびに、"[応答] [mgr-a/report] " で始まる全文を、この束を渡す前に日誌へ個別に書いてある）。
-        **(4)** 受け取ってから約1時間経過（受け取った時刻: 2026-11-01T11:00:00.000Z）。
-
-        <d×7900>
-        **(5)** 受け取ってから約1時間経過（受け取った時刻: 2026-11-01T11:00:00.000Z）。
-
-        <e×7900>
-        **(6)** 受け取ってから約1時間経過（受け取った時刻: 2026-11-01T11:00:00.000Z）。
-
-        <f×7900>
-        **(7)** 受け取ってから約1時間経過（受け取った時刻: 2026-11-01T11:00:00.000Z）。
-
-        <g×7900>
-        **(8)** 受け取ってから約1時間経過（受け取った時刻: 2026-11-01T11:00:00.000Z）。
-
-        <h×9000>
-
-        起点の会話: c1（読み方は〈起点の task〉）
-        結び付いた task: t1（task_say で書ける。task_list で読める）
-
-        （読み方は〈報告の束〉）"
-      `);
   });
 });
 

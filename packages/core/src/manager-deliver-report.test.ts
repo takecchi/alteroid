@@ -7,9 +7,9 @@ import {
   outwardReportDecisionOf,
   overtakenReportDecisionOf,
   quotaMarkArgsOf,
-  reportEmitTextOf,
 } from './manager-deliver-report.js';
 import type { ManagerReportFiles } from './manager-outbox-fetch.js';
+import { reportFullTextOf } from './manager-notices.js';
 import { FAILED_REPORT_PARTIAL_MARKER } from './sdk-failure.js';
 import { WITHHELD_REPORT_EXCERPT } from './withheld-reports.js';
 
@@ -155,21 +155,14 @@ describe('quotaMarkArgsOf', () => {
   });
 });
 
-describe('reportEmitTextOf', () => {
+// 以前は `reportEmitTextOf(excerpt, event)` で、節約が有効（既定）なら最後の発言＋全文の在りかの1行、無効なら全文を配っていた（#5269）。
+// スイッチは外れ、配る本文は常に全文（無効側）。`Pool#deliverReport` は `reportFullTextOf` を使う
+describe('配る報告の本文（旧 reportEmitTextOf）', () => {
   const base = { managerId: 'm1', text: '最後の発言' };
   const withFull = { ...base, fullText: '途中\n最後の発言' };
 
-  it('節約が有効: 途中の発言が無ければ text のまま。在れば全文の在りかの行を添える', () => {
-    expect(reportEmitTextOf(true, base)).toBe('最後の発言');
-    expect(reportEmitTextOf(true, withFull)).toBe(
-      '最後の発言\n\n' +
-        '（途中の発言を含む全文 8 字は manager_report managerId=m1 で読める。' +
-        'これはターンの最後の発言だけである）',
-    );
-  });
-
-  it('節約が無効: fullText が在れば全文、無ければ text', () => {
-    expect(reportEmitTextOf(false, withFull)).toBe('途中\n最後の発言');
-    expect(reportEmitTextOf(false, base)).toBe('最後の発言');
+  it('fullText が在れば途中の発言を含む全文、無ければ text。全文の在りかの行は添えない', () => {
+    expect(reportFullTextOf(withFull)).toBe('途中\n最後の発言');
+    expect(reportFullTextOf(base)).toBe('最後の発言');
   });
 });

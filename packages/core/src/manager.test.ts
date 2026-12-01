@@ -251,8 +251,6 @@ interface SetupOptions {
   // 省略時は渡さない: 本番と同じ既定（3000ms）のまま走らせるため。
   // 窓の後に届く知らせの中身を測る試験だけが `TEST_NOTICE_WINDOW_MS` を渡す。
   synthesizedNoticeWindowMs?: number;
-  // 省略時は渡さない: プールが環境変数 ALTEROID_TOKEN_SAVING_EXCERPT（既定は入り）を読む本番と同じ形のまま走らせるため。
-  tokenSavingExcerpt?: boolean;
 }
 
 // 窓の満了を待つ試験だけ既定より短く取る。0 に近づけすぎない: 1回の `restore()` で
@@ -302,9 +300,6 @@ function setup(
     ...(options.synthesizedNoticeWindowMs === undefined
       ? {}
       : { synthesizedNoticeWindowMs: options.synthesizedNoticeWindowMs }),
-    ...(options.tokenSavingExcerpt === undefined
-      ? {}
-      : { tokenSavingExcerpt: options.tokenSavingExcerpt }),
   });
   return { pool, stores, sessions, inbox, runner };
 }
@@ -3743,8 +3738,10 @@ describe('前のセッションへ戻れなかったとき（M4 受け入れ基�
 // もとは「6つとも受信箱へ届く」を固定していたが、途中の「〜を確かめます」の連なりまで毎回クローンの文脈へ積まれ、読み直しの費用になっていた。
 // 受信箱へは最後の発言（`result` の一片ではなく、最後の assistant の本文まるごと）だけを配り、全文は台帳（`lastReport` ＝ manager_report と画面）と日誌に残す。
 // 「欠けていることが誰にも見えない」は、配る本文に全文の在りかと字数を1行添えることで塞ぐ。
+// 【2026-12-01 反転】オーナー「費用の心配は一切しない。費用を理由に絞っている箇所は全てバグ」で、上の絞りは外した。受信箱へも途中の発言を含む全文を配る。
 describe('マネージャーの報告を黙って落とさない', () => {
-  it('道具で分断された本文は、受信箱へは最後の発言と全文の在りかが届き、6つとも台帳と日誌に残る', async () => {
+  // 反転（2026-12-01、オーナー「費用の心配は一切しない」）: 受信箱へ最後の発言＋全文の在りかだけを配っていた（#5269）のをやめ、途中の発言を含む全文を配る。台帳と日誌に残る点は変わらない
+  it('道具で分断された本文は、受信箱へは途中の発言を含む全文が届き、6つとも台帳と日誌にも残る', async () => {
     const s = setup();
     const { managerId } = await s.pool.start({ request: '6セクションで報告して' });
     const session = s.sessions[0] as FakeSession;
@@ -3762,14 +3759,11 @@ describe('マネージャーの報告を黙って落とさない', () => {
     });
     const delivered = reports.map((event) => (event as { text: string }).text).join('\n');
 
-    // 最後の発言は `result` の一片（## 5・## 6）ではなく、まるごと届く
-    for (const section of ['## 4', '## 5', '## 6']) {
+    // 途中の発言（## 1〜3）も、最後の発言（## 4〜6。`result` の一片 ## 5・## 6 ではなくまるごと）も届く
+    for (const section of ['## 1', '## 2', '## 3', '## 4', '## 5', '## 6']) {
       expect(delivered).toContain(section);
     }
-    for (const section of ['## 1', '## 2', '## 3']) {
-      expect(delivered).not.toContain(section);
-    }
-    expect(delivered).toContain(`manager_report managerId=${managerId}`);
+    expect(delivered).not.toContain(`manager_report managerId=${managerId}`);
 
     const listed = (await s.pool.list()).find((m) => m.managerId === managerId);
     const journal = ((await s.stores.journal.list({ types: ['exchange'] })) as { text: string }[])
@@ -3783,8 +3777,9 @@ describe('マネージャーの報告を黙って落とさない', () => {
     await s.pool.stop();
   });
 
-  it('⭐ 抜粋の系統を切る（ALTEROID_TOKEN_SAVING_EXCERPT=0）と、受信箱へも途中の発言を含む全文が届く（最後の発言だけにしない）', async () => {
-    const s = setup(undefined, { tokenSavingExcerpt: false });
+  // 以前は抜粋の系統を切ったとき（環境変数の切）だけの試験だった。スイッチは外れ、これが既定
+  it('⭐ 受信箱へも途中の発言を含む全文が届く（最後の発言だけにしない。全文の在りかの行も添えない）', async () => {
+    const s = setup();
     const { managerId } = await s.pool.start({ request: '6セクションで報告して' });
     const session = s.sessions[0] as FakeSession;
 

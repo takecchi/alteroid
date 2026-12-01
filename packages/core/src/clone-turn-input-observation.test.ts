@@ -450,7 +450,6 @@ describe('buildTurnInputEntry', () => {
       { kind: 'missing', conversationId: null },
       new Date('2026-11-15T00:00:00.000Z'),
       new Map(),
-      20_000,
     );
     expect(unrenderedIds).toEqual(['r0']);
     const observation = {

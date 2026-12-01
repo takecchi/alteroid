@@ -68,7 +68,7 @@ export const DELIVERY_KINDS: readonly ConversationKind[] = [
   'denial_notice',
   'folded_bundle',
 ];
-/** 報告から来た配達行（8000 字の上限・末尾の注記・案内の対象） */
+/** 報告から来た配達行（末尾の注記・案内の対象） */
 export const REPORT_FAMILY_KINDS: readonly ConversationKind[] = [
   'report',
   'denial_notice',

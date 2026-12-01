@@ -1,14 +1,21 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildActivityDigest, DIGEST_RETAIN_LIMIT } from './digest.js';
+import {
+  buildActivityDigest,
+  DIGEST_RETAIN_LIMIT,
+  DIGEST_ROUTINE_DECISION_TAG,
+  MAX_ITEMS,
+} from './digest.js';
 import { journalEntrySchema } from './schema.js';
 import type { Stores } from './store.js';
 import { createMemoryStores } from './testing.js';
 
-// decision の `routine`（器の機構が定型で書いた行の印）が、要約の「聞かずに決めたこと」の一覧と件数から外れることの試験。
+// decision の `routine`（器の機構が定型で書いた行の印）は、要約の「聞かずに決めたこと」の一覧から外さず、行の頭の札（〔定型〕）で見分けさせる試験。
+// 以前（トークン節約の系統3 #5330）は、定型の行を一覧にも件数にも入れず「器の機構が定型で書いた記録 N 件は一覧に入れていない」の1行だけを出していた。
+// 費用を理由に絞らない方針で、除外を外した（印と書く側は残る）。
 
 const window = () => ({ since: new Date(Date.now() - 60_000) });
-const NOTE_HEAD = '（器の機構が定型で書いた記録 ';
+const NOTE_HEAD = '器の機構が定型で書いた記録';
 
 function sectionOf(digest: string, heading: string): string {
   const lines = digest.split('\n');
@@ -35,58 +42,71 @@ async function seed(stores: Stores, human: number, routine: number): Promise<voi
   for (let i = 0; i < routine; i += 1) await stores.journal.append(routineRow(i));
 }
 
+const rowsOf = (section: string): string[] =>
+  section.split('\n').filter((line) => line.startsWith('- '));
+const taggedOf = (section: string): string[] =>
+  rowsOf(section).filter((row) => row.includes(DIGEST_ROUTINE_DECISION_TAG));
+
 describe('decision.routine の要約への効き方', () => {
-  it('routine の行は一覧にも件数にも入らず、注記が1行出る', async () => {
+  it('routine の行も一覧と件数に入り、行の頭に札が付く（札の無い行は札なし）', async () => {
     const stores = createMemoryStores();
     await seed(stores, 2, 3);
     const digest = await buildActivityDigest(stores, window());
-    expect(digest).toContain('自分で決めたこと 2 /');
+    expect(digest).toContain('自分で決めたこと 5 /');
     const section = sectionOf(digest, '## 聞かずに決めたこと');
     expect(section).toContain('判断 0');
-    expect(section).not.toContain('未追跡のファイル');
-    expect(section).toContain(
-      '（器の機構が定型で書いた記録 3 件は一覧に入れていない。`journal_read` の types=["decision"] で見える）',
+    expect(section).toContain('未追跡のファイル');
+    expect(section).not.toContain(NOTE_HEAD);
+    expect(taggedOf(section)).toHaveLength(3);
+    const humanRows = rowsOf(section).filter((row) => row.includes('判断 '));
+    expect(humanRows).toHaveLength(2);
+    expect(humanRows.some((row) => row.includes(DIGEST_ROUTINE_DECISION_TAG))).toBe(false);
+    // 札は日時の次、本文の頭に付く
+    expect(rowsOf(section).find((row) => row.includes('未追跡のファイル'))).toMatch(
+      /^- \S+ 〔定型〕作業ツリー /u,
     );
   });
 
-  it('定型の行が無いときは注記を1文字も出さない（印の無い行は今までどおり一覧に出る）', async () => {
+  it('定型の行が無いときは札を1文字も出さない（印の無い、定型と同じ文面の古い行にも付けない）', async () => {
     const stores = createMemoryStores();
     await seed(stores, 3, 0);
-    // 印の無い、定型と同じ文面の古い行
     await stores.journal.append({ ...routineRow(9), routine: undefined });
     const digest = await buildActivityDigest(stores, window());
+    expect(digest).not.toContain(DIGEST_ROUTINE_DECISION_TAG);
     expect(digest).not.toContain(NOTE_HEAD);
     expect(digest).toContain('自分で決めたこと 4 /');
     expect(sectionOf(digest, '## 聞かずに決めたこと')).toContain('未追跡のファイル');
   });
 
-  it('定型の行だけの窓でも注記だけが出て、件数は 0', async () => {
+  it('定型の行だけの窓でも、行は札付きで出て、件数は数える', async () => {
     const stores = createMemoryStores();
     await seed(stores, 0, 2);
     const digest = await buildActivityDigest(stores, window());
-    expect(digest).toContain('自分で決めたこと 0 /');
-    expect(sectionOf(digest, '## 聞かずに決めたこと')).toContain(`${NOTE_HEAD}2 件`);
+    expect(digest).toContain('自分で決めたこと 2 /');
+    const section = sectionOf(digest, '## 聞かずに決めたこと');
+    expect(taggedOf(section)).toHaveLength(2);
+    expect(section).not.toContain(NOTE_HEAD);
   });
 
-  it('保持上限を routine が食わない', async () => {
+  it('保持上限（DIGEST_RETAIN_LIMIT）は routine も同じ枠で数え、出すのは MAX_ITEMS 件までで残りは件数で示す', async () => {
     const stores = createMemoryStores();
-    await seed(stores, 0, 1);
     for (let i = 0; i < DIGEST_RETAIN_LIMIT + 5; i += 1) {
       await stores.journal.append(routineRow(i));
     }
-    await stores.journal.append({ type: 'decision', decision: '古い側の判断', grounds: '記憶' });
     const digest = await buildActivityDigest(stores, window());
-    expect(digest).toContain('自分で決めたこと 1 /');
-    expect(digest).toContain(`${NOTE_HEAD}${DIGEST_RETAIN_LIMIT + 6} 件`);
+    const section = sectionOf(digest, '## 聞かずに決めたこと');
+    expect(taggedOf(section)).toHaveLength(MAX_ITEMS);
+    expect(section).toContain('…ほか');
+    expect(section).not.toContain(NOTE_HEAD);
   });
 
-  it('counts の形の「聞かずに決めたこと」も定型を除く', async () => {
+  it('counts の形の「聞かずに決めたこと」も定型を数える', async () => {
     const stores = createMemoryStores();
     await seed(stores, 2, 4);
     const counts = await buildActivityDigest(stores, window(), undefined, undefined, {
       shape: 'counts',
     });
-    expect(counts).toContain('聞かずに決めたこと 2 ');
+    expect(counts).toContain('聞かずに決めたこと 6 ');
   });
 
   it('schema は routine の有る行も無い行も読む', () => {
@@ -101,28 +121,5 @@ describe('decision.routine の要約への効き方', () => {
     const withMark = journalEntrySchema.safeParse({ ...base, routine: true });
     expect(withMark.success).toBe(true);
     expect(journalEntrySchema.safeParse({ ...base, routine: false }).success).toBe(false);
-  });
-});
-
-describe('字数の前後（旧い形の行 = routine 無し と 新しい形の行）', () => {
-  it('クローンの判断 5 件＋定型 15 件で、節が縮む', async () => {
-    const build = async (marked: boolean): Promise<string> => {
-      const stores = createMemoryStores();
-      for (let i = 0; i < 15; i += 1) {
-        await stores.journal.append({ ...routineRow(i), routine: marked ? true : undefined });
-      }
-      for (let i = 0; i < 5; i += 1) {
-        await stores.journal.append({ type: 'decision', decision: `判断 ${i}`, grounds: '記憶' });
-      }
-      // `trimHistory: false` で測る: 節約が有効だと旧い形の定型 15 件も 5 件に縮み、定型を除いた効果が見えなくなるため
-      return sectionOf(
-        await buildActivityDigest(stores, window(), undefined, undefined, { trimHistory: false }),
-        '## 聞かずに決めたこと',
-      );
-    };
-    const before = await build(false);
-    const after = await build(true);
-    console.info(`聞かずに決めたこと節の字数: 前 ${before.length} / 後 ${after.length}`);
-    expect(after.length).toBeLessThan(before.length / 2);
   });
 });

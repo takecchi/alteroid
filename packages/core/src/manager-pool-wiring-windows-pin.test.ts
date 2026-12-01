@@ -8,7 +8,6 @@ import { fakeRunnerClient } from './runner-client.test-support.js';
 import { createRunnerRegistry } from './runner-protocol.js';
 import { SYNTHESIZED_NOTICE_WINDOW_MS } from './synthesized-notice.js';
 import { createMemoryStores } from './testing.js';
-import { resolveTokenSavingExcerpt } from './token-saving-switches.js';
 import { resolveWithheldReportFlushMs } from './withheld-reports.js';
 
 // `Pool` の `constructor` のうち、在庫＋見回り（ブロック D: `WithheldReportsStore`・`TurnEndWatch`）と、
@@ -21,7 +20,7 @@ import { resolveWithheldReportFlushMs } from './withheld-reports.js';
 //   - 共有参照（`#records`・`#tokenIdentities`・`#supersedePending`・`withheld.reports`・`withheld.carriedToWindow`・`#quotaWindows`）が
 //     `Pool` の持つ同じ物（`toBe`）で、コピーでないこと
 //   - 窓の ms 値（既定値と注入値）の素通しと、`trackedGenerationSilent` の素通し
-//   - 関数の口を呼ぶと `Pool` の側で引き直した結果になること（時計・`#tokenSavingExcerpt`・`#withheldReportFlushMs`・`#stopped` の読み直し、
+//   - 関数の口を呼ぶと `Pool` の側で引き直した結果になること（時計・`#withheldReportFlushMs`・`#stopped` の読み直し、
 //     引数を取りこぼさない、async の皮で包まない、非同期の口の microtask の周回数）
 // 期待の文字列・数は、いまの作りの出力から `-u` で生成して目で読んで写したもの（仕様を先に書いたものではない）。
 // 実時間では待たない: 時計は注入し、タイマーは fake にする。
@@ -163,7 +162,6 @@ function fnOf(name: string, key: string): Fn {
 type PoolExtra = Pick<
   ManagerPoolOptions,
   | 'withheldReportFlushMs'
-  | 'tokenSavingExcerpt'
   | 'synthesizedNoticeWindowMs'
   | 'quotaStopWindowMs'
   | 'resumeConfirmTimeoutMs'
@@ -406,7 +404,6 @@ describe('Pool の constructor の配線: 在庫＋見回り（D）と窓 4 種�
           "nowIso": "function",
           "persist": "function",
           "records": "Map",
-          "tokenSavingExcerpt": "function",
           "withheldReportFlushMs": "function",
         },
       }
@@ -473,7 +470,6 @@ describe('Pool の constructor の配線: 在庫＋見回り（D）と窓 4 種�
           "now": "now/0",
           "nowIso": "nowIso/0",
           "persist": "persist/1",
-          "tokenSavingExcerpt": "tokenSavingExcerpt/0",
           "withheldReportFlushMs": "withheldReportFlushMs/0",
         },
       }
@@ -540,7 +536,6 @@ describe('Pool の constructor の配線: 在庫＋見回り（D）と窓 4 種�
       synthesizedWindowMs: portsOf('SynthesizedNoticeWindows').windowMs,
       restoredWindowMs: portsOf('RestoredWindows').windowMs,
       restoredConfirmTimeoutMs: portsOf('RestoredWindows').confirmTimeoutMs,
-      tokenSavingExcerpt: fnOf('WithheldReportsStore', 'tokenSavingExcerpt')(),
       withheldReportFlushMs: fnOf('WithheldReportsStore', 'withheldReportFlushMs')(),
     };
     expect(values).toMatchInlineSnapshot(`
@@ -549,7 +544,6 @@ describe('Pool の constructor の配線: 在庫＋見回り（D）と窓 4 種�
         "restoredConfirmTimeoutMs": 600000,
         "restoredWindowMs": 30000,
         "synthesizedWindowMs": 3000,
-        "tokenSavingExcerpt": true,
         "withheldReportFlushMs": 1800000,
       }
     `);
@@ -557,7 +551,6 @@ describe('Pool の constructor の配線: 在庫＋見回り（D）と窓 4 種�
     expect(values.restoredWindowMs).toBe(QUOTA_STOP_WINDOW_MS);
     expect(values.synthesizedWindowMs).toBe(SYNTHESIZED_NOTICE_WINDOW_MS);
     expect(values.restoredConfirmTimeoutMs).toBe(RESUME_CONFIRM_TIMEOUT_MS);
-    expect(values.tokenSavingExcerpt).toBe(resolveTokenSavingExcerpt());
     expect(values.withheldReportFlushMs).toBe(resolveWithheldReportFlushMs());
   });
 
@@ -567,14 +560,12 @@ describe('Pool の constructor の配線: 在庫＋見回り（D）と窓 4 種�
       synthesizedNoticeWindowMs: 22_222,
       resumeConfirmTimeoutMs: 33_333,
       withheldReportFlushMs: 44_444,
-      tokenSavingExcerpt: false,
     });
     expect({
       quotaWindowMs: portsOf('QuotaStopWindows').windowMs,
       synthesizedWindowMs: portsOf('SynthesizedNoticeWindows').windowMs,
       restoredWindowMs: portsOf('RestoredWindows').windowMs,
       restoredConfirmTimeoutMs: portsOf('RestoredWindows').confirmTimeoutMs,
-      tokenSavingExcerpt: fnOf('WithheldReportsStore', 'tokenSavingExcerpt')(),
       withheldReportFlushMs: fnOf('WithheldReportsStore', 'withheldReportFlushMs')(),
     }).toMatchInlineSnapshot(`
       {
@@ -582,34 +573,26 @@ describe('Pool の constructor の配線: 在庫＋見回り（D）と窓 4 種�
         "restoredConfirmTimeoutMs": 33333,
         "restoredWindowMs": 11111,
         "synthesizedWindowMs": 22222,
-        "tokenSavingExcerpt": false,
         "withheldReportFlushMs": 44444,
       }
     `);
   });
 
-  it('読む口（tokenSavingExcerpt / withheldReportFlushMs）は構築の後に決まる値を返す', async () => {
+  // 以前は抜粋の系統を返す読む口も同じ形で測っていた（スイッチを外したので withheldReportFlushMs だけ）
+  it('読む口（withheldReportFlushMs）は構築の後に決まる値を返す', async () => {
     // 在庫を作る時点では `Pool` の欄がまだ空（欄の代入は在庫の構築より後）。口は呼ぶ時に読むので、注入値が返る
-    const on = await open({ tokenSavingExcerpt: true, withheldReportFlushMs: 1_000 });
-    const onValues = [
-      fnOf('WithheldReportsStore', 'tokenSavingExcerpt')(),
-      fnOf('WithheldReportsStore', 'withheldReportFlushMs')(),
-    ];
+    const on = await open({ withheldReportFlushMs: 1_000 });
+    const onValues = [fnOf('WithheldReportsStore', 'withheldReportFlushMs')()];
     expect(on.pool).toBeDefined();
-    const off = await open({ tokenSavingExcerpt: false, withheldReportFlushMs: 2_000 });
-    const offValues = [
-      fnOf('WithheldReportsStore', 'tokenSavingExcerpt')(),
-      fnOf('WithheldReportsStore', 'withheldReportFlushMs')(),
-    ];
+    const off = await open({ withheldReportFlushMs: 2_000 });
+    const offValues = [fnOf('WithheldReportsStore', 'withheldReportFlushMs')()];
     expect(off.pool).toBeDefined();
     expect({ onValues, offValues }).toMatchInlineSnapshot(`
       {
         "offValues": [
-          false,
           2000,
         ],
         "onValues": [
-          true,
           1000,
         ],
       }
@@ -1223,7 +1206,6 @@ describe('Pool の constructor の配線: 在庫＋見回り（D）と窓 4 種�
       WithheldReportsStore: [
         ['now', []],
         ['nowIso', []],
-        ['tokenSavingExcerpt', []],
         ['withheldReportFlushMs', []],
         ['emitFlush', [JOB_ID, 'x']],
       ],
@@ -1305,7 +1287,6 @@ describe('Pool の constructor の配線: 在庫＋見回り（D）と窓 4 種�
           "emitFlush": false,
           "now": false,
           "nowIso": false,
-          "tokenSavingExcerpt": false,
           "withheldReportFlushMs": false,
         },
       }
