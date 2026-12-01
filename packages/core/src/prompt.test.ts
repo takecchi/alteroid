@@ -693,7 +693,8 @@ describe('buildDistillPrompt — 定期の棚卸しと、引き直した2つの�
     expect(prompt).toContain(
       '`memory_section_move`（節を別の文書へ移す）は、人間が書いた文書に対しても通る',
     );
-    expect(prompt).toContain('全文置換・削除・frontmatter の更新ができない');
+    // 節の削除（memory_section_delete）が加わり、統合の走行から断られる操作の列挙に入った。断られる側の列挙を丸ごと測る（語が増えても減っても落ちる）
+    expect(prompt).toContain('全文置換・削除・節の削除・frontmatter の更新ができない');
   });
 
   it('⭐ 畳むもの（棚卸しの本題）が仕事として書かれている', () => {

@@ -53,7 +53,9 @@ describe('describeMemoryDuplicateHeadings — 食い違い・重複の候補', (
   });
 
   it('見出しも中身も同一の節が同じ文書に在るときは、節id が曖昧で節の道具では指せないと名乗る', () => {
-    const content = '## 同じ\n\n同じ本文\n\n## 同じ\n\n同じ本文\n';
+    // 節の中身は次の見出しの直前まで（空行込み）なので、末尾の節にも同じ空行を置いて中身を揃える
+    const content = '## 同じ\n\n同じ本文\n\n## 同じ\n\n同じ本文\n\n';
+    expect(idOf(content, '## 同じ', 0)).toBe(idOf(content, '## 同じ', 1));
     const out = describeMemoryDuplicateHeadings([{ slug: 'a', content }]);
 
     expect(out).toContain('⚠同じ文書に見出しも中身も同一の節が在る');
