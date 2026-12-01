@@ -486,7 +486,9 @@ export function createRunnerApp(deps: RunnerAppDeps) {
   // 委譲の木のスレッド数・プロセス数（`treeTasks`、#6905）も同じ写しから、同じ条件で付ける: 切り離しの数えと帰属が別になると食い違うため
   const withObservedCounts = <T extends { managerId: string }>(
     managers: readonly T[],
-  ): Array<T & { detachedProcesses?: number; treeTasks?: { threads: number; processes: number } }> => {
+  ): Array<
+    T & { detachedProcesses?: number; treeTasks?: { threads: number; processes: number } }
+  > => {
     const counts = taskBreakdownReader.detachedProcessCounts();
     if (counts === undefined) return [...managers];
     // 走査の後に名簿へ入った委譲は数えていない: 0 本とは言わず欄を付けない

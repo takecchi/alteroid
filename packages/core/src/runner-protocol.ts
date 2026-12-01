@@ -511,7 +511,10 @@ export const runnerExecutionResourcesSchema = z.object({
         })
         .optional(),
       unattributed: z
-        .object({ threads: z.number().int().nonnegative(), processes: z.number().int().nonnegative() })
+        .object({
+          threads: z.number().int().nonnegative(),
+          processes: z.number().int().nonnegative(),
+        })
         .optional(),
       /**
        * `mode` は `'observe'` と `'reclaim'` の両方を受け付ける: 受け取る側を先に広げないと、版がずれた窓でこの欄が丸ごと落ちる。
