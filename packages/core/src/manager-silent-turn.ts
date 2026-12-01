@@ -22,8 +22,11 @@ export interface ManagerSilentTurn {
 /**
  * 担当の手番のまま `MANAGER_SILENT_TURN_MS` 以上、報告も動きも無ければ、その観測を返す。そうでなければ `undefined`。
  *
- * - 担当の手番: `running`、または背景処理の完了待ちで閉じた `done`（`isAwaitingBackgroundHold`）。
- *   `waiting_human`・クローンへの問いが開いている（`waiting` が空でない）間（どちらもクローンの手番）・ただの `done`（報告して手が空いた）・終端は外す
+ * - 担当の手番: `running`、背景処理の完了待ちで閉じた `done`（`isAwaitingBackgroundHold`）、または走りかけの処理
+ *   （runner が観測している背景処理か切り離したプロセス）を残したまま閉じた `done`（`doneWithLiveWork`。#6887）。
+ *   `waiting_human`・クローンへの問いが開いている（`waiting` が空でない）間（どちらもクローンの手番）・走りかけの処理を残していないただの `done`（報告して手が空いた）・終端は外す
+ * - `doneWithLiveWork` は呼び手が渡す: 本数は runner の観測（`ManagerSummary` の側の材料）で、この関数の入力の `job` には無い。
+ *   報告の本文の文言からは判定しない（PRD「委譲の終わり方」）
  * - 最後の動き: `lastEventAt`（作業者の `tool_use` も actor 付きで進める）・`job.lastReportAt`・`job.turnStartedAt` の遅いほう。
  *   **`job.updatedAt` は使わない**: 退避 ref の運び直し・貸し出しの更新などデーモン自身の書き込みで進み、黙っている委譲を動いていると見せる
  * - 起点は `observingSinceMs`（デーモンが観測を始めた時刻）より前へ倒さない: `lastEventAt` は再起動で消えるので、
@@ -40,10 +43,14 @@ export function silentTurnOf(
   },
   nowMs: number,
   observingSinceMs: number,
+  doneWithLiveWork: boolean,
 ): ManagerSilentTurn | undefined {
   const { job } = record;
   if (record.waiting.length > 0) return undefined;
-  const ownTurn = isRunningJobStatus(job.status) || isAwaitingBackgroundHold(job, nowMs);
+  const ownTurn =
+    isRunningJobStatus(job.status) ||
+    isAwaitingBackgroundHold(job, nowMs) ||
+    (job.status === 'done' && doneWithLiveWork);
   if (!ownTurn) return undefined;
   const activityMs = Math.max(
     ...[record.lastEventAt, job.lastReportAt, job.turnStartedAt]

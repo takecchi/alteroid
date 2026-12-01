@@ -3,7 +3,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { describeSilentTurn } from './clone-tools-manager-describe.js';
 import { AWAITING_BACKGROUND_HOLD_LIMIT_MS } from './job-awaiting-background.js';
 import { createManagerPool, type ManagerPool, type ManagerSummary } from './manager.js';
-import { MANAGER_SILENT_TURN_MS, silentTurnOf } from './manager-silent-turn.js';
+import {
+  MANAGER_SILENT_TURN_MS,
+  silentTurnOf as silentTurnOfRecord,
+} from './manager-silent-turn.js';
 import { FakeRunnerClientBase, fakeRunnerClient } from './runner-client.test-support.js';
 import {
   createRunnerRegistry,
@@ -28,6 +31,14 @@ import { createMemoryStores } from './testing.js';
 // 閾値の値そのものも縛るため、ここへ字面で置く。
 const MINUTE = 60_000;
 const THRESHOLD_MS = 60 * MINUTE;
+
+// 走りかけの処理を残していない委譲が既定（#6887 より前の線の試験は、この既定のまま読む）。残している done は `doneWithLiveWork` で明示する
+const silentTurnOf = (
+  record: Parameters<typeof silentTurnOfRecord>[0],
+  nowMs: number,
+  observingSinceMs: number,
+  doneWithLiveWork = false,
+) => silentTurnOfRecord(record, nowMs, observingSinceMs, doneWithLiveWork);
 
 describe('MANAGER_SILENT_TURN_MS', () => {
   it('60 分である（値を変えるときはこの定数1か所と、この試験を変える）', () => {
@@ -117,6 +128,52 @@ describe('silentTurnOf（線の引き方）', () => {
     ).toBeUndefined();
   });
 
+  it('走りかけの処理を残した done は担当の手番なので、最後の動きから 59 分では立たず 60 分で立つ（根拠は activity）', () => {
+    const done = (lastReportAt: string) => ({
+      job: job({ status: 'done', lastReportAt }),
+      waiting: [],
+    });
+    expect(silentTurnOf(done(ago(THRESHOLD_MS - MINUTE)), NOW, BOOT, true)).toBeUndefined();
+    expect(silentTurnOf(done(ago(THRESHOLD_MS)), NOW, BOOT, true)).toEqual({
+      since: ago(THRESHOLD_MS),
+      basis: 'activity',
+    });
+  });
+
+  it('走りかけの処理を残していないただの done は、何時間たっても立たない', () => {
+    expect(
+      silentTurnOf(
+        { job: job({ status: 'done', lastReportAt: ago(5 * THRESHOLD_MS) }), waiting: [] },
+        NOW,
+        BOOT - 10 * THRESHOLD_MS,
+        false,
+      ),
+    ).toBeUndefined();
+  });
+
+  it('走りかけの処理が在っても、クローンへの問いが開いている（waiting が空でない）done は立たない。running 以外の終端・waiting_human も立たない', () => {
+    const stale = ago(5 * THRESHOLD_MS);
+    expect(
+      silentTurnOf(
+        { job: job({ status: 'done', lastReportAt: stale }), waiting: [{}] },
+        NOW,
+        BOOT,
+        true,
+      ),
+    ).toBeUndefined();
+    for (const status of ['waiting_human', 'failed', 'lost', 'stopped'] as const) {
+      expect(
+        silentTurnOf(
+          { job: job({ status, lastReportAt: stale }), waiting: [] },
+          NOW,
+          BOOT - 10 * THRESHOLD_MS,
+          true,
+        ),
+        status,
+      ).toBeUndefined();
+    }
+  });
+
   it('動きが見始めた時刻より前なら、起点を見始めた時刻へ寄せる（根拠は observing-since）', () => {
     const observing = NOW - THRESHOLD_MS + MINUTE;
     const record = { job: job({ lastReportAt: ago(10 * THRESHOLD_MS) }), waiting: [] };
@@ -179,16 +236,18 @@ function runningJob(id: string, lastReportAt: string): Job {
   };
 }
 
-async function livePool(jobs: readonly Job[]) {
+// `liveTasks` は runner が観測している背景処理の本数（委譲 id ごと）。書いた done は、背景処理待ちの印の無いまま走りかけの処理を残した委譲
+async function livePool(jobs: readonly Job[], liveTasks: Readonly<Record<string, number>> = {}) {
   const stores = createMemoryStores();
   const runner = new TalkingRunner();
   for (const job of jobs) {
     await stores.jobs.putJob(job);
     const awaiting = job.status === 'done' && job.awaitingBackgroundSince !== undefined;
+    const observedTasks = liveTasks[job.id];
     runner.alive.push({
-      liveBackgroundTasks: awaiting ? 1 : 0,
+      liveBackgroundTasks: observedTasks ?? (awaiting ? 1 : 0),
       managerId: job.id,
-      status: awaiting ? 'done' : 'running',
+      status: awaiting || observedTasks !== undefined ? 'done' : 'running',
       cwd: '/work/project',
       request: '直して',
       waiting: [],
@@ -270,6 +329,36 @@ describe('長い作業: 作業者の tool_use が流れ続けていれば、黙�
       expect(await env.silentOf('mgr-bg')).toEqual({ since: lastEventAt, basis: 'activity' });
       // 3 時間のあいだ担当のターンは始まっていない（印は背景処理待ちの done のまま判じた）
       expect((await env.pool.list()).find((m) => m.managerId === 'mgr-bg')?.status).toBe('done');
+    } finally {
+      await env.close();
+    }
+  });
+});
+
+describe('走りかけの処理を残した done（背景処理待ちの印の無いもの）', () => {
+  it('runner が背景処理を観測している done には、動きが止まってから 59 分では印が付かず、60 分で付く。観測の無い done には付かない', async () => {
+    // 生存確認の1周（10秒）で `/managers` が聞かれ、観測が名簿に載る
+    vi.useFakeTimers({
+      toFake: ['Date', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval'],
+    });
+    vi.setSystemTime(START);
+    const closedAt = new Date(START).toISOString();
+    const done = (id: string): Job => ({ ...runningJob(id, closedAt), status: 'done' });
+    const env = await livePool([done('mgr-live'), done('mgr-plain')], {
+      'mgr-live': 2,
+      'mgr-plain': 0,
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(10_000);
+      const listed = (await env.pool.list()).find((m) => m.managerId === 'mgr-live');
+      expect(listed?.status).toBe('done');
+      expect(listed?.liveBackgroundTasks).toBe(2);
+      expect(listed?.awaitingBackground).toBeUndefined();
+      env.advance(THRESHOLD_MS - MINUTE);
+      expect(await env.silentOf('mgr-live')).toBeUndefined();
+      env.advance(MINUTE);
+      expect(await env.silentOf('mgr-live')).toEqual({ since: closedAt, basis: 'activity' });
+      expect(await env.silentOf('mgr-plain')).toBeUndefined();
     } finally {
       await env.close();
     }
