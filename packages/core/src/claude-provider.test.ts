@@ -27,6 +27,7 @@ import {
   buildCloneSessionOptions,
   buildManagerSessionOptions,
   CLAUDE_PROVIDER,
+  CLAUDE_TURN_ABORT_TOOL_RESULT_TEXT,
   foldClaudeMessage,
   SUBAGENT_STOP_HOOK_TIMEOUT_SECONDS,
   withCliSessionEnv,
@@ -583,7 +584,7 @@ describe('foldClaudeMessage — rate_limit_event / stream_event / user', () => {
   it('道具の結果が返った user メッセージだけを写す（人間の発言のエコーは写さない）', () => {
     expect(
       only(sdk({ type: 'user', message: { content: [{ type: 'tool_result', content: 'ok' }] } })),
-    ).toEqual({ type: 'tool_result' });
+    ).toEqual({ type: 'tool_result', parentToolUseId: null });
 
     expect(
       foldClaudeMessage(
@@ -592,11 +593,16 @@ describe('foldClaudeMessage — rate_limit_event / stream_event / user', () => {
     ).toEqual([]);
   });
 
+<<<<<<< HEAD
   it('replay の echo（isReplay と uuid）は、会話に載った合図 input_taken になる', () => {
+=======
+  it('ターンの中断で取り消された結果（誰も拒否していない）の id を、拒否とは別に運ぶ', () => {
+>>>>>>> 1548f34e (fix: 誰も拒否していない道具の取り消しを記録し、担当へ拒否ではないと言い直す)
     expect(
       only(
         sdk({
           type: 'user',
+<<<<<<< HEAD
           isReplay: true,
           uuid: 'u-1',
           message: { content: [{ type: 'text', text: 'やって' }] },
@@ -615,10 +621,42 @@ describe('foldClaudeMessage — rate_limit_event / stream_event / user', () => {
   });
 
   it('isReplay の無い tool_result は今までどおり tool_result になる', () => {
+=======
+          parent_tool_use_id: 'toolu_task',
+          message: {
+            content: [
+              {
+                type: 'tool_result',
+                tool_use_id: 'toolu_a',
+                is_error: true,
+                content: CLAUDE_TURN_ABORT_TOOL_RESULT_TEXT,
+              },
+              {
+                type: 'tool_result',
+                tool_use_id: 'toolu_b',
+                is_error: true,
+                content: [{ type: 'text', text: CLAUDE_TURN_ABORT_TOOL_RESULT_TEXT }],
+              },
+              { type: 'tool_result', tool_use_id: 'toolu_c', content: 'ok' },
+            ],
+          },
+        }),
+      ),
+    ).toEqual({
+      type: 'tool_result',
+      toolUseIds: ['toolu_a', 'toolu_b', 'toolu_c'],
+      providerCancelledToolUseIds: ['toolu_a', 'toolu_b'],
+      parentToolUseId: 'toolu_task',
+    });
+  });
+
+  it('許可の拒否（別の文）や is_error の無い同じ文は、取り消しとして運ばない', () => {
+>>>>>>> 1548f34e (fix: 誰も拒否していない道具の取り消しを記録し、担当へ拒否ではないと言い直す)
     expect(
       only(
         sdk({
           type: 'user',
+<<<<<<< HEAD
           uuid: 'u-2',
           message: { content: [{ type: 'tool_result', tool_use_id: 't-1', content: 'ok' }] },
         }),
@@ -665,6 +703,31 @@ describe('replay-user-messages は担当の CLI にだけ渡る', () => {
       onSubagentStop: () => {},
     });
     expect(clone.extraArgs).toBeUndefined();
+=======
+          message: {
+            content: [
+              {
+                type: 'tool_result',
+                tool_use_id: 'toolu_denied',
+                is_error: true,
+                content:
+                  'Permission for this action was denied by the Claude Code auto mode classifier.',
+              },
+              {
+                type: 'tool_result',
+                tool_use_id: 'toolu_quoted',
+                content: CLAUDE_TURN_ABORT_TOOL_RESULT_TEXT,
+              },
+            ],
+          },
+        }),
+      ),
+    ).toEqual({
+      type: 'tool_result',
+      toolUseIds: ['toolu_denied', 'toolu_quoted'],
+      parentToolUseId: null,
+    });
+>>>>>>> 1548f34e (fix: 誰も拒否していない道具の取り消しを記録し、担当へ拒否ではないと言い直す)
   });
 });
 

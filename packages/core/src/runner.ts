@@ -272,6 +272,7 @@ import { RunnerSubagentStopObserver } from './runner-subagent-stop.js';
 import { owedWakeReopenedNudge, RunnerOwedWake } from './runner-owed-wake.js';
 import { RunnerDenialJudge } from './runner-denial-judge.js';
 import { RunnerDenialNotice } from './runner-denial-notice.js';
+import { ProviderCancelledCalls, type RunnerClosingState } from './provider-cancelled-calls.js';
 import { RunnerFailureClassifier, resultTextOf } from './runner-failure-classify.js';
 import { RunnerReportEmitter, isParentGone, reportText } from './runner-report-emit.js';
 import { RunnerScratchTick } from './runner-scratch-tick.js';
@@ -2800,6 +2801,8 @@ class RunnerSession {
   #idleRelease: 'none' | 'closing' | 'released' | 'reopening' = 'none';
   /** 生ログを写せずに畳むのを見送った担当。以後は畳まない: 毎周期試して同じ note を出し続けないため。 */
   #idleReleaseRefused = false;
+  /** provider がターンの中断で取り消した呼び出しの記録と、担当への言い直し。 */
+  readonly #cancelledCalls = new ProviderCancelledCalls();
   /**
    * 畳んだ CLI の生ログの写し（runner だけが読める置き場）。resume の一時ディレクトリの生ログは CLI が終わると SDK が消すので、畳む前に写す。
    * 中身を持ち続けない: 長く手が空く担当ほど溜まり、CLI を畳んで空けた分をメモリで食うため。開き直すときに読み、畳み終えたら消す。
@@ -3136,10 +3139,19 @@ class RunnerSession {
     options: { synthetic?: boolean; watchUptake?: WatchUptake } = {},
   ): void {
     if (this.#sdkSession.stopped) return;
+<<<<<<< HEAD
     const stamped = this.#inputReceipts.stamp(text, images, options.watchUptake);
     this.#sdkSession.enqueueInput(
       options.synthetic === true ? { ...stamped, synthetic: true } : stamped,
     );
+=======
+    this.#sdkSession.enqueueInput({
+      text,
+      ...(images === undefined || images.length === 0 ? {} : { images }),
+      ...(synthetic ? { synthetic: true } : {}),
+    });
+    this.#cancelledCalls.noteInput(synthetic);
+>>>>>>> 1548f34e (fix: 誰も拒否していない道具の取り消しを記録し、担当へ拒否ではないと言い直す)
     this.#sdkSession.setStatus('running');
     this.#sdkSession.wakeInput();
     // 手が空いて CLI を畳んでいた担当は、ここで開き直す（背景処理の完了・peer の知らせもこの口を通る）
@@ -4731,11 +4743,16 @@ class RunnerSession {
       }
 
       case 'text_delta':
-      case 'tool_result':
         return;
 
+<<<<<<< HEAD
       case 'input_taken': {
         this.#inputReceipts.taken(event.id);
+=======
+      case 'tool_result': {
+        const record = this.#cancelledCalls.noteToolResult(event, this.#closingState());
+        if (record !== undefined) this.#note(record);
+>>>>>>> 1548f34e (fix: 誰も拒否していない道具の取り消しを記録し、担当へ拒否ではないと言い直す)
         return;
       }
 
@@ -4746,8 +4763,10 @@ class RunnerSession {
       case 'compaction_started':
         return;
 
-      // 拒否の合図は委譲層では見ない: 数えて開き直すのはクローン層の仕事で、作業者のセッションは使い捨てのため
+      // 拒否の合図で開き直さない: 数えて開き直すのはクローン層の仕事で、作業者のセッションは使い捨てのため
+      // 降格して再試行した回だけは控える: 応答の差し替えで走りかけの道具が取り消されうるので、取り消しの記録の材料になるため
       case 'refusal':
+        this.#cancelledCalls.noteRefusal(event.fellBack);
         return;
 
       case 'turn_ended': {
@@ -4832,6 +4851,13 @@ class RunnerSession {
     // 成否で絞らない: 失敗で終わったターンでも、CLI が完了の知らせを読んだことに変わりはないため
     this.#owedWake.noteTurnEnded();
 
+    // ターンの頭で畳む（成否で絞らない）: 下の早い return の枝でも、前のターンの取り消しを次のターンへ持ち越さないため
+    const cancelledAtEnd = this.#cancelledCalls.takeAtTurnEnd(
+      event.terminalReason,
+      this.#closingState(),
+    );
+    if (cancelledAtEnd.record !== undefined) this.#note(cancelledAtEnd.record);
+
     // ターンの区切りで必ず畳む: 持ち越すと前のターンの本文が次の報告に混ざり、言っていないことを言ったことになるため
     const {
       said,
@@ -4896,7 +4922,16 @@ class RunnerSession {
       liveBackground,
       outbox,
     });
+    // 報告を出した後に入れる: 先に入れると `push` が `running` にして、このターンの報告が「まだ走っている」形で出るため
+    if (cancelledAtEnd.nudge !== undefined) this.push(cancelledAtEnd.nudge, undefined, true);
     return;
+  }
+
+  #closingState(): RunnerClosingState {
+    if (this.#sdkSession.stopped) return 'stopping';
+    if (this.#idleRelease === 'closing') return 'idle-release';
+    if (this.#sdkSession.wantsTokenRecycle) return 'token-rotation';
+    return undefined;
   }
 
   /**
@@ -5389,6 +5424,10 @@ class RunnerSession {
   ): Promise<AgentPermissionDecision> {
     const { toolName, input, kind, signal, reason } = permission;
     this.#markProgressed();
+    // peer の確認は数えない: 担当のターンの取り消しと照らすのは担当自身の確認だけのため
+    if (source === undefined && permission.toolUseId !== undefined) {
+      this.#cancelledCalls.noteAsk(permission.toolUseId, signal);
+    }
     // 再送では新しい待ちを積まず同じ結果を返す: 二重に消費されると片方が永久に返らないため
     // peer の確認は id に出所を前置する: マネージャー自身の確認の id と混ざらないため
     const rawId = permission.requestId ?? randomUUID();

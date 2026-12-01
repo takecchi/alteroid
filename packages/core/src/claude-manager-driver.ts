@@ -148,6 +148,9 @@ export class ClaudeManagerDriver implements AgentManagerDriver {
               ? { reason: extra.decisionReason }
               : {}),
             ...(typeof extra.agentID === 'string' ? { agentId: extra.agentID } : {}),
+            ...(typeof extra.toolUseID === 'string' && extra.toolUseID !== ''
+              ? { toolUseId: extra.toolUseID }
+              : {}),
             signal: extra.signal,
           }),
         ),
