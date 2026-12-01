@@ -584,13 +584,18 @@ describe('発意 tick の結び — 「何もしないという結論でよい�
     );
   });
 
-  it('situation の本数・内訳で足りるなら manager_list / runner_list を引かない旨の1文がある', () => {
+  // 以前は「situation の本数・内訳で足りるなら manager_list / runner_list を引かない旨の1文がある」として、
+  // 「いまの全体（situation）の本数・内訳で足りるなら `manager_list` / `runner_list` は引かない。内訳が要るときだけ引く。」
+  // が在ることを固定していた。費用を理由に道具を引く回数を絞らせる文だったので、2026-12-01 のオーナー決定で外し、
+  // 期待を反転した（戻ってきたら赤くなる）。
+  it('situation で足りるなら manager_list / runner_list を引かない、とは言わない（2026-12-01 のオーナー決定）', () => {
     const prompt = buildSelfInitiativePrompt({ reason: 'timer', digest: '短い digest' });
     // 2026-11: 固定の指示の全文は「差し込みの読み方」へ移した。入力には参照が出て、全文が1文を持つ
     expect(prompt).toContain(readingRef(READING.selfInitiative));
-    expect(SELF_INITIATIVE_INSTRUCTIONS).toContain(
-      'いまの全体（situation）の本数・内訳で足りるなら `manager_list` / `runner_list` は引かない。内訳が要るときだけ引く。',
-    );
+    expect(SELF_INITIATIVE_INSTRUCTIONS).not.toContain('は引かない');
+    expect(SELF_INITIATIVE_INSTRUCTIONS).not.toContain('内訳が要るときだけ引く');
+    // 様子を見る口の案内は残っている
+    expect(SELF_INITIATIVE_INSTRUCTIONS).toContain('走っている仕事の様子が気になるなら `manager_list` で見て');
   });
 });
 
