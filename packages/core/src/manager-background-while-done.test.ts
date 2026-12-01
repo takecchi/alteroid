@@ -156,8 +156,9 @@ function stateOf(managerId: string, liveBackgroundTasks?: number): RunnerManager
     request: '直して',
     waiting: [],
     sessionId: `sess-${managerId}`,
+    // 欄の無い（古い）runner を作るため、undefined のときは欄ごと外す（型は必須なので断ってキャストする）
     ...(liveBackgroundTasks === undefined ? {} : { liveBackgroundTasks }),
-  };
+  } as RunnerManagerState;
 }
 
 afterEach(() => {
