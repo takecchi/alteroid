@@ -281,6 +281,8 @@ exports[`clone.ts の長いメソッドの中身を、出した先を差し戻�
 [
   "this.#scheduleContextUsage(event);",
   "this.#owedWake.noteTurnEnded();",
+  "const cancelledAtEnd = this.#cancelledCalls.takeAtTurnEnd(event.terminalReason, this.#closingState());",
+  "if (cancelledAtEnd.record !== undefined) this.#note(cancelledAtEnd.record);",
   "const {said, rejected, openedWorkersThisTurn, workerRejectionsThisTurn, failedWorkerNotificationsThisTurn, failedWorkerNotificationsNamingLimitThisTurn} = this.#turnTally.takeAtResult();",
   "for (const denial of event.denials) this.#denialNotice.noteDenial(denial, 'result');",
   "const failure = event.failure ?? rejected ?? undefined;",
@@ -300,6 +302,6 @@ exports[`clone.ts の長いメソッドの中身を、出した先を差し戻�
   "this.#emit({type: 'report', managerId: this.#id, reportId: event.id, text: outcome.text, ...('fullText' in outcome && outcome.fullText !== undefined ? {fullText: outcome.fullText} : {}), status: this.#sdkSession.status, ...(failure === undefined ? {} : {failure: {code: failure.code, via: failure.via, ...(failure.status === undefined ? {} : {status: failure.status})}}), ...(outcome.contentless ? {contentless: true} : {}), ...(awaitingBackground === undefined ? {} : {awaitingBackground}), ...(outwardActions.length === 0 ? {} : {outwardActions}), ...(failure === undefined ? {} : {synthesized: 'turn_failed'}), ...outbox});",
   "this.#wakeForFinishedBackgroundTaskOutputs();",
   "this.#deliverPeerNotices();",
-  "return;",
+  "if (cancelledAtEnd.nudge !== undefined) {this.push(cancelledAtEnd.nudge, undefined, {synthetic: true});} return;",
 ]
 `;
