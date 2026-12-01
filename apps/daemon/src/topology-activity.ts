@@ -74,6 +74,7 @@ const STORAGE_WRITE_TOOLS: ReadonlySet<string> = new Set(
     'memory_delete',
     'memory_frontmatter_set',
     'memory_section_move',
+    'memory_section_delete',
     'journal_write',
   ].flatMap((name) => [name, qualifiedToolName(name)]),
 );

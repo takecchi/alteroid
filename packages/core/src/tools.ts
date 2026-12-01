@@ -110,6 +110,7 @@ export const SELF_JOURNALING_CLONE_TOOLS = [
   'memory_delete',
   'memory_frontmatter_set',
   'memory_section_move',
+  'memory_section_delete',
   'journal_write',
   'ask_human',
   'request_permission',
@@ -201,6 +202,8 @@ const SELF_JOURNALING_TOOL_CARRIES_SECRETS: Record<SelfJournalingCloneTool, bool
   memory_delete: false,
   memory_frontmatter_set: false,
   memory_section_move: false,
+  // 渡すのは slug・節id・summary だけで、消した本文は呼び出しにも日誌にも載らない（日誌へ書くのは見出しと文字数）
+  memory_section_delete: false,
   journal_write: false,
   ask_human: false,
   request_permission: false,

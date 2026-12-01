@@ -108,6 +108,10 @@ export {
   scanMemorySections,
 } from './memory-sections.js';
 export type { MemorySection, MemorySectionLookup } from './memory-sections.js';
+export {
+  describeMemoryDuplicateHeadings,
+  MEMORY_DUPLICATE_HEADING_BUDGET,
+} from './memory-duplicate-headings.js';
 
 // 鮮度の印の一式は `memory-freshness-format.ts` に置く（CLI と同じ1本）。ここからも同じ名前で出す
 export {

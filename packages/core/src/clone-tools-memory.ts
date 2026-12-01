@@ -67,7 +67,7 @@ export function resolveMemoryGuard(env: NodeJS.ProcessEnv = process.env): Memory
   return resolveEnumEnv(env, MEMORY_GUARD_ENV, MEMORY_GUARD_VALUES, DEFAULT_MEMORY_GUARD);
 }
 
-type MemoryGuardAction = '全文置換' | '削除' | 'frontmatter の更新' | '節の移動';
+type MemoryGuardAction = '全文置換' | '削除' | 'frontmatter の更新' | '節の移動' | '節の削除';
 
 function assertNeverMemoryGuardAction(action: never): never {
   throw new Error(`未知の歯の対象: ${JSON.stringify(action)}`);
@@ -204,6 +204,12 @@ function denialMessage(
           '——ただし出どころの文書から節を消すことはできないので、写した後は同じ本文が2箇所に残る。' +
           '失いたくないだけならそれで足りる。'
         );
+      case '節の削除':
+        // 追記を代案にしない: 「撤回した」と書き足しても古い節は残り、食い違った2つが両方読まれるため
+        return (
+          'memory_append（追記）はここでは代わりにならない——追記で「撤回した」と書いても古い節は残り、' +
+          '食い違った2つが両方読まれる。'
+        );
       default:
         return assertNeverMemoryGuardAction(action);
     }
@@ -221,6 +227,8 @@ function denialMessage(
         return `本当に frontmatter の更新が必要だと判断したら、ask_human に「記憶 ${slug} の frontmatter を更新したい。理由: 〈ここに理由〉${tail}`;
       case '節の移動':
         return `本当に節の移動が必要だと判断したら、ask_human に「記憶 ${slug} から節を1つ別の文書へ移したい。理由: 〈ここに理由〉${tail}`;
+      case '節の削除':
+        return `本当に節の削除が必要だと判断したら、ask_human に「記憶 ${slug} の節「…」を消したい。理由: 〈ここに理由〉${tail}`;
       default:
         return assertNeverMemoryGuardAction(action);
     }
@@ -274,6 +282,27 @@ function describeMemorySectionLookupFailure(
 }
 
 type MemoryMoveRefusal = { kind: 'refused'; body: string };
+
+// 節を文書から切り取る2つの道具（移動・削除）が、断り文の動詞だけを変えて同じ検査を共有するための語
+// `move` の語は1文字も変えない: `clone-tools-memory-section-move-output-pin` が移動の出力を固定しているため
+const MEMORY_SECTION_CUT_WORDS = {
+  move: {
+    refuseVerb: '移さない',
+    carriedAs: '運ぶ',
+    donePast: '移して',
+    childFollows: '動く',
+    untouched: '出どころも移し先も、1文字も動いていない',
+  },
+  delete: {
+    refuseVerb: '消さない',
+    carriedAs: '消す',
+    donePast: '消して',
+    childFollows: '消える',
+    untouched: '1文字も消していない',
+  },
+} as const;
+
+type MemorySectionCutPurpose = keyof typeof MEMORY_SECTION_CUT_WORDS;
 
 type MemoryMoveScan = ReturnType<typeof scanMemorySections>;
 
@@ -329,14 +358,16 @@ function checkMemorySectionMoveArgs(
 function checkMemoryMoveSourceFrontmatter(
   fromSlug: string,
   content: string,
+  purpose: MemorySectionCutPurpose,
 ): { kind: 'ok'; priorFrontmatter: MemoryMoveFrontmatter } | MemoryMoveRefusal {
+  const words = MEMORY_SECTION_CUT_WORDS[purpose];
   const priorFrontmatter = parseMemoryFrontmatter(content);
   if (priorFrontmatter.kind === 'malformed') {
     return {
       kind: 'refused',
       body:
-        `記憶 ${fromSlug} の frontmatter が壊れている（malformed）。ここでは節を移さない——` +
-        '本文の始まる位置が決まらないので、frontmatter を本文として運ぶ経路ができる。' +
+        `記憶 ${fromSlug} の frontmatter が壊れている（malformed）。ここでは節を${words.refuseVerb}——` +
+        `本文の始まる位置が決まらないので、frontmatter を本文として${words.carriedAs}経路ができる。` +
         'memory_write で全文を書き直すか、人間に確認を通すこと（何も変わっていない）。',
     };
   }
@@ -348,7 +379,9 @@ function describeMemoryMoveLookupFailures(
   fromSlug: string,
   ids: readonly string[],
   failures: readonly MemoryMoveLookupFailure[],
+  purpose: MemorySectionCutPurpose,
 ): string {
+  const words = MEMORY_SECTION_CUT_WORDS[purpose];
   const first = failures[0] as MemoryMoveLookupFailure;
   const base = describeMemorySectionLookupFailure(fromSlug, first.id, first.lookup);
   if (ids.length === 1) return base;
@@ -367,23 +400,27 @@ function describeMemoryMoveLookupFailures(
       : '';
   const allOrNothingLine =
     '\nこの口は全件が見つかったときしか動かさない——1つでも解決できなければ、' +
-    `今回指定した他の ${ids.length - 1} 節も含めて1節も移していない。`;
+    `今回指定した他の ${ids.length - 1} 節も含めて1節も${words.donePast}いない。`;
   return `${base}${restLine}${allOrNothingLine}`;
 }
 
 // 範囲が重なる節の断り文
-function describeMemoryMoveOverlap(overlap: {
-  first: MemorySection;
-  second: MemorySection;
-}): string {
+function describeMemoryMoveOverlap(
+  overlap: {
+    first: MemorySection;
+    second: MemorySection;
+  },
+  purpose: MemorySectionCutPurpose,
+): string {
+  const words = MEMORY_SECTION_CUT_WORDS[purpose];
   return (
     `節id ${overlap.first.id}（「${overlap.first.heading}」）と ${overlap.second.id}` +
     `（「${overlap.second.heading}」）の範囲が重なっている。片方がもう片方の中に` +
     '入れ子になっている節を親子まとめて指した（`end` は子込みなので、親を切ると' +
-    '渡していないつもりの子も一緒に動く）か、同じ節id を2回渡したか（範囲が完全に' +
+    `渡していないつもりの子も一緒に${words.childFollows}）か、同じ節id を2回渡したか（範囲が完全に` +
     '一致する）のどちらかである——**どちらの形でも断る**。memory_outline で目次を' +
     '取り直し、重ならない組で渡し直すこと。何も変わっていない' +
-    '（出どころも移し先も、1文字も動いていない）。'
+    `（${words.untouched}）。`
   );
 }
 
@@ -392,13 +429,17 @@ function resolveMemoryMoveTargets(
   fromSlug: string,
   ids: readonly string[],
   sections: readonly MemorySection[],
+  purpose: MemorySectionCutPurpose,
 ): { kind: 'ok'; targets: MemorySection[] } | MemoryMoveRefusal {
   const lookups = ids.map((id) => ({ id, lookup: lookupMemorySection(sections, id) }));
   const failures = lookups.filter(
     (entry): entry is MemoryMoveLookupFailure => entry.lookup.kind !== 'found',
   );
   if (failures.length > 0) {
-    return { kind: 'refused', body: describeMemoryMoveLookupFailures(fromSlug, ids, failures) };
+    return {
+      kind: 'refused',
+      body: describeMemoryMoveLookupFailures(fromSlug, ids, failures, purpose),
+    };
   }
 
   const targets = lookups.flatMap((entry) =>
@@ -407,7 +448,7 @@ function resolveMemoryMoveTargets(
 
   const overlap = findOverlappingMemorySections(targets);
   if (overlap !== null) {
-    return { kind: 'refused', body: describeMemoryMoveOverlap(overlap) };
+    return { kind: 'refused', body: describeMemoryMoveOverlap(overlap, purpose) };
   }
   return { kind: 'ok', targets };
 }
@@ -419,10 +460,12 @@ function cutMemoryMoveSource(args: {
   scan: MemoryMoveScan;
   priorFrontmatter: MemoryMoveFrontmatter;
   targets: readonly MemorySection[];
+  purpose: MemorySectionCutPurpose;
 }):
   | { kind: 'ok'; nextContent: string; cut: string; ordered: readonly MemorySection[] }
   | MemoryMoveRefusal {
-  const { fromSlug, existingContent, scan, priorFrontmatter, targets } = args;
+  const { fromSlug, existingContent, scan, priorFrontmatter, targets, purpose } = args;
+  const words = MEMORY_SECTION_CUT_WORDS[purpose];
   // `ordered` を自分で並べ替え直さない: 並び順の規則は `cutMemorySections` が1箇所で持つため
   const { nextContent, cut, ordered } = cutMemorySections(existingContent, targets);
 
@@ -436,7 +479,7 @@ function cutMemoryMoveSource(args: {
         `記憶 ${fromSlug} から指定した節を切り取ると、frontmatter の解釈が変わってしまう` +
         `（${priorFrontmatter.kind} → ${nextFrontmatter.kind}）。断った——この道具は` +
         'frontmatter を1バイトも動かさないと約束しているので、約束が破れる切り取りは行わない。' +
-        '何も変わっていない（出どころも移し先も、1文字も動いていない）。',
+        `何も変わっていない（${words.untouched}）。`,
     };
   }
   return { kind: 'ok', nextContent, cut, ordered };
@@ -749,6 +792,116 @@ function describeMemoryMoveResult(args: {
     '',
     `出どころ ${fromSlug}:`,
     describeMemoryWriteDiff(existingContent, fromWritten.content),
+    '',
+    aftermath.floor,
+    '',
+    aftermath.reinjection,
+    '',
+    aftermath.growth,
+  ].join('\n');
+}
+
+// `memory_section_delete` の引数の検査: slug → sections の個数、の順
+function checkMemorySectionDeleteArgs(
+  slug: string,
+  ids: readonly string[],
+): { kind: 'ok' } | MemoryMoveRefusal {
+  if (!memorySlugSchema.safeParse(slug).success) {
+    return {
+      kind: 'refused',
+      body: `記憶のスラッグが不正: ${slug}（英小文字・数字・. _ - のみ）。`,
+    };
+  }
+  const sectionsError = describeArrayLengthViolation('sections', ids, { min: 1 });
+  if (sectionsError !== null) return { kind: 'refused', body: sectionsError };
+  return { kind: 'ok' };
+}
+
+// 版の衝突の断り文: 消すのは「読んだ目次を見て」の判断で、読んでいない内容まで消さないため
+function describeMemorySectionDeleteConflict(
+  slug: string,
+  current: { readonly content: string } | null,
+): string {
+  const now =
+    current === null
+      ? 'いまその文書は無い（読んだ後に消された）。'
+      : `いまの版は base_version=${memoryVersion(current.content)}（${current.content.length} 文字）。`;
+  return (
+    `記憶 ${slug} は、節を読んだ後にその間に変わった（人間または別のターンが書いた）ので、節の削除を**しなかった**。` +
+    `${now}**何も消していない**（いまの内容は1文字も変わっていない）。` +
+    `memory_outline slug=${slug} で目次を取り直し、いまの内容でも消してよいか判断し直してから、` +
+    '新しい節id でやり直すこと。'
+  );
+}
+
+// 日誌に残す「消した節」の名乗り（見出しと文字数だけ。本文は入れない）
+function describeMemorySectionDeleteJournalSummary(
+  summary: string,
+  ordered: readonly MemorySection[],
+): string {
+  const named = ordered.map((section) => `「${section.heading}」(${section.chars}文字)`).join('、');
+  return `${summary}（消した節: ${named}）`;
+}
+
+// 消した節の一覧（見出し・節id・文字数だけ。本文は出さない）
+function renderMemorySectionDeleteListing(ordered: readonly MemorySection[], slug: string): string {
+  // 消した本文を1文字も出さない: 出せば文脈に残り、消した意味が薄れるうえ、応答が節の大きさだけ膨らむため
+  // 予算は移動の一覧と同じ値を使う: 1行の形が同じで、切れるのは表示だけという事情も同じため
+  return renderListing(
+    ordered.map(
+      (section) =>
+        `- 「${section.heading}」（節id ${section.id}、${section.chars.toLocaleString('en-US')} 文字）`,
+    ),
+    {
+      budget: MEMORY_SECTION_MOVE_LIST_BUDGET,
+      omitted: ({ rest, shown, total }) =>
+        `…ほか ${rest} 節は一覧から省略（消した ${total} 節のうち ${shown} 節だけ出した。` +
+        `削除は済んでいる——残った節は memory_outline slug=${slug} で見える）。`,
+    },
+  );
+}
+
+// 書いたあとの記憶を読み直して、床・再注入の見込み・成長の注記を作る（1文書版）
+async function describeMemorySectionDeleteAftermath(args: {
+  stores: Stores;
+  context: ToolContext;
+  memoryBefore: readonly MemoryPart[];
+  slug: string;
+  existing: MemoryMoveDocument;
+  written: MemoryMoveWritten;
+}): Promise<{ floor: string; reinjection: string; growth: string }> {
+  const { stores, context, memoryBefore, slug, existing, written } = args;
+  const memoryAfter = await stores.persona.documents();
+  const floor = memoryFloorNote(memoryBefore, memoryAfter, slug, written.content, false);
+  const reinjection = describeMemoryReinjectionEstimate(
+    [written],
+    memoryAfter,
+    seenBefore(slug, existing),
+  );
+  const growth = memorySessionGrowthNote(memoryBefore, memoryAfter, context.runtime?.(), [
+    written.content,
+  ]);
+  return { floor, reinjection, growth };
+}
+
+// 消せたときの応答の全体
+function describeMemorySectionDeleteResult(args: {
+  slug: string;
+  ordered: readonly MemorySection[];
+  cutChars: number;
+  existingContent: string;
+  written: MemoryMoveWritten;
+  aftermath: { floor: string; reinjection: string; growth: string };
+}): string {
+  const { slug, ordered, cutChars, existingContent, written, aftermath } = args;
+  return [
+    `記憶 ${slug} から ${ordered.length} 節（合計 ${cutChars.toLocaleString('en-US')} 文字）を消した。` +
+      '消した本文はこの応答にも日誌にも残っていない（日誌には見出しと文字数だけが残る）。',
+    '',
+    renderMemorySectionDeleteListing(ordered, slug),
+    '',
+    `${slug}:`,
+    describeMemoryWriteDiff(existingContent, written.content),
     '',
     aftermath.floor,
     '',
@@ -1359,6 +1512,7 @@ export function memoryTools(context: ToolContext, shared: CloneToolsShared) {
         '記憶の文書の末尾に追記する（無ければ作る）。既存の記述を消したくないときはこちら。',
         '成功すると memory_write と同じ差分の要約が返る（前後の文字数と、消えた見出しの名指し。見出しの数え方も同じ）。',
         '追記は既存を消さないので、消えた見出しは常に 0 件のはずである——0 件でなければ異常を疑うこと。',
+        '撤回・訂正した判断を追記で書き足すと、古い節が残って食い違った2つが両方読まれる——古い節を消したいなら memory_section_delete。',
       ].join(' '),
       {
         slug: z.string().describe('文書のスラッグ'),
@@ -1802,6 +1956,7 @@ export function memoryTools(context: ToolContext, shared: CloneToolsShared) {
         '⭐1つでも断りに当たれば、1節も動かさない——一部だけ動いて残りが断られる、ということは起きない。',
         '**⭐この口だけは、統合の走行（distill）からでも、人間が一度でも書いた文書・履歴の無い文書に対して通る**',
         '（2026-09-08 に緩めた。全文置換・削除・frontmatter の更新はいまも断る。移動は先に移し先へ足してから出どころを消すので、どの瞬間にも本文がどこかに在る＝失われない。だから保護状態を見ずに通す）。移し先には歯が掛からない（追記なので）。',
+        '移し先が要らず、撤回・訂正した古い節を消したいだけなら memory_section_delete（こちらは本文が失われるので、統合の走行からは保護状態を見て断る）。',
       ].join(' '),
       {
         fromSlug: z.string().describe('節を切り取る側の文書のスラッグ'),
@@ -1826,11 +1981,15 @@ export function memoryTools(context: ToolContext, shared: CloneToolsShared) {
         const denial = await guardFullReplace(stores, fromSlug, cause, '節の移動');
         if (denial !== null) return text(denial);
 
-        const frontmatterCheck = checkMemoryMoveSourceFrontmatter(fromSlug, existing.content);
+        const frontmatterCheck = checkMemoryMoveSourceFrontmatter(
+          fromSlug,
+          existing.content,
+          'move',
+        );
         if (frontmatterCheck.kind === 'refused') return text(frontmatterCheck.body);
 
         const scan = scanMemorySections(existing.content);
-        const resolved = resolveMemoryMoveTargets(fromSlug, ids, scan.sections);
+        const resolved = resolveMemoryMoveTargets(fromSlug, ids, scan.sections, 'move');
         if (resolved.kind === 'refused') return text(resolved.body);
         const { targets } = resolved;
 
@@ -1840,6 +1999,7 @@ export function memoryTools(context: ToolContext, shared: CloneToolsShared) {
           scan,
           priorFrontmatter: frontmatterCheck.priorFrontmatter,
           targets,
+          purpose: 'move',
         });
         if (cutResult.kind === 'refused') return text(cutResult.body);
         const { nextContent, cut, ordered } = cutResult;
@@ -1908,6 +2068,120 @@ export function memoryTools(context: ToolContext, shared: CloneToolsShared) {
             toWritten,
             existingContent: existing.content,
             fromWritten,
+            aftermath,
+          }),
+        );
+      },
+    ),
+
+    // 全件を先に照合してから消す: 部分成功だと呼び手がどこまで消えたかを応答から逆算することになるため
+    // 本文は日誌へ写さない: 消した記憶の中身を別の場所へ増やさないため、残すのは見出しと文字数だけ（`memory_delete` と同じ向き）
+    // 移動と違い、消すのは1文書だけなので「先に足して後で消す」の順序は無い: 書く1回が版つきで、競合すれば何も変わらない
+    tool(
+      'memory_section_delete',
+      [
+        'memory_outline が出した節id（複数可）で指した節を、文書から消す（本文ごと消える。別の文書へ残したいなら memory_section_move）。',
+        '**撤回・訂正した判断は、追記で上書きせずこの道具で古い節を消す**——memory_append で「撤回した」と書き足しても古い節は残り、食い違った2つが両方読まれる。',
+        '本文はこの呼び出しにも応答にも一度も現れない（0文字）。応答は消した節の見出し・節id・文字数の一覧と、書き込みの差分・床の注記である。',
+        '節の範囲は見出し行から「同じ深さ以下の次の見出しの直前」までで、入れ子の子は一緒に消える。frontmatter は節ではないので指せない。',
+        '節id は指し先であると同時に、その節の版の照合でもある——中身が変わっていれば断られるので、消す直前に memory_outline を取り直すこと。',
+        // 断りの数を書かない: 数で名乗ると抜けや到達しない断りの扱いで腐るため列挙だけにする
+        '断るのは: 文書がそもそも無い（slug の打ち間違い）／frontmatter が壊れている／その id の節が無い／その id は古い（中身が書き換えられた）／中身まで同じ節が複数あって id が曖昧（どちらかを選ばずに断る）／指定した節どうしの範囲が重なっている（親子関係や同じ id の重複）／切ると frontmatter の解釈が変わる。',
+        '⭐1つでも断りに当たれば、1節も消さない——一部だけ消えて残りが断られる、ということは起きない。',
+        '読んだ後に人間や別のターンが文書を書いていたら、何も消さずに「その間に変わった」と返す。',
+        '消した事実は日誌に残る（見出しと文字数、前後のバイト数。本文は残らない）。消した本文は戻せない。',
+        '**統合の走行（distill）からは、人間が一度でも書いた文書・履歴の無い文書の節は消せない**',
+        '（断られる。ask_human で人間に確認を通せば次のターンで実行できる）。会話の中の削除は通る。',
+      ].join(' '),
+      {
+        slug: z.string().describe('節を消す文書のスラッグ（拡張子なし）'),
+        sections: z
+          .array(z.string())
+          .describe(
+            `memory_outline が出した節id（\`[...]\` の中身）。複数渡せる——1回で全部消える（${formatArrayLengthJa({ min: 1 })}）`,
+          ),
+        summary: z
+          .string()
+          .describe(
+            'なぜ消したかの一行要約（日誌に残る。消した節の見出しと文字数は自動で添えられる。本文は残らない）',
+          ),
+      },
+      async ({ slug, sections: ids, summary }) => {
+        const argsCheck = checkMemorySectionDeleteArgs(slug, ids);
+        if (argsCheck.kind === 'refused') return text(argsCheck.body);
+
+        const existing = await stores.persona.read(slug);
+        if (existing === null) {
+          return text(`記憶 ${slug} は存在しない（節を消せない。何も変わっていない）。`);
+        }
+
+        const cause = memoryCause();
+        const denial = await guardFullReplace(stores, slug, cause, '節の削除');
+        if (denial !== null) return text(denial);
+
+        const frontmatterCheck = checkMemoryMoveSourceFrontmatter(slug, existing.content, 'delete');
+        if (frontmatterCheck.kind === 'refused') return text(frontmatterCheck.body);
+
+        const scan = scanMemorySections(existing.content);
+        const resolved = resolveMemoryMoveTargets(slug, ids, scan.sections, 'delete');
+        if (resolved.kind === 'refused') return text(resolved.body);
+
+        const cutResult = cutMemoryMoveSource({
+          fromSlug: slug,
+          existingContent: existing.content,
+          scan,
+          priorFrontmatter: frontmatterCheck.priorFrontmatter,
+          targets: resolved.targets,
+          purpose: 'delete',
+        });
+        if (cutResult.kind === 'refused') return text(cutResult.body);
+        const { nextContent, cut, ordered } = cutResult;
+
+        const memoryBefore = await stores.persona.documents();
+
+        let written;
+        try {
+          written = await stores.persona.write(slug, nextContent, {
+            ifMatch: memoryVersion(existing.content),
+          });
+        } catch (error) {
+          if (error instanceof MemoryConflictError) {
+            return text(describeMemorySectionDeleteConflict(slug, error.current));
+          }
+          throw error;
+        }
+
+        await appendJournalOrThrow(
+          'memory_section_delete',
+          stores.journal,
+          {
+            type: 'memory_update',
+            slug,
+            cause,
+            action: 'section_delete',
+            bytesBefore: Buffer.byteLength(existing.content, 'utf8'),
+            bytesAfter: Buffer.byteLength(written.content, 'utf8'),
+            summary: describeMemorySectionDeleteJournalSummary(summary, ordered),
+          },
+          'act-completed',
+        );
+
+        const aftermath = await describeMemorySectionDeleteAftermath({
+          stores,
+          context,
+          memoryBefore,
+          slug,
+          existing,
+          written,
+        });
+
+        return text(
+          describeMemorySectionDeleteResult({
+            slug,
+            ordered,
+            cutChars: cut.length,
+            existingContent: existing.content,
+            written,
             aftermath,
           }),
         );

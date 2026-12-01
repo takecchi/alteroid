@@ -1,0 +1,351 @@
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import type {
+  HookCallback,
+  Options,
+  Query,
+  SDKMessage,
+  query as sdkQuery,
+} from '@anthropic-ai/claude-agent-sdk';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { makeTempDirSync } from '../../../vitest.tmpdir.js';
+
+import { createCredentialStore } from './credentials.js';
+import { createRunnerHost, type RunnerHost, type RunnerHostOptions } from './runner.js';
+import type { RunnerEvent } from './runner-protocol.js';
+
+// done のまま手が空いた担当の CLI は、次の入力を待って生き続ける。その木は回収から生きた委譲として守られ、
+// 担当が名簿に居る限り器の pids を占め続けた（2026-12-01T04:05Z ごろ、runner-primary で fork が pids の上限に断られ、担当2本が SIGABRT で落ちた）。
+
+type FirstTurn = 'plain' | 'background' | 'ask';
+
+interface Started {
+  options: Options;
+  loaded: Promise<unknown>;
+  inputs: string[];
+  /** 入力が閉じられ、CLI が終わった。 */
+  ended: boolean;
+}
+
+function fakeSdk(opts: {
+  firstTurn?: FirstTurn;
+  transcriptPath?: () => string | undefined;
+  /** 本物の SDK と同じく、CLI が終わったら resume の一時ディレクトリを消す。 */
+  onEnded?: () => void;
+}) {
+  const started: Started[] = [];
+  let seq = 0;
+
+  const fn = ((params: { prompt: unknown; options?: Options }) => {
+    const options = params.options ?? {};
+    const index = started.length;
+    const label = options.resume ?? `sess-${String(index + 1)}`;
+    const loaded =
+      options.resume !== undefined && options.sessionStore !== undefined
+        ? Promise.resolve(options.sessionStore.load({ projectKey: 'p', sessionId: options.resume }))
+        : Promise.resolve(undefined);
+    const record: Started = { options, loaded, inputs: [], ended: false };
+    started.push(record);
+
+    async function* generate(): AsyncGenerator<SDKMessage, void> {
+      await loaded;
+      yield {
+        type: 'system',
+        subtype: 'init',
+        session_id: label,
+        uuid: `uuid-init-${String(++seq)}`,
+      } as unknown as SDKMessage;
+      const iterator = (params.prompt as AsyncIterable<{ message: { content: unknown } }>)[
+        Symbol.asyncIterator
+      ]();
+      let turn = 0;
+      try {
+        for (;;) {
+          const next = await iterator.next();
+          if (next.done === true) return;
+          record.inputs.push(String(next.value.message.content));
+          const path = opts.transcriptPath?.();
+          if (path !== undefined) {
+            const hook = options.hooks?.PostToolUse?.[0]?.hooks?.[0] as HookCallback | undefined;
+            await hook?.(
+              { tool_name: 'Bash', tool_input: {}, transcript_path: path } as never,
+              undefined,
+              { signal: new AbortController().signal } as never,
+            );
+          }
+          const firstTurnOfFirstCli = index === 0 && turn === 0;
+          turn += 1;
+          if (firstTurnOfFirstCli && opts.firstTurn === 'background') {
+            yield {
+              type: 'system',
+              subtype: 'background_tasks_changed',
+              tasks: [{ task_id: 'bg-1', task_type: 'local_bash', description: '' }],
+              session_id: label,
+              uuid: `uuid-bg-${String(++seq)}`,
+            } as unknown as SDKMessage;
+          }
+          if (firstTurnOfFirstCli && opts.firstTurn === 'ask') {
+            const canUseTool = options.canUseTool;
+            if (canUseTool === undefined) throw new Error('canUseTool が配線されていない');
+            // await しない: 確認を開いたまま答えない状態を作るため
+            void canUseTool('Bash', { command: 'echo hi' }, {
+              signal: new AbortController().signal,
+              toolUseID: `tool-${String(++seq)}`,
+              requestId: `req-${String(++seq)}`,
+            } as never);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+          }
+          yield {
+            type: 'assistant',
+            message: { role: 'assistant', content: [{ type: 'text', text: '済んだ' }] },
+            parent_tool_use_id: null,
+            session_id: label,
+            uuid: `uuid-say-${String(++seq)}`,
+          } as unknown as SDKMessage;
+          yield {
+            type: 'result',
+            subtype: 'success',
+            result: '済んだ',
+            session_id: label,
+            uuid: `uuid-result-${String(++seq)}`,
+          } as unknown as SDKMessage;
+        }
+      } finally {
+        record.ended = true;
+        opts.onEnded?.();
+      }
+    }
+
+    return Object.assign(generate(), {
+      close: () => undefined,
+      interrupt: async () => undefined,
+    }) as unknown as Query;
+  }) as unknown as typeof sdkQuery;
+
+  return { fn, started };
+}
+
+const TRANSCRIPT_ENTRIES = [
+  { type: 'user', message: { role: 'user', content: 'PR を作って' } },
+  { type: 'assistant', message: { role: 'assistant', content: 'PR #77 を作った' } },
+];
+
+let dir: string;
+let hosts: RunnerHost[] = [];
+
+beforeEach(() => {
+  dir = makeTempDirSync('alteroid-runner-idle-cli-release-');
+});
+
+afterEach(async () => {
+  await Promise.all(hosts.map((host) => host.shutdown().catch(() => undefined)));
+  hosts = [];
+});
+
+function setup(
+  sdk: ReturnType<typeof fakeSdk>,
+  extra: Pick<RunnerHostOptions, 'idleCliReleaseAfterMs' | 'readPidsFn'> = {},
+) {
+  const events: RunnerEvent[] = [];
+  const host = createRunnerHost({
+    runnerId: 'runner-test',
+    workspacePath: '/work/project',
+    emit: (event) => events.push(event),
+    queryFn: sdk.fn,
+    env: { PATH: '/usr/bin' },
+    credentials: createCredentialStore({
+      dir: join(dir, 'creds'),
+      seed: { CLAUDE_CODE_OAUTH_TOKEN: 'token-fake-000' },
+      names: ['CLAUDE_CODE_OAUTH_TOKEN'],
+    }),
+    outboxRoot: join(dir, 'outbox'),
+    outboxStagedRoot: join(dir, 'outbox-staged'),
+    idleCliReleaseCheckIntervalMs: 10,
+    idleCliReleaseAfterMs: 0,
+    ...extra,
+  });
+  hosts.push(host);
+  return { host, events };
+}
+
+async function firstReport(events: readonly RunnerEvent[]): Promise<void> {
+  await vi.waitFor(() => {
+    if (!events.some((event) => event.type === 'report')) throw new Error('1ターン目の報告待ち');
+  });
+}
+
+function releaseNotes(events: readonly RunnerEvent[]): RunnerEvent[] {
+  return events.filter(
+    (event) => event.type === 'note' && event.text.includes('手が空いた CLI を畳んだ'),
+  );
+}
+
+async function settle(ms = 80): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+describe('done のまま手が空いた担当の CLI を畳み、次の入力で resume して開き直す', () => {
+  it('手が空いた done の担当の CLI を畳む。名簿には done のまま残り、closed は出ない', async () => {
+    const sdk = fakeSdk({});
+    const { host, events } = setup(sdk);
+    await host.start({ managerId: 'mgr-1', request: '調べて', cwd: '/work/project' });
+    await firstReport(events);
+
+    await vi.waitFor(() => {
+      if (sdk.started[0]?.ended !== true) throw new Error('CLI がまだ畳まれていない');
+    });
+    expect(releaseNotes(events)).toHaveLength(1);
+    expect(host.list()).toMatchObject([{ managerId: 'mgr-1', status: 'done' }]);
+    expect(events.some((event) => event.type === 'closed')).toBe(false);
+    expect(sdk.started).toHaveLength(1);
+  });
+
+  it('畳んだ担当へ送った一言は、同じ会話を resume した新しい CLI へ届く', async () => {
+    const sdk = fakeSdk({});
+    const { host, events } = setup(sdk);
+    await host.start({ managerId: 'mgr-1', request: '調べて', cwd: '/work/project' });
+    await firstReport(events);
+    await vi.waitFor(() => {
+      if (sdk.started[0]?.ended !== true) throw new Error('CLI がまだ畳まれていない');
+    });
+
+    expect(await host.send('mgr-1', 'つづけて')).toBe(true);
+    await vi.waitFor(() => {
+      if (!(sdk.started[1]?.inputs ?? []).includes('つづけて')) {
+        throw new Error('開き直した CLI に入力が届いていない');
+      }
+    });
+    expect(sdk.started[1]?.options.resume).toBe('sess-1');
+    await vi.waitFor(() => {
+      if (events.filter((event) => event.type === 'report').length < 2) {
+        throw new Error('2ターン目の報告待ち');
+      }
+    });
+    expect(events.some((event) => event.type === 'closed')).toBe(false);
+  });
+
+  it('手が空いてから期限が来るまでは畳まない', async () => {
+    const sdk = fakeSdk({});
+    const { host, events } = setup(sdk, { idleCliReleaseAfterMs: 60 * 60_000 });
+    await host.start({ managerId: 'mgr-1', request: '調べて', cwd: '/work/project' });
+    await firstReport(events);
+    await settle();
+
+    expect(sdk.started[0]?.ended).toBe(false);
+    expect(releaseNotes(events)).toHaveLength(0);
+  });
+
+  it('器の pids が逼迫していれば、期限を待たずに畳む', async () => {
+    const sdk = fakeSdk({});
+    const { host, events } = setup(sdk, {
+      idleCliReleaseAfterMs: 60 * 60_000,
+      readPidsFn: async () => ({ current: 950, max: 1000 }),
+    });
+    await host.start({ managerId: 'mgr-1', request: '調べて', cwd: '/work/project' });
+    await firstReport(events);
+
+    await vi.waitFor(() => {
+      if (sdk.started[0]?.ended !== true) throw new Error('CLI がまだ畳まれていない');
+    });
+    expect(releaseNotes(events)).toHaveLength(1);
+  });
+
+  it('pids に余裕があれば、期限の前に畳まない', async () => {
+    const sdk = fakeSdk({});
+    const { host, events } = setup(sdk, {
+      idleCliReleaseAfterMs: 60 * 60_000,
+      readPidsFn: async () => ({ current: 300, max: 1000 }),
+    });
+    await host.start({ managerId: 'mgr-1', request: '調べて', cwd: '/work/project' });
+    await firstReport(events);
+    await settle();
+
+    expect(sdk.started[0]?.ended).toBe(false);
+  });
+
+  it('背景処理が生きている担当は畳まない（完了の知らせを受け取る CLI が居なくなるため）', async () => {
+    const sdk = fakeSdk({ firstTurn: 'background' });
+    const { host, events } = setup(sdk);
+    await host.start({ managerId: 'mgr-1', request: '調べて', cwd: '/work/project' });
+    await firstReport(events);
+    await settle();
+
+    expect(host.list()[0]?.liveBackgroundTasks).toBe(1);
+    expect(sdk.started[0]?.ended).toBe(false);
+    expect(releaseNotes(events)).toHaveLength(0);
+  });
+
+  it('確認待ちの担当は畳まない', async () => {
+    const sdk = fakeSdk({ firstTurn: 'ask' });
+    const { host, events } = setup(sdk);
+    await host.start({ managerId: 'mgr-1', request: '調べて', cwd: '/work/project' });
+    await firstReport(events);
+    await settle();
+
+    expect(host.list()[0]?.status).toBe('waiting_human');
+    expect(sdk.started[0]?.ended).toBe(false);
+  });
+
+  // `stop()` は `closed` を出さない（デーモンが止めた側で、`runner-stop-finish-order.test.ts` が同じ形を固定している）。畳んだ担当でも同じ
+  it('畳んだ担当を止めると名簿から消え、closed は出ず、CLI は開き直さない', async () => {
+    const sdk = fakeSdk({});
+    const { host, events } = setup(sdk);
+    await host.start({ managerId: 'mgr-1', request: '調べて', cwd: '/work/project' });
+    await firstReport(events);
+    await vi.waitFor(() => {
+      if (sdk.started[0]?.ended !== true) throw new Error('CLI がまだ畳まれていない');
+    });
+
+    await host.stop('mgr-1');
+    expect(events.some((event) => event.type === 'closed')).toBe(false);
+    expect(host.list()).toHaveLength(0);
+    await settle(30);
+    expect(sdk.started).toHaveLength(1);
+  });
+});
+
+describe('resume の一時ディレクトリで動いていた担当を畳んでも、会話と生ログを失わない', () => {
+  function writeTranscript(configDir: string, sessionId: string): string {
+    const projectDir = join(configDir, 'projects', 'p');
+    mkdirSync(projectDir, { recursive: true });
+    const path = join(projectDir, `${sessionId}.jsonl`);
+    writeFileSync(
+      path,
+      TRANSCRIPT_ENTRIES.map((entry) => JSON.stringify(entry)).join('\n') + '\n',
+      'utf8',
+    );
+    return path;
+  }
+
+  it('畳む前に生ログを写し、畳んでいる間の生ログはその写しから読め、開き直しの resume の材料に渡す', async () => {
+    const configDir = makeTempDirSync('claude-resume-test-');
+    const path = writeTranscript(configDir, 'sess-1');
+    let removeOnEnd = true;
+    const sdk = fakeSdk({
+      transcriptPath: () => path,
+      onEnded: () => {
+        // 1本目の CLI が終わったときだけ、SDK と同じく一時ディレクトリを消す
+        if (removeOnEnd) rmSync(configDir, { recursive: true, force: true });
+        removeOnEnd = false;
+      },
+    });
+    const { host, events } = setup(sdk);
+    await host.start({ managerId: 'mgr-1', request: 'PR を作って', cwd: '/work/project' });
+    await firstReport(events);
+    await vi.waitFor(() => {
+      if (sdk.started[0]?.ended !== true) throw new Error('CLI がまだ畳まれていない');
+    });
+
+    const whileReleased = await host.transcript('mgr-1');
+    expect(whileReleased).toContain('PR #77 を作った');
+
+    await host.send('mgr-1', 'つづけて');
+    await vi.waitFor(() => {
+      if (sdk.started.length < 2) throw new Error('開き直し待ち');
+    });
+    expect(sdk.started[1]?.options.resume).toBe('sess-1');
+    expect(await sdk.started[1]?.loaded).toEqual(TRANSCRIPT_ENTRIES);
+  });
+});

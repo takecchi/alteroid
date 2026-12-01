@@ -4249,6 +4249,7 @@
                             "describe",
                             "move_in",
                             "move_out",
+                            "section_delete",
                             "write_failed"
                           ]
                         },
@@ -9818,6 +9819,7 @@
                                   "describe",
                                   "move_in",
                                   "move_out",
+                                  "section_delete",
                                   "write_failed"
                                 ]
                               },
@@ -11837,6 +11839,7 @@
                             "describe",
                             "move_in",
                             "move_out",
+                            "section_delete",
                             "write_failed"
                           ]
                         },
@@ -16160,6 +16163,7 @@
                                     "describe",
                                     "move_in",
                                     "move_out",
+                                    "section_delete",
                                     "write_failed"
                                   ]
                                 },
@@ -18044,6 +18048,7 @@
                                     "describe",
                                     "move_in",
                                     "move_out",
+                                    "section_delete",
                                     "write_failed"
                                   ]
                                 },
@@ -19928,6 +19933,7 @@
                                   "describe",
                                   "move_in",
                                   "move_out",
+                                  "section_delete",
                                   "write_failed"
                                 ]
                               },
@@ -21803,6 +21809,7 @@
                                   "describe",
                                   "move_in",
                                   "move_out",
+                                  "section_delete",
                                   "write_failed"
                                 ]
                               },

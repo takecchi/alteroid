@@ -10,6 +10,7 @@ export const CLONE_TOOL_NAMES = [
   'memory_outline',
   'memory_section_read',
   'memory_section_move',
+  'memory_section_delete',
   'journal_write',
   'journal_read',
   'conversation_read',

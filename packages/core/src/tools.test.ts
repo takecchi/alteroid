@@ -3745,6 +3745,540 @@ describe('クローンの道具', () => {
     });
   });
 
+  describe('memory_section_delete（節id で指した節を、版の照合つきで消す）', () => {
+    const SECRET = 'SECRET-DEL-777';
+
+    const doc = [
+      '---',
+      'description: 判断の前提',
+      'type: premise',
+      '---',
+      '# 表紙',
+      '芯である。',
+      '',
+      '## 古い判断',
+      `${SECRET}-A を含む、撤回した判断の本文である。`,
+      '',
+      '### その補足',
+      `${SECRET}-A2 を含む子の節である。`,
+      '',
+      '## 別の古い判断',
+      `${SECRET}-B を含む本文である。`,
+      '',
+      '## 残す節',
+      `${SECRET}-C を含む、残す節の本文である。`,
+      '',
+    ].join('\n');
+
+    async function markHuman(h: Harness, slug: string, content: string): Promise<void> {
+      await h.stores.persona.write(slug, content);
+      await h.stores.persona.markHumanTouched(slug, new Date().toISOString());
+    }
+
+    async function idOf(h: Harness, slug: string, heading: string): Promise<string> {
+      const outline = await h.call('memory_outline', { slug });
+      const line = outline.split('\n').find((entry) => entry.includes(`] ${heading} — `));
+      const match = /\[([0-9a-f]{8}-[0-9a-f]{8})\]/.exec(line ?? '');
+      if (match === null) throw new Error(`節 ${heading} が目次に無い:\n${outline}`);
+      return match[1] as string;
+    }
+
+    async function seed(h: Harness, slug = 'values', content = doc): Promise<void> {
+      await writeBased(h, { slug, content, summary: '作成' });
+    }
+
+    async function contentOf(h: Harness, slug = 'values'): Promise<string | undefined> {
+      return (await h.stores.persona.read(slug))?.content;
+    }
+
+    async function deleteEntries(h: Harness) {
+      const entries = await h.stores.journal.list({ types: ['memory_update'], order: 'asc' });
+      return entries.flatMap((entry) =>
+        entry.type === 'memory_update' && entry.action === 'section_delete' ? [entry] : [],
+      );
+    }
+
+    describe('消せたとき', () => {
+      it('指した節が、入れ子の子ごと消える。ほかの節は1文字も変わらない', async () => {
+        const h = harness();
+        await seed(h);
+        const id = await idOf(h, 'values', '## 古い判断');
+
+        const reply = await h.call('memory_section_delete', {
+          slug: 'values',
+          sections: [id],
+          summary: '撤回した判断を消した',
+        });
+
+        const after = (await contentOf(h)) as string;
+        expect(after).not.toContain('## 古い判断');
+        expect(after).not.toContain('### その補足');
+        expect(after).toContain('## 別の古い判断');
+        expect(after).toContain('## 残す節');
+        expect(after).toBe(doc.replace(/## 古い判断[\s\S]*?(?=## 別の古い判断)/, ''));
+        expect(reply).toContain('消した');
+      });
+
+      it('複数の節を1回で消せる。残る節は文書に現れる順のまま', async () => {
+        const h = harness();
+        await seed(h);
+        const idB = await idOf(h, 'values', '## 別の古い判断');
+        const idA = await idOf(h, 'values', '## 古い判断');
+
+        const reply = await h.call('memory_section_delete', {
+          slug: 'values',
+          sections: [idB, idA],
+          summary: '撤回した判断を2つ消した',
+        });
+
+        const after = (await contentOf(h)) as string;
+        expect(after).not.toContain('古い判断');
+        expect(after).toContain('# 表紙');
+        expect(after).toContain('## 残す節');
+        expect(reply).toContain('2 節');
+      });
+
+      it('隣り合う兄弟の節は重なりではないので、2つまとめて消せる', async () => {
+        const h = harness();
+        await seed(h);
+        const idA = await idOf(h, 'values', '## 古い判断');
+        const idB = await idOf(h, 'values', '## 別の古い判断');
+
+        const reply = await h.call('memory_section_delete', {
+          slug: 'values',
+          sections: [idA, idB],
+          summary: '消した',
+        });
+
+        expect(reply).not.toContain('断った');
+        expect(await contentOf(h)).not.toContain('古い判断');
+      });
+
+      it('⭐ 応答は消した節の見出し・節id・文字数を言い、本文は1文字も出さない', async () => {
+        const h = harness();
+        await seed(h);
+        const id = await idOf(h, 'values', '## 古い判断');
+        const section = scanMemorySections((await contentOf(h)) as string).sections.find(
+          (entry) => entry.id === id,
+        );
+
+        const reply = await h.call('memory_section_delete', {
+          slug: 'values',
+          sections: [id],
+          summary: '撤回した判断を消した',
+        });
+
+        expect(reply).toContain('「## 古い判断」');
+        expect(reply).toContain(`節id ${id}`);
+        expect(reply).toContain(`${section?.chars} 文字`);
+        expect(reply).not.toContain(SECRET);
+        expect(reply).not.toContain('撤回した判断の本文');
+      });
+
+      it('応答は書き込みの差分・床の注記・成長の注記を添える（move と同じく書き込みの後の値）', async () => {
+        const h = harness();
+        await seed(h);
+        const id = await idOf(h, 'values', '## 古い判断');
+
+        const reply = await h.call('memory_section_delete', {
+          slug: 'values',
+          sections: [id],
+          summary: '撤回した判断を消した',
+        });
+
+        expect(reply).toContain('values:');
+        expect(reply).toMatch(
+          /毎ターンの床（焼き込み全体。いま読み直した値）: [\d,]+ 文字から [\d,]+ 文字へ/,
+        );
+        expect(reply).toContain('次のターンの会話へ載る見込み');
+      });
+
+      it('省略の断り書きが total/shown を名乗り、消しては済んでいると言う（一覧は予算で切る）', async () => {
+        const h = harness();
+        const body = Array.from({ length: 30 }, (_, index) => {
+          const pad = String(index).padStart(2, '0');
+          return `# 節${pad}: ${'み'.repeat(60)}\n\n本文${pad}: ${'あ'.repeat(120)}\n`;
+        }).join('\n');
+        await seed(h, 'many', `---\ndescription: 節の多い文書\ntype: fact\n---\n${body}`);
+        const ids = scanMemorySections((await contentOf(h, 'many')) as string).sections.map(
+          (section) => section.id,
+        );
+
+        const reply = await h.call('memory_section_delete', {
+          slug: 'many',
+          sections: ids,
+          summary: '全部消した',
+        });
+
+        expect(reply).toMatch(/…ほか \d+ 節は一覧から省略/);
+        expect(reply).toMatch(/消した 30 節のうち \d+ 節だけ出した/);
+        expect(reply).toContain('削除は済んでいる');
+      });
+    });
+
+    describe('日誌', () => {
+      it('⭐ memory_update の section_delete が1行残り、消した見出しと文字数が入り、本文は入らない', async () => {
+        const h = harness();
+        await seed(h);
+        const before = (await contentOf(h)) as string;
+        const { sections } = scanMemorySections(before);
+        const a = sections.find((entry) => entry.heading === '## 古い判断');
+        const b = sections.find((entry) => entry.heading === '## 別の古い判断');
+
+        await h.call('memory_section_delete', {
+          slug: 'values',
+          sections: [b?.id, a?.id],
+          summary: '撤回した判断を消した',
+        });
+
+        const entries = await deleteEntries(h);
+        expect(entries).toHaveLength(1);
+        const [entry] = entries;
+        expect(entry?.slug).toBe('values');
+        expect(entry?.cause).toBe('clone');
+        expect(entry?.summary).toContain('撤回した判断を消した');
+        expect(entry?.summary).toContain(`「## 古い判断」(${a?.chars}文字)`);
+        expect(entry?.summary).toContain(`「## 別の古い判断」(${b?.chars}文字)`);
+        expect(entry?.summary).not.toContain(SECRET);
+        expect(entry?.summary).not.toContain('撤回した判断の本文');
+        expect(entry?.bytesBefore).toBe(Buffer.byteLength(before, 'utf8'));
+        expect(entry?.bytesAfter).toBe(Buffer.byteLength((await contentOf(h)) as string, 'utf8'));
+        expect(entry?.bytesAfter).toBeLessThan(entry?.bytesBefore as number);
+      });
+
+      it('断ったときは日誌に何も残らない', async () => {
+        const h = harness();
+        await seed(h);
+
+        await h.call('memory_section_delete', {
+          slug: 'values',
+          sections: ['deadbeef-cafebabe'],
+          summary: '消した',
+        });
+
+        expect(await deleteEntries(h)).toEqual([]);
+      });
+
+      it('日誌が書けなかったときは、完了済み・未記録・やり直し禁止として投げる（消えてはいる）', async () => {
+        const h = harness();
+        await seed(h);
+        const id = await idOf(h, 'values', '## 古い判断');
+        h.stores.journal.append = async () => {
+          throw new Error('boom-section-delete-journal');
+        };
+
+        await expect(
+          h.call('memory_section_delete', { slug: 'values', sections: [id], summary: '消した' }),
+        ).rejects.toThrow('完了済み・未記録・やり直し禁止');
+
+        expect(await contentOf(h)).not.toContain('## 古い判断');
+      });
+    });
+
+    describe('断るとき（何も変わらない）', () => {
+      it('存在しない文書は、そう返す', async () => {
+        const h = harness();
+
+        const reply = await h.call('memory_section_delete', {
+          slug: 'nope',
+          sections: ['deadbeef-cafebabe'],
+          summary: '消した',
+        });
+
+        expect(reply).toContain('存在しない');
+        expect(reply).toContain('何も変わっていない');
+      });
+
+      it('slug が不正なら断る', async () => {
+        const h = harness();
+
+        const reply = await h.call('memory_section_delete', {
+          slug: 'Bad Slug',
+          sections: ['deadbeef-cafebabe'],
+          summary: '消した',
+        });
+
+        expect(reply).toContain('スラッグが不正');
+      });
+
+      it('sections が空なら断り、文書は変わらない', async () => {
+        const h = harness();
+        await seed(h);
+
+        const reply = await h.call('memory_section_delete', {
+          slug: 'values',
+          sections: [],
+          summary: '消した',
+        });
+
+        expect(reply).toContain('sections');
+        expect(await contentOf(h)).toBe(doc);
+      });
+
+      it('frontmatter が壊れている文書は断る', async () => {
+        const h = harness();
+        const broken = '---\ndescription: 閉じが無い\n# 見出し\n本文\n';
+        await seed(h, 'broken', broken);
+        const outline = await h.call('memory_outline', { slug: 'broken' });
+        const id = (/\[([0-9a-f]{8}-[0-9a-f]{8})\]/.exec(outline) as RegExpExecArray)[1] as string;
+
+        const reply = await h.call('memory_section_delete', {
+          slug: 'broken',
+          sections: [id],
+          summary: '消した',
+        });
+
+        expect(reply).toContain('malformed');
+        expect(reply).toContain('ここでは節を消さない');
+        expect(await contentOf(h, 'broken')).toBe(broken);
+      });
+
+      it('節の中に --- で囲んだ行があっても、frontmatter の無い文書の残りは本文のまま（節ごと消える）', async () => {
+        const h = harness();
+        const inner = '# 先頭\n本文\n\n---\ndescription: 節の中の囲み\n---\n\n# 次\n残る\n';
+        await seed(h, 'inner', inner);
+        const id = await idOf(h, 'inner', '# 先頭');
+
+        await h.call('memory_section_delete', { slug: 'inner', sections: [id], summary: '消した' });
+
+        expect(await contentOf(h, 'inner')).toBe('# 次\n残る\n');
+      });
+
+      it('⭐ 「無い」と「古い」で文言が違い、どちらも文書は1文字も変わらない', async () => {
+        const h = harness();
+        await seed(h);
+        const id = await idOf(h, 'values', '## 古い判断');
+        const staleId = `${id.split('-')[0]}-00000000`;
+
+        const absent = await h.call('memory_section_delete', {
+          slug: 'values',
+          sections: ['deadbeef-cafebabe'],
+          summary: '消した',
+        });
+        const stale = await h.call('memory_section_delete', {
+          slug: 'values',
+          sections: [staleId],
+          summary: '消した',
+        });
+
+        expect(absent).not.toBe(stale);
+        expect(absent).toContain('打ち間違い');
+        expect(stale).toContain('古い');
+        expect(stale).toContain('書き換えている');
+        expect(await contentOf(h)).toBe(doc);
+      });
+
+      it('⭐ 目次を読んだ後で書き換えられた節の id は古いとして断り、消さない', async () => {
+        const h = harness();
+        await seed(h);
+        const id = await idOf(h, 'values', '## 別の古い判断');
+        const edited = doc.replace('-B を含む本文である', '-B を含む本文を人間が直した');
+        await h.stores.persona.write('values', edited);
+
+        const reply = await h.call('memory_section_delete', {
+          slug: 'values',
+          sections: [id],
+          summary: '消した',
+        });
+
+        expect(reply).toContain('古い');
+        expect(await contentOf(h)).toBe(edited);
+      });
+
+      it('⭐ 中身まで同一の節が2つある文書では、その節id を曖昧として断る', async () => {
+        const h = harness();
+        const dup = '# A\n本文\n\n# A\n本文\n\n# B\n終わり\n';
+        await seed(h, 'dup', dup);
+        const id = await idOf(h, 'dup', '# A');
+
+        const reply = await h.call('memory_section_delete', {
+          slug: 'dup',
+          sections: [id],
+          summary: '消した',
+        });
+
+        expect(reply).toContain('2 箇所');
+        expect(reply).toContain('選ばずに断る');
+        expect(await contentOf(h, 'dup')).toBe(dup);
+      });
+
+      it('⭐ 親と子を同時に指したら、範囲が重なるとして断る', async () => {
+        const h = harness();
+        await seed(h);
+        const parentId = await idOf(h, 'values', '## 古い判断');
+        const childId = await idOf(h, 'values', '### その補足');
+
+        const reply = await h.call('memory_section_delete', {
+          slug: 'values',
+          sections: [parentId, childId],
+          summary: '消した',
+        });
+
+        expect(reply).toContain('重なっている');
+        expect(reply).toContain('1文字も消していない');
+        expect(await contentOf(h)).toBe(doc);
+      });
+
+      it('⭐ 同じ節id を2回渡したら断る', async () => {
+        const h = harness();
+        await seed(h);
+        const id = await idOf(h, 'values', '## 古い判断');
+
+        const reply = await h.call('memory_section_delete', {
+          slug: 'values',
+          sections: [id, id],
+          summary: '消した',
+        });
+
+        expect(reply).toContain('重なっている');
+        expect(await contentOf(h)).toBe(doc);
+      });
+
+      it('⭐ 1つでも解決できない節id が混ざっていたら、解決できた節も1節も消さない', async () => {
+        const h = harness();
+        await seed(h);
+        const idA = await idOf(h, 'values', '## 古い判断');
+        const staleId = `${idA.split('-')[0]}-00000000`;
+
+        const withAbsent = await h.call('memory_section_delete', {
+          slug: 'values',
+          sections: [idA, 'deadbeef-cafebabe'],
+          summary: '消した',
+        });
+        const withStale = await h.call('memory_section_delete', {
+          slug: 'values',
+          sections: [idA, staleId],
+          summary: '消した',
+        });
+
+        expect(withAbsent).toContain('打ち間違い');
+        expect(withAbsent).toContain('今回指定した他の 1 節も含めて1節も消していない。');
+        expect(withStale).toContain('古い');
+        expect(await contentOf(h)).toBe(doc);
+        expect(await deleteEntries(h)).toEqual([]);
+      });
+
+      it('1節だけ渡して解決に失敗したときは、「ほかにも」の行が出ない', async () => {
+        const h = harness();
+        await seed(h);
+
+        const reply = await h.call('memory_section_delete', {
+          slug: 'values',
+          sections: ['deadbeef-cafebabe'],
+          summary: '消した',
+        });
+
+        expect(reply).not.toContain('ほかにも解決できなかった');
+        expect(reply).not.toContain('1節も');
+      });
+    });
+
+    describe('版の衝突', () => {
+      it('⭐ 読んだ後に文書が書き換わっていたら、何も消さずに「その間に変わった」と返す', async () => {
+        const h = harness();
+        await seed(h);
+        const id = await idOf(h, 'values', '## 古い判断');
+        const realWrite = h.stores.persona.write.bind(h.stores.persona);
+        const raced = `${doc}\n## 人間が足した節\n人間が書いた。\n`;
+        let intervened = false;
+        h.stores.persona.write = async (slug, content, options) => {
+          if (!intervened) {
+            intervened = true;
+            await realWrite(slug, raced);
+          }
+          return realWrite(slug, content, options);
+        };
+
+        const reply = await h.call('memory_section_delete', {
+          slug: 'values',
+          sections: [id],
+          summary: '消した',
+        });
+
+        expect(reply).toContain('その間に変わった');
+        expect(reply).toContain('何も消していない');
+        expect(await contentOf(h)).toBe(raced);
+        expect(await deleteEntries(h)).toEqual([]);
+      });
+    });
+
+    describe('統合の走行（distill）の守り', () => {
+      it('⭐ human 印の文書の節は、distill からは断られ、内容も日誌も変わらない', async () => {
+        const h = harness();
+        await markHuman(h, 'values', doc);
+        const id = await idOf(h, 'values', '## 古い判断');
+        h.setMemoryCause('distill');
+
+        const reply = await h.call('memory_section_delete', {
+          slug: 'values',
+          sections: [id],
+          summary: '消した',
+        });
+
+        expect(reply).toContain('断った');
+        expect(reply).toContain('節の削除');
+        expect(reply).toContain('人間の書き込みの履歴が在る');
+        expect(reply).toContain('ask_human');
+        expect(reply).toContain('食い違った2つが両方読まれる');
+        expect(await contentOf(h)).toBe(doc);
+        expect(await deleteEntries(h)).toEqual([]);
+      });
+
+      it('⭐ 保護状態が unknown の文書の節も、distill からは断られ、内容は変わらない', async () => {
+        const h = harness();
+        await seed(h);
+        const id = await idOf(h, 'values', '## 古い判断');
+        h.stores.persona.protectionStatus = async () => ({ kind: 'unknown' as const });
+        h.setMemoryCause('distill');
+
+        const reply = await h.call('memory_section_delete', {
+          slug: 'values',
+          sections: [id],
+          summary: '消した',
+        });
+
+        expect(reply).toContain('断った');
+        expect(reply).toContain('保護状態: unknown');
+        expect(await contentOf(h)).toBe(doc);
+      });
+
+      it('対照 — clone-only の文書の節は distill からも消せる（日誌の cause は distill）', async () => {
+        const h = harness();
+        await seed(h);
+        expect(await h.stores.persona.protectionStatus('values')).toEqual({ kind: 'clone-only' });
+        const id = await idOf(h, 'values', '## 古い判断');
+        h.setMemoryCause('distill');
+
+        const reply = await h.call('memory_section_delete', {
+          slug: 'values',
+          sections: [id],
+          summary: '消した',
+        });
+
+        expect(reply).not.toContain('断った');
+        expect(await contentOf(h)).not.toContain('## 古い判断');
+        const [entry] = await deleteEntries(h);
+        expect(entry?.cause).toBe('distill');
+      });
+
+      it('対照 — 会話の中（clone）なら human 印の文書の節も消せる（能力を消していない）', async () => {
+        const h = harness();
+        await markHuman(h, 'values', doc);
+        const id = await idOf(h, 'values', '## 古い判断');
+        h.setMemoryCause('clone');
+
+        const reply = await h.call('memory_section_delete', {
+          slug: 'values',
+          sections: [id],
+          summary: '消した',
+        });
+
+        expect(reply).not.toContain('断った');
+        expect(await contentOf(h)).not.toContain('## 古い判断');
+      });
+    });
+  });
+
   describe('memory_section_read（節id で本文を開く。読むだけ）', () => {
     const MARK = 'MARK-SECTION-READ-777';
 
@@ -14449,6 +14983,12 @@ describe('プロンプトの索引から外した規則は、道具の説明文�
     ['memory_section_read', '読めなかった節id は理由ごとに分けて言う'],
     ['memory_section_move', '本文はこの呼び出しにも応答にも一度も現れない'],
     ['memory_section_move', 'この口だけは、統合の走行（distill）からでも'],
+    ['memory_section_move', 'memory_section_delete'],
+    ['memory_append', 'memory_section_delete'],
+    ['memory_section_delete', '撤回・訂正した判断は、追記で上書きせずこの道具で古い節を消す'],
+    ['memory_section_delete', '1つでも断りに当たれば、1節も消さない'],
+    ['memory_section_delete', '人間が一度でも書いた文書・履歴の無い文書の節は消せない'],
+    ['memory_section_delete', '本文はこの呼び出しにも応答にも一度も現れない'],
     ['journal_read', 'until を指定しないと最新分しか見えない'],
     ['journal_read', 'context_window_failure'],
     ['conversation_read', 'ask_human への人間の回答は、この道具では出ない'],
@@ -17375,6 +17915,27 @@ describe('journal.append 失敗時の応答本文: 呼び出し箇所すべて�
           sections: [sectionId],
           toSlug: 'to-doc-mo',
           summary: '移動',
+        });
+      },
+    },
+    {
+      tool: 'memory_section_delete',
+      firstLine: ACT_COMPLETED,
+      async run() {
+        const stores = failingJournalAppend(createMemoryStores(), 'boom-case-section-delete');
+        await stores.persona.write('doc-sd', '# 表紙\n\n芯\n\n## 節A\n\n本文\n');
+        const tools = createCloneTools({
+          stores,
+          emit: () => {},
+          memoryCause: () => 'clone',
+          conversationId: () => undefined,
+        });
+        const outline = await callExpectingError(tools, 'memory_outline', { slug: 'doc-sd' });
+        const sectionId = firstSectionId(outline.text);
+        return callExpectingError(tools, 'memory_section_delete', {
+          slug: 'doc-sd',
+          sections: [sectionId],
+          summary: '削除',
         });
       },
     },

@@ -622,6 +622,56 @@ describe('buildDistillPrompt — 定期の棚卸しと、引き直した2つの�
     expect(chunk.length).toBeGreaterThan(MARKER.length);
   });
 
+  it('⭐ 食い違い・重複の候補は payload ごと連続した1ブロックとして挿入され、渡さない呼び手の出力は1文字も変わらない', () => {
+    const MARKER = 'DUPLICATE-HEADING-PAYLOAD-MARKER';
+    const base = buildDistillPrompt('scheduled', { tidyTargets: 'TIDY' });
+    const withDuplicates = buildDistillPrompt('scheduled', {
+      tidyTargets: 'TIDY',
+      duplicateHeadings: MARKER,
+    });
+
+    let prefix = 0;
+    while (prefix < base.length && base[prefix] === withDuplicates[prefix]) prefix++;
+    let suffix = 0;
+    while (
+      suffix < base.length - prefix &&
+      base[base.length - 1 - suffix] === withDuplicates[withDuplicates.length - 1 - suffix]
+    ) {
+      suffix++;
+    }
+    const chunk = withDuplicates.slice(prefix, withDuplicates.length - suffix);
+
+    expect(withDuplicates.replace(chunk, '')).toBe(base);
+    expect(chunk).toContain(MARKER);
+    expect(chunk.length).toBeGreaterThan(MARKER.length);
+    // 棚卸しの的の後ろに置く: 的（大きさ）を先に読ませる順序を崩さないため
+    expect(withDuplicates.indexOf('TIDY')).toBeLessThan(withDuplicates.indexOf(MARKER));
+  });
+
+  it('⭐ 撤回・訂正は追記で済ませず消すか書き直す手順を、どの理由の蒸留にも出す', () => {
+    for (const reason of ['conversation_end', 'pre_compact', 'scheduled'] as const) {
+      const prompt = buildDistillPrompt(reason);
+      expect(prompt).toContain('追記だけで済ませるな');
+      expect(prompt).toContain('memory_section_delete');
+      expect(prompt).toContain('追記で上書きしたつもりにしない');
+    }
+  });
+
+  it('⭐ 自動で消す線は「根拠が在るもの」で、「古そう」だけでは消さないと言う', () => {
+    const prompt = buildDistillPrompt('scheduled');
+    expect(prompt).toContain('消してよいのは根拠が在るものだけである');
+    expect(prompt).toContain('「古そう」「もう使っていなさそう」だけでは消さない');
+    expect(prompt).toContain('確証が無いまま「古そう」というだけで消さない');
+  });
+
+  it('⭐ 消したら根拠を journal_write に残し、人間の文書の候補は1つの ask_human にまとめると言う', () => {
+    const prompt = buildDistillPrompt('scheduled');
+    expect(prompt).toContain('何を・なぜ消したかを `journal_write` に残せ');
+    expect(prompt).toContain('最後に1つの `ask_human` にまとめて');
+    expect(prompt).toContain('候補ごとに別々に積まない');
+    expect(prompt).toContain('全文置換・削除・節の削除・frontmatter の更新ができない');
+  });
+
   it('⭐ scheduled は「会話が終わったからではない」と名乗る（起点を取り違えさせない）', () => {
     const scheduled = buildDistillPrompt('scheduled');
     expect(scheduled).toContain('定期の棚卸しの刻みが来た');
@@ -643,7 +693,8 @@ describe('buildDistillPrompt — 定期の棚卸しと、引き直した2つの�
     expect(prompt).toContain(
       '`memory_section_move`（節を別の文書へ移す）は、人間が書いた文書に対しても通る',
     );
-    expect(prompt).toContain('全文置換・削除・frontmatter の更新ができない');
+    // 節の削除（memory_section_delete）が加わり、統合の走行から断られる操作の列挙に入った。断られる側の列挙を丸ごと測る（語が増えても減っても落ちる）
+    expect(prompt).toContain('全文置換・削除・節の削除・frontmatter の更新ができない');
   });
 
   it('⭐ 畳むもの（棚卸しの本題）が仕事として書かれている', () => {
