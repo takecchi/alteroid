@@ -3157,8 +3157,7 @@ function chooseByResources(
     const unreachable = report.unreachable ?? false;
     const pressured =
       report.resources?.pids !== undefined && isPidsUnderPressure(report.resources.pids);
-    const tier =
-      report.pidsSaturated === true ? 3 : unreachable ? 2 : pressured ? 1 : 0;
+    const tier = report.pidsSaturated === true ? 3 : unreachable ? 2 : pressured ? 1 : 0;
     const room = report.resources?.memory ? memoryRoomOf(report.resources.memory) : meanRoom;
     const pidsRoom = report.resources?.pids ? pidsRoomOf(report.resources.pids) : meanPidsRoom;
     const roomTimesPids =

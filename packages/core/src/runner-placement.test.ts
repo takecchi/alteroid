@@ -305,11 +305,12 @@ describe('配置の材料としての pids（#712）', () => {
       new FakeRunner('runner-b', {
         memory: { limitBytes: 1000, usedBytes: 0, source: 'cgroup' },
         cpu,
-        pids: { current: 900, max: 1000 },
+        // 790: 900 は #6904 で pids 逼迫の段（80%）に入り、点数ではなく段で負けるため、段の外へ下げた（確かめる性質は同じ）
+        pids: { current: 790, max: 1000 },
         managers: 0,
       }),
       new FakeRunner('runner-c', {
-        memory: { limitBytes: 1000, usedBytes: 900, source: 'cgroup' },
+        memory: { limitBytes: 1000, usedBytes: 790, source: 'cgroup' },
         cpu,
         pids: { current: 0, max: 1000 },
         managers: 0,
@@ -746,17 +747,18 @@ describe('聞けなかった器は、聞けた器より前に出ない（#712 �
     await registry.stop();
   });
 
-  it('B3 ⭐: 逆相関の艦隊では、聞けなかった器（平均の積 2.42）が実測した全器の積（各 0.8）を上回っていたが、直すと負ける', async () => {
+  it('B3 ⭐: 逆相関の艦隊では、聞けなかった器（平均の積 2.93）が実測した全器の積（各 1.68）を上回っていたが、直すと負ける', async () => {
     const unreachable = new FakeRunner('runner-unreachable', { managers: 0 });
     unreachable.fails = true;
+    // 790: 900 は #6904 で pids 逼迫の段（80%）に入り、点数ではなく段で負けるため、段の外へ下げた（確かめる性質は同じ）
     const roomyMemory = new FakeRunner('runner-roomy-memory', {
       memory: { limitBytes: 1000, usedBytes: 0, source: 'cgroup' },
       cpu: { cores: 8, source: 'cgroup' },
-      pids: { current: 900, max: 1000 },
+      pids: { current: 790, max: 1000 },
       managers: 0,
     });
     const roomyPids = new FakeRunner('runner-roomy-pids', {
-      memory: { limitBytes: 1000, usedBytes: 900, source: 'cgroup' },
+      memory: { limitBytes: 1000, usedBytes: 790, source: 'cgroup' },
       cpu: { cores: 8, source: 'cgroup' },
       pids: { current: 0, max: 1000 },
       managers: 0,
@@ -1093,7 +1095,10 @@ describe('pids が逼迫した器は、点数で勝っても後回しにする�
   });
 
   it('全台が逼迫なら、点数の高いほうが選ばれる（断らない）', async () => {
-    const { chosen, decision } = await decide([weak('runner-weak', 850), strong('runner-strong', 900)]);
+    const { chosen, decision } = await decide([
+      weak('runner-weak', 850),
+      strong('runner-strong', 900),
+    ]);
 
     expect(tiersOf(decision)).toEqual({
       'runner-weak': 'pids-pressure',
@@ -1106,11 +1111,7 @@ describe('pids が逼迫した器は、点数で勝っても後回しにする�
     const unreachable = new FakeRunner('runner-unreachable', { managers: 0 });
     unreachable.fails = true;
     const { chosen, decision } = await decide(
-      [
-        strong('runner-saturated', 400),
-        unreachable,
-        weak('runner-pressured', 990),
-      ],
+      [strong('runner-saturated', 400), unreachable, weak('runner-pressured', 990)],
       (registry) => registry.notePidsSaturationSign('runner-saturated', 'fork-denied'),
     );
 
