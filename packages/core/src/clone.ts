@@ -5231,6 +5231,10 @@ class Clone implements CloneHost {
         return;
       }
 
+      // 照合の鍵（`AgentUserInput.id`）を付けるのは runner の担当だけで、クローンは入力に id を付けない
+      case 'input_taken':
+        return;
+
       case 'compaction': {
         return this.#applyCompaction(event);
       }

@@ -26,6 +26,7 @@ export async function* toSdkInput(
       parent_tool_use_id: null,
       // 偽のときは欄ごと出さない: 欄があること自体を「alteroid が組んだ」の印にするため、`false` を明示で送らない
       ...(next.synthetic === true ? { isSynthetic: true } : {}),
+      ...(next.id === undefined ? {} : { uuid: next.id as SDKUserMessage['uuid'] }),
     };
   }
 }

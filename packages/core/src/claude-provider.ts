@@ -707,6 +707,11 @@ function managerMcpOptions(
   };
 }
 
+// `managerMcpOptions` の extraArgs と合わせて載せる: 後ろの spread が `extraArgs` を丸ごと上書きして、どちらかの旗を消さないため
+function withReplayUserMessages(mcp: Pick<Options, 'mcpServers' | 'extraArgs'>): Options {
+  return { ...mcp, extraArgs: { ...mcp.extraArgs, 'replay-user-messages': null } };
+}
+
 // 段落（`REPORT_LANGUAGE_PROMPT_PARAGRAPH`）を主にし、こちらは添え: 作業者にどこまで効くかは CLI の作り次第で確かめられないため（#4977）
 const SDK_LANGUAGE_OF: Readonly<Record<ReportLanguageMode, string | undefined>> = {
   ja: 'japanese',
@@ -770,7 +775,7 @@ export function buildManagerSessionOptions(request: ManagerSessionOptionsRequest
     cwd,
     // 記憶ストアの MCP 登録は `.mcp.json` とは別に `mcpServers` で渡す: Railway では `.mcp.json` の置き場が再デプロイで消え、設定だけだとこの層の連携が0本になるため
     settingSources: ['user', 'project', 'local'],
-    ...managerMcpOptions(mcpServers, mcpConfigPath),
+    ...withReplayUserMessages(managerMcpOptions(mcpServers, mcpConfigPath)),
     ...clonePluginOptions(plugins),
     // `skills: 'all'` を明示し、名前を列挙しない: 省くと CLI の既定に委ねて器によって引けるものが変わり、列挙するとスキルが増えたときに追いつかないため
     // 上の `agents`（作業者）側には `skills` を書かない: `AgentDefinition.skills` は `'all'` を受けず、名前の配列は明示リストで絞ることになり、preload で作業者の文脈へ先に載って畳んだ意味も消えるため
@@ -862,6 +867,11 @@ export function foldClaudeMessage(message: SDKMessage): AgentEvent[] {
 
     // `tool_result` を含むときだけにする: 人間の発言のエコーや replay（`SDKUserMessageReplay`）を「考え始めた」と読み違えないため
     case 'user': {
+      // `--replay-user-messages` の echo（担当だけが付ける）。会話へ載った時点で出るので、tool_result の判定より先に見る
+      const uuid = (message as { uuid?: unknown }).uuid;
+      if ((message as { isReplay?: unknown }).isReplay === true && typeof uuid === 'string' && uuid !== '') {
+        return [{ type: 'input_taken', id: uuid }];
+      }
       const results = contentBlocksRaw((message as { message?: unknown }).message).filter(
         (block) => (block as { type?: unknown }).type === 'tool_result',
       );
