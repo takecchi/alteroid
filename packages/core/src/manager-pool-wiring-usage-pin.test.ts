@@ -238,7 +238,13 @@ async function open(extra: OpenOptions = {}) {
       return alive.map((state) => ({ ...state, waiting: [] }));
     },
     async send(...args: unknown[]) {
-      sent.push({ via: 'send', args: args.map((arg) => (typeof arg === 'string' ? arg : 'obj')) });
+      // 真偽値は値のまま残す: usage-rotation の送りが `synthetic: true` を runner へ渡すことを固定するため（それまでは文字列以外を 'obj' に畳んでいた）
+      sent.push({
+        args: args.map((arg) =>
+          typeof arg === 'string' || typeof arg === 'boolean' ? arg : 'obj',
+        ),
+        via: 'send',
+      });
       return true;
     },
     async resume(command) {
@@ -1157,6 +1163,7 @@ describe('Pool の constructor の配線: UsageWake・StaleTokenFold・UsageRece
     `);
   });
 
+  // 経緯: usage-rotation の送りは alteroid だけで組んだ1通なので、runner の send へ第4引数 `synthetic: true` が付く（isSynthetic の配線）。期待は弱めず、新しい引数まで固定した。
   it('send の口（UsageWake）は (id, 本文, delivery) を Pool#send の (id, 本文, {}, delivery) へ渡す', async () => {
     const { sent } = await open();
     const delivery = { mode: 'usage-rotation' as const, onFoldNoticeDelivered: () => undefined };
@@ -1179,6 +1186,8 @@ describe('Pool の constructor の配線: UsageWake・StaleTokenFold・UsageRece
             "args": [
               "mgr-wiring-usage-pin",
               "起こし直し",
+              "obj",
+              true,
             ],
             "via": "send",
           },

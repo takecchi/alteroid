@@ -533,6 +533,31 @@ describe('runner: peer の承認をクローンへ上げる', () => {
     await s.host.shutdown();
   });
 
+  it('⭐ 背景の peer の知らせ（alteroid が自動で送ったもの）は isSynthetic: true で SDK へ渡る', async () => {
+    let release = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const sdk = readingQuery();
+    const s = await setupPeerCall([], { args: { run_in_background: true }, sdk, gate });
+    await s.host.stop('mgr-1', { keepPeers: true });
+    release();
+    await waitFor(() => false);
+    await s.host.resume({
+      managerId: 'mgr-1',
+      sessionId: 'sess-resumed',
+      cwd: '/work',
+      request: 'やって',
+    });
+    await waitFor(() =>
+      sdk.inputs.some((input) => input.includes('alteroid が自動で送った知らせ')),
+    );
+    const notice = sdk.inputs.find((input) => input.includes('alteroid が自動で送った知らせ'));
+    expect(notice).toContain('"isSynthetic":true');
+    await s.client.close();
+    await s.host.shutdown();
+  });
+
   it('⭐ 畳み（keepPeers）の最中（使用量の読み出しの待ち）に背景の peer が止まっても、その知らせを起こし直した担当へ届ける（黙って捨てない）', async () => {
     let release = (): void => undefined;
     const gate = new Promise<void>((resolve) => {

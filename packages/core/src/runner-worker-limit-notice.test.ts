@@ -498,6 +498,19 @@ describe('回転前の鍵で走っているセッションの作業者が落ち�
     expect(sessions[0]?.inputs.join('\n')).not.toContain('回転前の鍵のまま作業者');
   });
 
+  it('⭐ 開き直した後の続きを促す一言（alteroid が組んだもの）は isSynthetic: true で SDK へ渡る', async () => {
+    const { session, sessions } = await startWaitingForBoundary(true);
+    await session.say(WEEKLY, { error: 'rate_limit', parentToolUseId: 'toolu-1' });
+    await session.finish();
+
+    await vi.waitFor(() => {
+      expect(sessions).toHaveLength(2);
+      expect(sessions[1]?.inputs.join('\n')).toContain('回転前の鍵のまま作業者');
+    });
+    const nudge = sessions[1]?.inputs.find((input) => input.includes('回転前の鍵のまま作業者'));
+    expect(nudge).toContain('"isSynthetic":true');
+  });
+
   it('（対照）作業者が落ちていなければ、境界で開き直しても一言は入らない', async () => {
     const { session, sessions, host } = await startWaitingForBoundary(true);
     await session.finish();
