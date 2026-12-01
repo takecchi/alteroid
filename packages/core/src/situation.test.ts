@@ -1032,7 +1032,10 @@ describe('枠を理由に見送らせない（describeTokenSituation）', () => 
     expect(line).toContain('冷却明けは 2026-09-07T10:45:00.000Z');
     expect(line).toContain('枠を理由に仕事を見送らないこと');
     expect(line).toContain('書ける状況では必ず偽');
-    expect(line).toContain('見送りは選ばない');
+    // 以前の結びは「心配なら本数を絞る。見送りは選ばない。」で、見送りの代わりに本数を絞ることを勧めていた。
+    // 費用を理由に絞らせる文だったので 2026-12-01 のオーナー決定で外し、本数も減らさない形へ反転した。
+    expect(line).toContain('枠を理由に見送らず、本数も減らさない');
+    expect(line).not.toContain('本数を絞る');
   });
 
   it('過去の文言が降りた鍵のものでありうる、と名指しする', () => {
