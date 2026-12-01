@@ -161,7 +161,11 @@ describe('SDK の形から時間の材料を写す（foldClaudeMessage）', () =
         ],
       },
     } as unknown as SDKMessage);
-    expect(returned).toEqual({ type: 'tool_result', toolUseIds: ['toolu_9', 'toolu_10'] });
+    expect(returned).toEqual({
+      type: 'tool_result',
+      toolUseIds: ['toolu_9', 'toolu_10'],
+      parentToolUseId: null,
+    });
   });
 
   it('⭐ 要約の始まり（status: compacting）を運び、requesting や終わりは運ばない', () => {

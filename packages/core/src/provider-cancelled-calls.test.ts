@@ -46,18 +46,26 @@ describe('ProviderCancelledCalls — 取り消しの記録', () => {
     expect(calls.noteToolResult(ok(['toolu_a']), undefined)).toBeUndefined();
   });
 
-  it('確認の待ちを SDK が中断していたら、その時刻を道筋として残す', () => {
+  it('確認の待ちを SDK が中断していたら、それを道筋として残す', () => {
     const c = clock();
     const calls = new ProviderCancelledCalls(c.now);
     const controller = new AbortController();
     calls.noteAsk('toolu_a', controller.signal);
-    c.advance(1_000);
+    c.advance(1_200);
     controller.abort();
-    c.advance(200);
 
     const record = calls.noteToolResult(cancelled(['toolu_a']), undefined);
 
-    expect(record).toContain('toolu_a=確認の待ちを SDK が中断（0.2 秒前）');
+    expect(record).toContain('toolu_a=確認の待ちを SDK が中断していた（1.2 秒前に訊かれた）');
+  });
+
+  it('確認の待ちが中断されていなければ、そう残す', () => {
+    const calls = new ProviderCancelledCalls();
+    calls.noteAsk('toolu_a', new AbortController().signal);
+
+    const record = calls.noteToolResult(cancelled(['toolu_a']), undefined);
+
+    expect(record).toContain('中断の合図は来ていない');
   });
 
   it('runner が CLI を畳みにかかっていた・降格して再試行していた回は、それを材料に載せる', () => {

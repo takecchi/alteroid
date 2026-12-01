@@ -5,9 +5,10 @@ type ToolResultEvent = Extract<AgentEvent, { type: 'tool_result' }>;
 /** runner がその時点で CLI を畳みにかかっていたか（取り消しの出所の候補として記録に載せる）。 */
 export type RunnerClosingState = 'stopping' | 'idle-release' | 'token-rotation' | undefined;
 
+// 中断の時刻は取らず、取り消しの時点で `signal.aborted` を読む: リスナーを足すと、答えで外れる確認のリスナーの約束（`runner-request-queue.ts`）の外に、外れないリスナーが残るため
 interface AskRecord {
   askedAt: number;
-  abortedAt?: number;
+  signal: AbortSignal;
 }
 
 interface CancelledCall {
@@ -53,25 +54,13 @@ export class ProviderCancelledCalls {
   }
 
   noteAsk(toolUseId: string, signal: AbortSignal): void {
-    const record: AskRecord = { askedAt: this.#now() };
     this.#asks.delete(toolUseId);
-    this.#asks.set(toolUseId, record);
+    this.#asks.set(toolUseId, { askedAt: this.#now(), signal });
     while (this.#asks.size > ASK_RECORD_LIMIT) {
       const oldest = this.#asks.keys().next().value;
       if (oldest === undefined) break;
       this.#asks.delete(oldest);
     }
-    if (signal.aborted) {
-      record.abortedAt = record.askedAt;
-      return;
-    }
-    signal.addEventListener(
-      'abort',
-      () => {
-        record.abortedAt = this.#now();
-      },
-      { once: true },
-    );
   }
 
   noteRefusal(fellBack: boolean): void {
@@ -133,9 +122,9 @@ export class ProviderCancelledCalls {
     const asks = toolUseIds.map((id) => {
       const ask = this.#asks.get(id);
       if (ask === undefined) return `${id}=確認の待ちなし`;
-      return ask.abortedAt === undefined
-        ? `${id}=確認の待ちあり（${secondsBefore(ask.askedAt, at)} に訊かれ、中断の合図は来ていない）`
-        : `${id}=確認の待ちを SDK が中断（${secondsBefore(ask.abortedAt, at)}）`;
+      return ask.signal.aborted
+        ? `${id}=確認の待ちを SDK が中断していた（${secondsBefore(ask.askedAt, at)}に訊かれた）`
+        : `${id}=確認の待ちあり（${secondsBefore(ask.askedAt, at)}に訊かれ、中断の合図は来ていない）`;
     });
     const input =
       this.#lastInput === undefined
