@@ -1939,9 +1939,14 @@ class Host implements RunnerHost {
             const input = placing instanceof Promise ? await placing : placing;
             // 置いている間に畳まれたら積まずに畳み待ちへ落ちる: `push()` は畳み済みなら黙って捨てるので、成功と答えると追加の一言が誰にも届かないため
             if (!current.stopping && this.#sessions.get(command.managerId) === current) {
-              current.push(input.text, input.images, {
-                synthetic: command.messageSynthetic === true,
-              });
+              // `send` と同じく見張る: デーモンが resume の口で生きたセッションへ合流させた一言も、依頼者の言葉なら外からの指示のため（合図は見張らない）
+              current.push(
+                input.text,
+                input.images,
+                command.messageSynthetic === true
+                  ? { synthetic: true }
+                  : { watchUptake: { excerpt: excerptLine(input.text, UNTAKEN_EXCERPT_CHARS) } },
+              );
               return { cwd: current.cwd, reusedLiveSession: true, ...this.#generationOf(current) };
             }
           }

@@ -172,6 +172,35 @@ describe('担当へ渡した指示が会話に載った印（受領）の見張�
     expect(untakenNotes(events)).toHaveLength(1);
   });
 
+  it('resume の口で生きたセッションへ合流させた一言も、載らないまま期限を過ぎたら note を出す', async () => {
+    const { host, events, session } = await startAndTakeFirst();
+
+    const result = await host.resume({
+      managerId: 'mgr-1',
+      sessionId: 'sess-mgr',
+      cwd: '/work/project',
+      request: '最初の依頼',
+      message: SECOND,
+    });
+    expect(result.reusedLiveSession).toBe(true);
+    await inputAt(session, 1);
+
+    await vi.waitFor(() => {
+      expect(untakenNotes(events)).toHaveLength(1);
+    });
+    expect(untakenNotes(events)[0]).toMatchObject({ managerId: 'mgr-1' });
+  });
+
+  it('alteroid だけで組んだ合図（synthetic）は見張らない: 載らなくても note は出ない', async () => {
+    const { host, events, session } = await startAndTakeFirst();
+
+    expect(await host.send('mgr-1', '合図です', undefined, true)).toBe(true);
+    await inputAt(session, 1);
+
+    await new Promise((resolve) => setTimeout(resolve, NOTICE_MS * 3));
+    expect(untakenNotes(events)).toHaveLength(0);
+  });
+
   it('(b) 2通目も載れば、期限を過ぎても note は出ない', async () => {
     const { host, events, session } = await startAndTakeFirst();
 
