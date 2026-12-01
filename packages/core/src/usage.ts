@@ -102,7 +102,8 @@ export type UsageLayer = z.infer<typeof usageLayerSchema>;
 // `compaction` という値を作らない: 「internal calls such as compaction」 [sdk-verbatim SDKResultSuccess.modelUsage] が `modelUsage` に含まれ、分けて出す口が無く、合図の側にトークン単価も費用も載っていないため
 // `distill` を要約そのものの費用と読み替えない: 蒸留は記憶へ移すための独立したターンで、混ぜると取れていないものを取れたことにするため
 // `pre_tokens` に単価を掛けて推定しない: SDK が推定と言っている計算を二重に推定し直すことになるため
-// 台帳の合計は alteroid が使った分の全部ではない: 「Internal helper calls outside the query pipeline (e.g. the permission classifier, token-count probes) are excluded」 [sdk-verbatim SDKResultSuccess.modelUsage]
+// 台帳の合計は alteroid が使った分の全部ではない: 「Other internal helper calls outside the query pipeline (e.g. token-count probes) are excluded」 [sdk-verbatim SDKResultSuccess.modelUsage]
+// auto mode の権限分類器は、課金される契約でだけ合計に入る（0.3.333 同梱の文言。0.3.318 では除かれると書かれていた）: 「Auto mode's permission classifier calls are included where they are billed (not on Pro, Max or Team plans, nor on a claude.ai sign-in whose plan cannot be read)」 [sdk-verbatim SDKResultSuccess.modelUsage]
 export const usageSiteSchema = z.enum(USAGE_SITES);
 
 export type UsageSite = z.infer<typeof usageSiteSchema>;
