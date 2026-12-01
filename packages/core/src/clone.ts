@@ -168,6 +168,7 @@ import {
   type ManagerSummary,
   type WorkerToolEvent,
 } from './manager.js';
+import { describeMemoryDuplicateHeadings } from './memory-duplicate-headings.js';
 import {
   describeMemoryTidyTargets,
   renderMemoryDocuments,
@@ -3536,16 +3537,23 @@ class Clone implements CloneHost {
       return;
     }
     // 的の一覧は定期の棚卸しの刻みにだけ添える: 会話終了・shutdown の蒸留は会話を記憶へ移すのが本題のため。測れなかったら添えてもターンは止めない: 記憶が読めない回に棚卸しを落とすと、いちばん畳みたい状態で仕事が消えるため
-    let tidyTargets: string | undefined;
+    // 食い違い・重複の候補も同じ刻みにだけ添える: 撤回・訂正を消すのは記憶全体を見渡す棚卸しの仕事で、会話終了の蒸留はその会話で直された分を直すのが本題のため
+    let tidyOption: { tidyTargets?: string; duplicateHeadings?: string } = {};
     if (event.reason === 'scheduled') {
       try {
-        tidyTargets = describeMemoryTidyTargets(await this.#stores.persona.documents());
+        const documents = await this.#stores.persona.documents();
+        tidyOption = {
+          tidyTargets: describeMemoryTidyTargets(documents),
+          duplicateHeadings: describeMemoryDuplicateHeadings(documents),
+        };
       } catch (error) {
-        tidyTargets = `棚卸しの的: 測れなかった（理由: ${reasonOf(error)}）。memory_list から自分で探すこと。`;
+        tidyOption = {
+          tidyTargets: `棚卸しの的: 測れなかった（理由: ${reasonOf(error)}）。memory_list から自分で探すこと。`,
+          duplicateHeadings: `食い違い・重複の候補: 測れなかった（理由: ${reasonOf(error)}）。memory_outline で自分で探すこと。`,
+        };
       }
     }
     const distillReason = event.reason === 'shutdown' ? 'conversation_end' : event.reason;
-    const tidyOption = tidyTargets === undefined ? {} : { tidyTargets };
     const distillPrompt = buildDistillPrompt(distillReason, tidyOption);
     await this.#journal(
       turnInputEntry({
