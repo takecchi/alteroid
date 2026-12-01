@@ -177,6 +177,14 @@ FROM public.ecr.aws/docker/library/node:22-trixie-slim@sha256:8eb619e402eaede174
 # どの環境の担い手も同じ道具を持てるようにするため。`--no-install-recommends` で python3 一式と Pillow で
 # 展開後 約 29.7 MB（apt の見積もり、23パッケージ）。どれも Debian trixie の main に在り、別の出所は
 # 足していない。下の `import PIL` が存在確認を兼ねる。
+#
+# **`python-is-python3` も足し、`python` の名前でも呼べるようにする。** python3 を入れた後も、
+# peer（Codex）が `python - <<'PY'`（Pillow で画像を開く等）の形で打ち、`python: command not found`
+# （127）で落ちてやり直していた（2026-12-01 の日誌で1日28回）。担い手の側の癖をプロンプトで
+# 直すより、名前を1つ足すほうが確実で安い — 中身は `/usr/bin/python` → `python3` の symlink と
+# man の別名だけで、依存は既に入っている python3 だけである（trixie の 3.13.3-1 で .deb が
+# 3,204 バイト。Pillow は上で入っているので、大きさの判断はこの行に掛からない）。
+# 下の `python -c` が存在確認を兼ねる。
 RUN set -eux; \
   apt-get update; \
   apt-get install -y --no-install-recommends ca-certificates curl; \
@@ -195,12 +203,13 @@ RUN set -eux; \
     libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 \
     libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 \
     libxkbcommon0 libxrandr2 \
-    python3 python3-pil; \
+    python3 python3-pil python-is-python3; \
   rm -rf /etc/postgresql /var/lib/postgresql/17/main; \
   rm -rf /var/lib/apt/lists/*; \
   gh --version; \
   tini --version; \
   python3 -c 'import PIL; print(PIL.__version__)'; \
+  python -c 'import PIL; print(PIL.__version__)'; \
   /usr/lib/postgresql/17/bin/postgres --version; \
   test -f /etc/fonts/fonts.conf; \
   fc-match sans-serif; \
