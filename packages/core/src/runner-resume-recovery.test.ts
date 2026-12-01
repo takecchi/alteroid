@@ -37,7 +37,7 @@ function createFakeHost(input: {
     },
     teardownForRecreate() {
       calls.push('teardownForRecreate');
-      return ['carried-1'];
+      return [{ text: 'carried-1' }];
     },
     pushHandoff() {
       calls.push('pushHandoff');

@@ -3121,7 +3121,12 @@ class Pool implements ManagerPool {
     try {
       // 偽のときは第4引数を渡さない: 依頼者の言葉を運ぶ送りの呼び出しの形を、今までと同じにしておくため
       const delivered = synthetic
-        ? await runner.send(managerId, message, attachments.length === 0 ? undefined : attachments, true)
+        ? await runner.send(
+            managerId,
+            message,
+            attachments.length === 0 ? undefined : attachments,
+            true,
+          )
         : attachments.length === 0
           ? await runner.send(managerId, message)
           : await runner.send(managerId, message, attachments);

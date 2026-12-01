@@ -661,6 +661,8 @@ export interface RunnerHost {
     managerId: string,
     text: string,
     attachments?: readonly RunnerAttachment[],
+    /** 真なら alteroid だけで組んだ1通（{@link AgentUserInput.synthetic}）。 */
+    synthetic?: boolean,
   ): Promise<boolean>;
   answer(managerId: string, answer: RunnerAnswerCommand): Promise<RunnerAnswerOutcome>;
   /** `keepPeers`: 鍵の付け替えのための畳み。peer を閉じずに預け、同じ担当の resume で引き継ぐ（#4734）。 */
@@ -4610,9 +4612,7 @@ class RunnerSession {
       this.#sdkSession.teardownForRecreate();
       this.#resumeState.discardForRecreate();
       // 前の器へ向けた入力を捨てない: 人間やクローンがちょうど送った指示だけが消えるため
-      return this.#sdkSession
-        .drainInput()
-        .filter((message) => message.text.length > 0);
+      return this.#sdkSession.drainInput().filter((message) => message.text.length > 0);
     },
     pushHandoff: (input) => {
       // 画像は引き継がない（今までも本文だけ）。印だけ持ち越す

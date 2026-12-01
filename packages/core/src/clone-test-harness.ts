@@ -29,6 +29,8 @@ export interface FakeCall {
   options: Options;
   inputs: string[];
   inputBlocks?: unknown[];
+  /** SDK へ渡された user メッセージそのもの（`isSynthetic` の有無を見る試験向け）。`inputs` と同じ添字。 */
+  userMessages?: unknown[];
   kind: 'session' | 'sideQuery';
 }
 
@@ -115,6 +117,7 @@ export function fakeSdk(
         const text = contentText(message.message.content);
         call.inputs.push(text);
         (call.inputBlocks ??= []).push(message.message.content);
+        (call.userMessages ??= []).push(message);
         if (options.delayMs !== undefined) {
           await new Promise((resolve) => setTimeout(resolve, options.delayMs));
         }
