@@ -12,6 +12,21 @@ interface TaskBreakdown {
   oldestZombieSeconds?: number;
   // 走査が「読めなかった」で欠けたときは欄ごと出さない: 「0本だった」と「数えられなかった」を分けるため。
   reclaim?: ReclaimObservation;
+  // 器の pids を食っているのがどの委譲かの内訳（#6905）。`reclaim` と同じ走査・同じ条件で欠ける。ゼロの委譲は並べない（居ないのと同じ）。
+  byDelegation?: DelegationTaskCount[];
+  // `byDelegation` の上限（`DELEGATION_BREAKDOWN_LIMIT`）を超えた分の畳み。
+  othersDelegations?: { count: number; threads: number; processes: number };
+  // どの委譲にも属さないもの（runner 自身・root のプロセス・名簿に居ない持ち主の木・持ち主の分からない孤児）。
+  unattributed?: TaskCount;
+}
+
+interface TaskCount {
+  threads: number;
+  processes: number;
+}
+
+interface DelegationTaskCount extends TaskCount {
+  managerId: string;
 }
 
 type ReclaimMode = 'observe' | 'reclaim';
@@ -133,7 +148,21 @@ const DETACHED_COUNT_MAX_AGE_MS = 60_000;
 interface DetachedTally {
   scanned: ReadonlySet<string>;
   byManager: ReadonlyMap<string, number>;
+  // 同じ帰属で数えた、委譲の木（tini・CLI・子孫・切り離したもの・ゾンビ）の全部（#6905）。帰属を2回計算しないため、同じ走査で一緒に作る。
+  tree: TreeTally;
 }
+
+/**
+ * `byManager` は帰属が1本以上あった委譲だけ。`DetachedTally.scanned` に居て無い委譲は 0/0 と数え切れている（読む側が埋める）。
+ * `unattributed` と委譲ごとの合計は、同じ走査の `TaskBreakdown.threads` / `processes` と一致する。
+ */
+interface TreeTally {
+  byManager: ReadonlyMap<string, TaskCount>;
+  unattributed: TaskCount;
+}
+
+// これを超えた委譲は `othersDelegations` へ畳む: `/health` と一覧を、委譲が増えても1行に収めるため。
+const DELEGATION_BREAKDOWN_LIMIT = 8;
 
 export interface DetachedProcessCounts extends DetachedTally {
   at: number;
@@ -350,10 +379,36 @@ async function scanTasks(
       deps,
     );
     result.reclaim = observed.observation;
+    Object.assign(result, delegationBreakdownOf(observed.detached.tree));
     return { breakdown: result, detached: observed.detached };
   }
 
   return { breakdown: result, detached: undefined };
+}
+
+// threads の大きい順、同数は managerId 順（出力を安定させるため）。
+function delegationBreakdownOf(
+  tree: TreeTally,
+): Required<Pick<TaskBreakdown, 'byDelegation' | 'unattributed'>> &
+  Pick<TaskBreakdown, 'othersDelegations'> {
+  const sorted = [...tree.byManager]
+    .filter(([, count]) => count.processes > 0)
+    .map(([managerId, count]) => ({ managerId, ...count }))
+    .sort((a, b) => b.threads - a.threads || (a.managerId < b.managerId ? -1 : 1));
+  const rest = sorted.slice(DELEGATION_BREAKDOWN_LIMIT);
+  return {
+    byDelegation: sorted.slice(0, DELEGATION_BREAKDOWN_LIMIT),
+    ...(rest.length === 0
+      ? {}
+      : {
+          othersDelegations: {
+            count: rest.length,
+            threads: rest.reduce((sum, entry) => sum + entry.threads, 0),
+            processes: rest.reduce((sum, entry) => sum + entry.processes, 0),
+          },
+        }),
+    unattributed: tree.unattributed,
+  };
 }
 
 // 起動からの経過秒（`/proc/uptime`）から、プロセスの開始（`starttime` はクロック刻み）を引いて切り捨てる。
@@ -628,6 +683,10 @@ async function observeReclaim(
  * - CLI の pid: tini を挟む構成では tini の直の子のうち starttime がいちばん古いもの（`attributeBranches` と同じ見立て）、挟まない構成では持ち主の pid そのもの。
  *   CLI が走査に居ない（終わった）委譲は、帰属したものを全部数える（追っている者が居ない）
  *
+ * 同じ帰属で、委譲ごとの木のスレッド数・プロセス数も数える（#6905）。ここで帰属を計算し直さない: 切り離しの数えと木の数えが別の帰属を見ると、
+ * 合計（委譲ごと＋`unattributed`）が走査の `threads` / `processes` と一致する保証が崩れるため。数えるのは帰属した全部（tini・CLI・子孫・切り離したもの・ゾンビ）。
+ * 撃つ判定の系譜（`deps.lineage`）には混ぜない。
+ *
  * 枝（`deps.branches`）の台帳は使わない: 台帳の `adopted` は一度引き取られたら外さない作りで、ここで要るのは「いま CLI の子孫か」だけだから。
  */
 function countDetachedByOwner(
@@ -661,17 +720,34 @@ function countDetachedByOwner(
   }
 
   const counts = new Map<string, number>();
+  const treeByManager = new Map<string, TaskCount>();
+  const unattributed: TaskCount = { threads: 0, processes: 0 };
   for (const entry of scanned) {
     const attribution = attributions.get(entry.pid);
-    if (attribution === undefined) continue;
+    const managerId = attribution === undefined ? undefined : owners.get(attribution.sid);
+    if (attribution === undefined || managerId === undefined) {
+      addTask(unattributed, entry);
+      continue;
+    }
+    const tree = treeByManager.get(managerId) ?? { threads: 0, processes: 0 };
+    addTask(tree, entry);
+    treeByManager.set(managerId, tree);
     if (entry.pid === attribution.sid || entry.state === 'Z') continue;
     const cli = cliOf.get(attribution.sid);
     if (cli !== undefined && isWithinTree(entry, cli, byPid)) continue;
-    const managerId = owners.get(attribution.sid);
-    if (managerId === undefined) continue;
     counts.set(managerId, (counts.get(managerId) ?? 0) + 1);
   }
-  return { scanned: new Set(owners.values()), byManager: counts };
+  return {
+    scanned: new Set(owners.values()),
+    byManager: counts,
+    tree: { byManager: treeByManager, unattributed },
+  };
+}
+
+// ゾンビは pids の枠を1つ持つので数える。スレッド数は `stat` の `num_threads` のまま。
+function addTask(into: TaskCount, entry: ScannedProcess): void {
+  into.threads += entry.numThreads;
+  into.processes += 1;
 }
 
 function isWithinTree(

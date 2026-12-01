@@ -483,15 +483,20 @@ export function createRunnerApp(deps: RunnerAppDeps) {
   const revision = resolveBuildRevision();
   const { taskBreakdownReader } = deps;
   // 数えが無い（観測しない構成・走査が読めなかった・古い）ときは欄ごと付けない: 取れない軸に 0 を作らないため（#6886）
-  const withDetachedProcesses = <T extends { managerId: string }>(
+  // 委譲の木のスレッド数・プロセス数（`treeTasks`、#6905）も同じ写しから、同じ条件で付ける: 切り離しの数えと帰属が別になると食い違うため
+  const withObservedCounts = <T extends { managerId: string }>(
     managers: readonly T[],
-  ): Array<T & { detachedProcesses?: number }> => {
+  ): Array<T & { detachedProcesses?: number; treeTasks?: { threads: number; processes: number } }> => {
     const counts = taskBreakdownReader.detachedProcessCounts();
     if (counts === undefined) return [...managers];
     // 走査の後に名簿へ入った委譲は数えていない: 0 本とは言わず欄を付けない
     return managers.map((manager) =>
       counts.scanned.has(manager.managerId)
-        ? { ...manager, detachedProcesses: counts.byManager.get(manager.managerId) ?? 0 }
+        ? {
+            ...manager,
+            detachedProcesses: counts.byManager.get(manager.managerId) ?? 0,
+            treeTasks: counts.tree.byManager.get(manager.managerId) ?? { threads: 0, processes: 0 },
+          }
         : manager,
     );
   };
@@ -840,7 +845,7 @@ export function createRunnerApp(deps: RunnerAppDeps) {
       });
     })
 
-    .get('/managers', (c) => c.json({ managers: withDetachedProcesses(host.list()) }))
+    .get('/managers', (c) => c.json({ managers: withObservedCounts(host.list()) }))
 
     .post(
       '/managers',

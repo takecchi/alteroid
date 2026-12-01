@@ -64,6 +64,7 @@ import {
   describeRunnerVanished,
   describeSilentTurn,
   describeDetachedProcesses,
+  describeTreeTasks,
   describeBackgroundWhileDone,
   describeUnpushedWorkObservation,
   describeUsageStopped,
@@ -240,6 +241,11 @@ function silentTurnLine(manager: ManagerSummary): string | null {
 
 function detachedProcessesLine(manager: ManagerSummary): string | null {
   const note = describeDetachedProcesses(manager);
+  return note === null ? null : `  ${note}`;
+}
+
+function treeTasksLine(manager: ManagerSummary): string | null {
+  const note = describeTreeTasks(manager);
   return note === null ? null : `  ${note}`;
 }
 
@@ -969,6 +975,7 @@ function managerRowReportLines(
     silentTurnLine(manager),
     backgroundWhileDoneLine(manager),
     detachedProcessesLine(manager),
+    treeTasksLine(manager),
     systemErrorLine(manager),
     cgroupEventsLine(manager),
     manager.lastReport === undefined

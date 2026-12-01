@@ -456,6 +456,18 @@ function runnerReclaimLines(reclaim: RunnerReclaim): string[] {
   return lines;
 }
 
+// 委譲ごとのスレッド数（#6905）。pids の cgroup が数えるのはスレッドなので、主はスレッド数。欄が無い（古い runner・走査しない構成・走査が読めなかった）ときは行を出さない
+function runnerDelegationTaskLine(tasks: RunnerTasks): string | null {
+  const { byDelegation, othersDelegations, unattributed } = tasks;
+  if (byDelegation === undefined) return null;
+  const parts = byDelegation.map((entry) => `${entry.managerId} ${entry.threads}`);
+  if (othersDelegations !== undefined) {
+    parts.push(`ほか ${othersDelegations.count} 本 ${othersDelegations.threads}`);
+  }
+  if (unattributed !== undefined) parts.push(`どの委譲にも属さない ${unattributed.threads}`);
+  return parts.length === 0 ? null : `    委譲ごとのスレッド: ${parts.join(' / ')}`;
+}
+
 // pids の内訳（ゾンビ・comm・孤児）。`tasks` が無い runner ではこの行そのものを省く: 「0」でも「unknown」でもなく、3状態を新しく混ぜないため
 function runnerTaskLines(tasks: RunnerTasks): string[] {
   const lines: string[] = [];
@@ -474,6 +486,8 @@ function runnerTaskLines(tasks: RunnerTasks): string[] {
   if (tasks.oldestZombieSeconds !== undefined) {
     lines.push(`    いちばん古いゾンビ: ${describeZombieAge(tasks.oldestZombieSeconds)}`);
   }
+  const delegationLine = runnerDelegationTaskLine(tasks);
+  if (delegationLine !== null) lines.push(delegationLine);
   // 欄が無い・走査が読めなかった回では行そのものを出さない: 「0本だった」と「数えられなかった」を混ぜないため。`pids` を同じ行に並べる: 返るはずの量と返る先の空きは組で読むため
   const { reclaim } = tasks;
   if (reclaim !== undefined) {

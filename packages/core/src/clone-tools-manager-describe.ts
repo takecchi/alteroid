@@ -212,6 +212,20 @@ export function describeDetachedProcesses(manager: ManagerSummary): string | nul
 }
 
 /**
+ * この委譲の木が器の pids に占める量の注記（#6905）。器の pids が逼迫したとき、どの委譲が重いかを一覧の行で名指しするため。
+ * 値が無い（`undefined`）ときは何も出さない: 取れない軸に 0 を作らないため。0/0（CLI を畳んだ委譲）も出さない: 占めていないものを毎行に並べると、一覧の予算を食うだけで読み手の判断が変わらないため。
+ * 器の現在値・上限は添えない: 名簿が持つのは委譲ごとの観測で、器の pids は `runner_list` の `resources: true` でしか取れない。
+ */
+export function describeTreeTasks(manager: ManagerSummary): string | null {
+  const tree = manager.treeTasks;
+  if (tree === undefined || tree.processes === 0) return null;
+  return (
+    `器の pids: この委譲の木 ${tree.threads} スレッド・${tree.processes} プロセス` +
+    '（pids の上限が数えるのはスレッド。器の全体は runner_list の resources: true で見る）'
+  );
+}
+
+/**
  * done のまま、背景処理の完了待ちに入らずに背景処理を残している委譲の注記（#6887）。起こし直さない: 担当が意図して残したもの
  * （開発用サーバーなど）と区別できず、続きを促すかはクローンが報告を読んで決めるため。
  */

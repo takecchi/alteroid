@@ -551,6 +551,11 @@ export interface ManagerSummary {
    */
   detachedProcesses?: number;
   /**
+   * この委譲の木（tini・CLI・子孫・切り離したもの・ゾンビ）が、器の pids に占めるスレッド数とプロセス数（#6905）。pids の cgroup が数えるのはスレッドなので、主はスレッド数。
+   * CLI を畳んだ委譲は 0/0（数え切れている）。`undefined` は「分からない」（未聴取・古い runner・走査しない構成）で、0 ではない。名簿の観測を読むだけなので少し古いことがある。
+   */
+  treeTasks?: { threads: number; processes: number };
+  /**
    * 分類器（auto mode）の拒否が上限を越えている相手（担当本人・作業者）。名簿の観測を読むだけなので少し古いことがある。
    * `undefined` は「分からない」（未聴取・古い runner）。空配列は「越えている相手は居ない」。
    */
@@ -3192,6 +3197,7 @@ class Pool implements ManagerPool {
     K extends
       | 'sessionBackgroundTasks'
       | 'sessionDetachedProcesses'
+      | 'sessionTreeTasks'
       | 'sessionClassifierDenials'
       | 'sessionPeerApprovals'
       | 'sessionTokenFingerprints',
@@ -3320,6 +3326,12 @@ class Pool implements ManagerPool {
       record.job.id,
     );
     if (detached !== undefined) result = { ...result, detachedProcesses: detached };
+    const treeTasks = this.#observedSessionField(
+      'sessionTreeTasks',
+      record.job.runnerId,
+      record.job.id,
+    );
+    if (treeTasks !== undefined) result = { ...result, treeTasks: { ...treeTasks } };
     const denials = this.#observedSessionField(
       'sessionClassifierDenials',
       record.job.runnerId,

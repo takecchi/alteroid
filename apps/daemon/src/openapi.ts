@@ -700,6 +700,10 @@ export const managerSummarySchema = z.object({
   liveBackgroundTasks: z.number().int().nonnegative().optional(),
   // CLI の木の外へ切り離された生きたプロセスの本数（#6886）。分からないとき（未聴取・古い runner・走査しない構成）は載らない（0 ではない）。
   detachedProcesses: z.number().int().nonnegative().optional(),
+  // この委譲の木が器の pids に占めるスレッド数とプロセス数（#6905）。分からないとき（未聴取・古い runner・走査しない構成）は載らない（0/0 ではない）。
+  treeTasks: z
+    .object({ threads: z.number().int().nonnegative(), processes: z.number().int().nonnegative() })
+    .optional(),
   // 担当の答え（`peer_approve`）を待っている peer の確認の本数と最古の待ち始め（#4886）。待っているものが無いとき・分からないときは載らない。
   pendingPeerApprovals: z
     .object({ count: z.number().int().positive(), oldestSince: z.string() })

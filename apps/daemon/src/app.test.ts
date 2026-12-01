@@ -449,6 +449,7 @@ describe('managerSummarySchema と ManagerSummary のキーの一致（再発防
       tokenGenerationUnknownReason: true,
       liveBackgroundTasks: true,
       detachedProcesses: true,
+      treeTasks: true,
       classifierDenials: true,
       pendingPeerApprovals: true,
       resetTimeSkewMatch: true,

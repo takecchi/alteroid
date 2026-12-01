@@ -86,6 +86,14 @@ export const runnerManagerStateSchema = z.object({
    */
   detachedProcesses: z.number().int().nonnegative().optional(),
   /**
+   * 委譲の木（tini・CLI・子孫・切り離したもの・ゾンビ）が器の pids に占めるスレッド数とプロセス数（#6905）。pids の cgroup はスレッドを数えるので、主はスレッド数。
+   * `detachedProcesses` と同じ走査・同じ帰属で数える（`apps/runner/src/tasks.ts`）。CLI を畳んだ委譲は 0/0（数え切れている）。
+   * `undefined` は「数えていない」（古い runner・走査しない構成・走査が読めなかった・走査の後に名簿へ入った委譲）で、0 とは読まない。
+   */
+  treeTasks: z
+    .object({ threads: z.number().int().nonnegative(), processes: z.number().int().nonnegative() })
+    .optional(),
+  /**
    * 起こしっぱなしの背景処理のうち、コマンドを控えられたものの字面（伏せ字にする前の生）。本数より少ないことがある（作業者の背景処理・peer・控えが枝刈りされたもの）。
    * `undefined` は「分からない」（古い runner）で、空配列は「控えが無い」。畳んだ背景処理を担当が起こし直せるよう、デーモンが伏せ字にして一言に載せる（#4850）。
    */
@@ -118,6 +126,8 @@ export const runnerManagerStateSchema = z.object({
 type PendingPeerApprovals = NonNullable<
   z.infer<typeof runnerManagerStateSchema>['pendingPeerApprovals']
 >;
+
+export type TreeTasks = NonNullable<z.infer<typeof runnerManagerStateSchema>['treeTasks']>;
 
 export interface RunnerManagerListing {
   states: RunnerManagerState[];
@@ -479,6 +489,30 @@ export const runnerExecutionResourcesSchema = z.object({
         .array(z.object({ command: z.string(), count: z.number().int().positive() }))
         .optional(),
       oldestZombieSeconds: z.number().int().nonnegative().optional(),
+      /**
+       * 委譲ごとの木のスレッド数・プロセス数（#6905）。threads の大きい順、同数は managerId 順で、上限（8件）を超えた分は `othersDelegations` へ畳む。
+       * 数えがゼロの委譲は並べない。`unattributed` と足して、この `tasks` の `threads` / `processes` と一致する。
+       * 走査しない構成・走査が読めなかった回は3つとも欄ごと出さない（`reclaim` と同じ）。`.optional()` は、この欄より前の runner が持たない窓のため。
+       */
+      byDelegation: z
+        .array(
+          z.object({
+            managerId: z.string(),
+            threads: z.number().int().nonnegative(),
+            processes: z.number().int().nonnegative(),
+          }),
+        )
+        .optional(),
+      othersDelegations: z
+        .object({
+          count: z.number().int().positive(),
+          threads: z.number().int().nonnegative(),
+          processes: z.number().int().nonnegative(),
+        })
+        .optional(),
+      unattributed: z
+        .object({ threads: z.number().int().nonnegative(), processes: z.number().int().nonnegative() })
+        .optional(),
       /**
        * `mode` は `'observe'` と `'reclaim'` の両方を受け付ける: 受け取る側を先に広げないと、版がずれた窓でこの欄が丸ごと落ちる。
        * `signalled` / `killed` / `freedThreads` は撃っていない回も0で、欄は省かない: 欄が生えたように見せると、撃たない観測と撃つ観測が別物に見える。
@@ -1794,6 +1828,8 @@ export interface RunnerEntry {
   sessionBackgroundTasks?: Readonly<Record<string, number>>;
   /** 数えた委譲だけが載る（`runnerManagerStateSchema.detachedProcesses`）。キーが無いのは「分からない」（0 ではない）。 */
   sessionDetachedProcesses?: Readonly<Record<string, number>>;
+  /** 数えた委譲だけが載る（`runnerManagerStateSchema.treeTasks`）。キーが無いのは「分からない」（0/0 ではない）。 */
+  sessionTreeTasks?: Readonly<Record<string, TreeTasks>>;
   /** 欄を名乗った委譲だけが載る（`runnerManagerStateSchema.classifierDenials`）。キーが無いのは「分からない」。 */
   sessionClassifierDenials?: Readonly<Record<string, readonly ClassifierDenialOverLimit[]>>;
   /** 確認待ちの peer が居る委譲だけが載る（`runnerManagerStateSchema.pendingPeerApprovals`）。 */
@@ -2117,6 +2153,8 @@ interface RegistrySessionState {
   readonly backgroundTasks: number;
   /** 数えた委譲だけに在る（`runnerManagerStateSchema.detachedProcesses`）: 無いのは「分からない」（0 ではない）。 */
   readonly detachedProcesses?: number;
+  /** 数えた委譲だけに在る（`runnerManagerStateSchema.treeTasks`）: 無いのは「分からない」（0/0 ではない）。 */
+  readonly treeTasks?: TreeTasks;
   /** 欄を名乗った委譲だけに在る: 無いのは「分からない」（空配列は「居ない」）。 */
   readonly classifierDenials?: readonly ClassifierDenialOverLimit[];
   /** 待っている peer が無い委譲は無い（欄が無い = 0 本）。 */
@@ -2133,6 +2171,7 @@ function sessionObservationFieldsOf(
   | 'sessionsObservedAt'
   | 'sessionBackgroundTasks'
   | 'sessionDetachedProcesses'
+  | 'sessionTreeTasks'
   | 'sessionClassifierDenials'
   | 'sessionPeerApprovals'
   | 'sessionTokenFingerprints'
@@ -2151,6 +2190,7 @@ function sessionObservationFieldsOf(
     sessionsObservedAt: observation.observedAt,
     sessionBackgroundTasks: pick((state) => state.backgroundTasks),
     sessionDetachedProcesses: pick((state) => state.detachedProcesses),
+    sessionTreeTasks: pick((state) => state.treeTasks),
     sessionClassifierDenials: pick((state) => state.classifierDenials),
     sessionPeerApprovals: pick((state) => state.peerApprovals),
     sessionTokenFingerprints: pick((state) => state.tokenFingerprint),
@@ -2804,6 +2844,7 @@ class Registry implements RunnerRegistry {
               ...(state.detachedProcesses === undefined
                 ? {}
                 : { detachedProcesses: state.detachedProcesses }),
+              ...(state.treeTasks === undefined ? {} : { treeTasks: state.treeTasks }),
               ...(state.classifierDenials === undefined
                 ? {}
                 : { classifierDenials: state.classifierDenials }),
