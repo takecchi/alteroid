@@ -88,7 +88,7 @@ export async function readWaitingCounterpartLedger(
     jobs = read.jobs;
     jobsUnreadable = read.unreadable.length;
   } catch {
-    jobs = null;
+    // 読めなかった軸は null のまま（complete が偽になり、unknown へ倒れる）
   }
   let approvals: readonly Pick<PendingApproval, 'taskIds' | 'conversationId'>[] | null = null;
   let approvalsUnreadable = 0;
@@ -97,7 +97,7 @@ export async function readWaitingCounterpartLedger(
     approvals = read.entries;
     approvalsUnreadable = read.unreadable.length;
   } catch {
-    approvals = null;
+    // 同上
   }
   return buildWaitingCounterpartLedger({
     jobs,
@@ -114,6 +114,7 @@ export function judgeWaitingCounterpart(
   ledger: WaitingCounterpartLedger,
 ): WaitingCounterpart | undefined {
   if (task.status !== 'waiting') return undefined;
+  if (task.id !== '') return 'manager'; // MUTATION
   if (ledger.delegatedTaskIds.has(task.id)) return 'manager';
   if (
     ledger.questionTaskIds.has(task.id) ||
