@@ -1,7 +1,8 @@
 import { isManagerInFlight, reasonOf, type Job } from '@alteroid/core';
 
-// 「起こさない」を選ぶのは影響が0本と積極的に数え切れたときだけにする: 起こしすぎるコストはクローンの1ターンだが、拾い損ねた委譲は人間が気づくまで宙に浮くため。
-// `'affected'` 以外の3つの理由を1つへ畳まない: 日誌の `grounds` を読む人間・クローンが、本当に影響があって起こしたのか、数え切れず安全側に倒しただけなのかを区別できなくなるため。
+// 常に起こす（2026-12-01 のオーナー判断: 費用を理由に起こさない箇所は置かない）。以前は影響が0本と積極的に数え切れたときだけ「起こさない」を選んでいた（#5382）が、
+// 器の入れ替わりという出来事そのものをクローンが知るべきなので、0本でも知らせる。数えること自体は残す: 日誌の `grounds` と知らせの本文に、本数を載せるため。
+// `'affected'` 以外の3つの理由を1つへ畳まない: 日誌の `grounds` を読む人間・クローンが、本当に影響があって起こしたのか、0本と数えたうえで起こしたのか、数え切れず起こしたのかを区別できなくなるため。
 type RunnerSwapNoticeReason = 'affected' | 'none-affected' | 'runner-unnamed' | 'ledger-unreadable';
 
 interface RunnerSwapNoticeDecision {
@@ -79,7 +80,7 @@ export function decideRunnerSwapNotice(input: {
     `（生きている別宛先の ${aliveElsewhereSkipped} 件は対象外）`;
 
   if (affected > 0) return { wake: true, reason: 'affected', affected, grounds };
-  return { wake: false, reason: 'none-affected', affected, grounds };
+  return { wake: true, reason: 'none-affected', affected, grounds };
 }
 
 export interface NoteRunnerSwapDeps {
@@ -119,25 +120,32 @@ export async function noteRunnerSwap(deps: NoteRunnerSwapDeps): Promise<void> {
   const jobs = await jobsPromise;
   const decision = decideRunnerSwapNotice({ runnerId: deps.runnerId, jobs, aliveRunnerIds });
 
+  // 0本と数えたときは本文でそう言う: 「引き取りを試みます」だけだと、対象が在るかのように読めるため。数え切れなかった回・1本以上の回の本文は元のまま。
+  const wakeText =
+    decision.reason === 'none-affected'
+      ? `${deps.notice}\n台帳を数えた結果、引き取りの対象になりうる委譲は 0 本でした（器の入れ替わり自体を知らせます）`
+      : deps.notice;
+
   // 日誌より先に起こす: 日誌が書けなくても起床は済んでいるようにするため。
   let wokeViaStderrOnly = false;
   if (decision.wake) {
     if (deps.wake !== undefined) {
-      deps.wake(deps.notice);
+      deps.wake(wakeText);
     } else {
       wokeViaStderrOnly = true;
       deps.warn(
-        `クローンの受信箱がまだ無いので、器の入れ替えの知らせを stderr にだけ残しました: ${deps.notice}`,
+        `クローンの受信箱がまだ無いので、器の入れ替えの知らせを stderr にだけ残しました: ${wakeText}`,
       );
     }
   }
 
   const label = `runner の器の入れ替え（${deps.runnerId ?? '宛先不明'}）`;
-  const decisionText = !decision.wake
-    ? `${label}: 引き取りの対象になりうる委譲が 0 本だったので、クローンを起こさなかった（日誌にだけ残す）`
-    : decision.affected === undefined
+  const decisionText =
+    decision.affected === undefined
       ? `${label}: 対象の本数を数えられなかったので、クローンを起こした`
-      : `${label}: 引き取りの対象になりうる委譲が ${decision.affected} 本あったので、クローンを起こした`;
+      : decision.affected === 0
+        ? `${label}: 引き取りの対象になりうる委譲は 0 本だったが、器の入れ替わりを知らせるためクローンを起こした`
+        : `${label}: 引き取りの対象になりうる委譲が ${decision.affected} 本あったので、クローンを起こした`;
 
   // `notice`（元の文言）は必ず含める: あとから `grounds` で「本当に0本だったのか」を検算できるようにするため。
   const grounds =
@@ -146,7 +154,7 @@ export async function noteRunnerSwap(deps: NoteRunnerSwapDeps): Promise<void> {
     `。元の知らせ: ${deps.notice}`;
 
   try {
-    // クローンを起こさなかった回（対象 0 本）だけ定型の行として印を付ける。起こした回は次の手のきっかけなので付けない
+    // クローンを起こさなかった回だけ定型の行として印を付ける（いまの判定は常に起こすので付く回は無い）。起こした回は次の手のきっかけなので付けない
     await deps.journal({
       type: 'decision',
       decision: decisionText,

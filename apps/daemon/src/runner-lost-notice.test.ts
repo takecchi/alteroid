@@ -265,7 +265,7 @@ describe('送る時点で、名乗り直した器を言う（#4449）', () => {
   });
 });
 
-describe('全台戻り＋未了の委譲 0 本なら送らない', () => {
+describe('全台戻り＋未了の委譲 0 本でも送る（元は「0 本なら送らない」。2026-12-01 のオーナー判断で反転）', () => {
   function jobOf(id: string, status: JobStatus, runnerId?: string): Job {
     return {
       id,
@@ -319,7 +319,8 @@ describe('全台戻り＋未了の委譲 0 本なら送らない', () => {
     { label: 'b', runnerId: 'runner-b', reason: 'r' },
   ];
 
-  it('全台戻り＋委譲 0 本 → 送らず、日誌に1行だけ残す', async () => {
+  // （元の題は「全台戻り＋委譲 0 本 → 送らず、日誌に1行だけ残す」。2026-12-01 のオーナー判断で、0本でも送る側へ反転した。送らなかったときの日誌の経路は、判定が送らないを返す差し替えで下に別に固定していない: 判定の部品が常に「起こす」を返すため）
+  it('全台戻り＋委譲 0 本でも送る（日誌には「送らなかった」を残さない）', async () => {
     const { clock, sent, journal, notice } = setupSkip({
       back: new Set(['a', 'b']),
       jobs: () => Promise.resolve([jobOf('1', 'done', 'runner-a')]),
@@ -327,9 +328,9 @@ describe('全台戻り＋未了の委譲 0 本なら送らない', () => {
     both().forEach((entry) => notice.add(entry));
     clock.advance(RUNNER_LOST_COALESCE_MS);
     await settle();
-    expect(sent).toEqual([]);
-    expect(journal).toHaveLength(1);
-    expect(journal[0]?.decision).toContain('クローンへ送らなかった');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain('runner 2 台が名乗らなくなりました');
+    expect(journal).toEqual([]);
   });
 
   it('全台戻りでも、その器に未了の委譲があれば送る', async () => {
@@ -378,8 +379,10 @@ describe('全台戻り＋未了の委譲 0 本なら送らない', () => {
     expect(sent).toHaveLength(1);
   });
 
+  // 元の期待は warned が throws/rejects で 1 件（日誌に残せなかった警告）。送らない判定が無くなり日誌へ書く経路を通らないので、0 件へ反転した。
+  // 知らせを捨てず送ること（sent が 1 通）は元のまま固定している。
   it.each(['throws', 'rejects', 'absent'] as const)(
-    '日誌に残せない（%s）なら、知らせを捨てず送る',
+    '日誌の口が壊れていても（%s）、知らせを捨てず送る（日誌は呼ばれないので警告も出ない）',
     async (record) => {
       const { clock, sent, warned, notice } = setupSkip({
         back: new Set(['a', 'b']),
@@ -390,7 +393,7 @@ describe('全台戻り＋未了の委譲 0 本なら送らない', () => {
       clock.advance(RUNNER_LOST_COALESCE_MS);
       await settle();
       expect(sent).toHaveLength(1);
-      expect(warned).toHaveLength(record === 'absent' ? 0 : 1);
+      expect(warned).toHaveLength(0);
     },
   );
 

@@ -84,8 +84,9 @@ interface RunnerLostSkipDecision {
 }
 
 /**
- * 送る必要が無いのは、全台が名乗り直していて、どの器にも未了の委譲が 0 本と数え切れたときだけ（倒れ側は「送る」）。
- * 数える部品は `decideRunnerSwapNotice`（器の入れ替えの知らせ）と同じ。移送そのものは別の restored の知らせが担う。
+ * 送らない回は、いまは無い（2026-12-01 のオーナー判断: 費用を理由に知らせを絞らない）。以前（#5382）は、全台が名乗り直していて、
+ * どの器にも未了の委譲が 0 本と数え切れたときだけ送らなかった。数える部品の `decideRunnerSwapNotice`（器の入れ替えの知らせと共通）が常に「起こす」を返すので、ここは常に送る側へ倒れる。
+ * 判定の口（`listJobs` / `aliveRunnerIds` / `recordSkipped`）は残してある: 判定を足し直すときに配線を引き直さずに済ませ、日誌の読みを含む経路を試験で固定し続けるため。
  */
 function decideRunnerLostNoticeSkip(input: {
   readonly entries: readonly RunnerLostEntry[];
@@ -113,12 +114,12 @@ interface RunnerLostNoticeDeps {
   /** 送る時点で、その器がまた名乗っているか。省略時は確かめない（何も足さない）。 */
   readonly isBackNow?: (entry: RunnerLostEntry) => boolean;
   /**
-   * 台帳と名簿を読めるとき、全台が戻っていて未了の委譲が 0 本なら送らない。省略時は常に送る。
+   * 台帳と名簿を読めるとき、`decideRunnerSwapNotice` の判定に従う（いまの判定は常に「送る」）。省略時は常に送る。
    * 読みが投げたら数えられなかったものとして送る。
    */
   readonly listJobs?: () => Promise<readonly Job[]>;
   readonly aliveRunnerIds?: () => ReadonlySet<string>;
-  /** 送らなかった回を日誌へ残す（起こさない回だけ。`routine` の印付き）。 */
+  /** 送らなかった回を日誌へ残す（送らない判定が返ったときだけ。`routine` の印付き。いまの判定は送らない回を作らない）。 */
   readonly recordSkipped?: (entry: { decision: string; grounds: string }) => Promise<unknown>;
   readonly warn?: (message: string) => void;
   readonly setTimer?: (fn: () => void, ms: number) => unknown;

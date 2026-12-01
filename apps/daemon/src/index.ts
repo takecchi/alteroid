@@ -511,7 +511,7 @@ export async function main(): Promise<void> {
     send: (text) => postToClone?.(text),
     isBackNow: (lost) =>
       runners.entries().some((entry) => entry.label === lost.label && entry.state === 'connected'),
-    // 全台が名乗り直していて未了の委譲が 0 本なら送らない（日誌にだけ残す）。数えられなければ送る。
+    // 判定は `decideRunnerSwapNotice` に従う。いまは常に送る（委譲が 0 本でも知らせる。2026-12-01 のオーナー判断）。
     listJobs: () => stores.jobs.listJobs(),
     aliveRunnerIds,
     recordSkipped: (entry) => stores.journal.append({ type: 'decision', ...entry, routine: true }),
@@ -550,8 +550,8 @@ export async function main(): Promise<void> {
       relocateOnLost(runnerId);
     },
     // 起こす口は `reattachRunner` と `takeOver()` の両方を繋ぐ: `restore()` だけに繋いだ版は1本も拾えなかったため。
-    // 数えられない・読めないときは必ずクローンを起こす: 起こさないのは対象が0本と数え切れたときだけ。
-    // 起こさなかった回は `external_event` ではなく `decision` で残す: 起こしたかどうかが日誌から区別できなくなるため。
+    // 常にクローンを起こす（対象が0本でも。2026-12-01 のオーナー判断）。数えた本数は知らせの本文と日誌の `decision` に載せる。
+    // 日誌は `external_event` ではなく `decision` で残す: 数えた結果と起こした事実を1行で言えるようにするため。
     onSwap: ({ label, runnerId, before, after }) => {
       const text =
         `runner (${label}${runnerId === undefined ? '' : ` / ${runnerId}`}) に` +
