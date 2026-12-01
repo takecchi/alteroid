@@ -244,11 +244,7 @@ describe('クローン — 同じマネージャーの連続する report をま
       '\n\n（途中の発言を含む全文 99999 字は manager_report managerId=mgr-tail で読める。' +
       'これはターンの最後の発言だけである）';
     s.clone.post(
-      managerMessage(
-        'tail',
-        'mgr-tail',
-        `案内先頭${'t'.repeat(FORMER_BODY_LIMIT * 2)}${tail}`,
-      ),
+      managerMessage('tail', 'mgr-tail', `案内先頭${'t'.repeat(FORMER_BODY_LIMIT * 2)}${tail}`),
     );
     await waitFor(
       () => (s.calls[0]?.inputs ?? []).some((input) => input.includes('案内先頭')),

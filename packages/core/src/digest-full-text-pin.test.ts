@@ -467,8 +467,7 @@ describe('B1 要約の全文の固定 — マネージャーの節の畳みと�
   it('既定（窓より前の failed は畳まれる。全文。旧「縮めを止める」入力）', async () => {
     const stores = createMemoryStores();
     await seedManagers(stores);
-    expect(await digestOf(stores, {}, liveness, awaiting))
-      .toMatchInlineSnapshot(`
+    expect(await digestOf(stores, {}, liveness, awaiting)).toMatchInlineSnapshot(`
         "期間: 2026-10-31T15:00:00.000Z 〜 2026-11-01T09:00:00.001Z
 
         - 件数: 人間の発言 0 / 回答待ち 0 / エスカレーション 0 / 委譲（この期間に動いた）8 本 / 自分で決めたこと 0 / 記憶の更新 0 / 外部イベント（日誌の行数）0 / 委譲側のツール実行 0 / 自分の手（委譲せず使った道具）0 / 継続中の依頼 0

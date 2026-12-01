@@ -382,17 +382,20 @@ describe('履歴の節の件数は、既定で MAX_ITEMS 件（5 件に縮めな
     ['聞かずに決めたこと', '## 聞かずに決めたこと'],
     ['記憶の更新', '## 記憶の更新'],
     ['届いた外部イベント', '## 届いた外部イベント'],
-  ])('%s: 既定で 15 件と「…ほか 5 件」（旧: 有効なら 5 件と「…ほか 15 件」）', async (_name, heading) => {
-    const stores = createMemoryStores();
-    await seedHistory(stores);
+  ])(
+    '%s: 既定で 15 件と「…ほか 5 件」（旧: 有効なら 5 件と「…ほか 15 件」）',
+    async (_name, heading) => {
+      const stores = createMemoryStores();
+      await seedHistory(stores);
 
-    const digest = await buildActivityDigest(stores, window());
-    expect(MAX_ITEMS).toBe(15);
-    expect(rowsOf(digest, heading)).toHaveLength(MAX_ITEMS);
-    expect(omittedOf(digest, heading)).toEqual([
-      expect.stringContaining(`…ほか ${TOTAL - MAX_ITEMS} 件`),
-    ]);
-  });
+      const digest = await buildActivityDigest(stores, window());
+      expect(MAX_ITEMS).toBe(15);
+      expect(rowsOf(digest, heading)).toHaveLength(MAX_ITEMS);
+      expect(omittedOf(digest, heading)).toEqual([
+        expect.stringContaining(`…ほか ${TOTAL - MAX_ITEMS} 件`),
+      ]);
+    },
+  );
 
   it('エスカレーションと人間の回答待ちも MAX_ITEMS 件のまま出る（発行元別の件数の表も縮まない）', async () => {
     const stores = createMemoryStores();
