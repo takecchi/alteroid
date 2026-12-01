@@ -18,6 +18,7 @@ describe('memory.ts の入口の公開面', () => {
   it('実行時の export 名の集合が変わらない', () => {
     expect(Object.keys(memoryEntry).sort()).toMatchInlineSnapshot(`
       [
+        "MEMORY_DUPLICATE_HEADING_BUDGET",
         "MEMORY_JOURNAL_SCAN_PAGE_SIZE",
         "MEMORY_LISTING_BUDGET",
         "MEMORY_OUTLINE_BUDGET",
@@ -46,6 +47,7 @@ describe('memory.ts の入口の公開面', () => {
         "deriveHumanTouchedAtFromJournal",
         "deriveMemoryBootBackfillFromJournal",
         "deriveMemoryFrontmatter",
+        "describeMemoryDuplicateHeadings",
         "describeMemoryFloor",
         "describeMemoryPremiseRanking",
         "describeMemoryReinjectionEstimate",
@@ -82,6 +84,7 @@ describe('memory.ts の入口の公開面', () => {
   it('MEMORY_*_BUDGET の全走査が読む定数名の集合が変わらない', () => {
     expect([...scanMemoryBudgetConstants().keys()].sort()).toMatchInlineSnapshot(`
       [
+        "MEMORY_DUPLICATE_HEADING_BUDGET",
         "MEMORY_LISTING_BUDGET",
         "MEMORY_OUTLINE_BUDGET",
         "MEMORY_PREMISE_CARD_BUDGET",

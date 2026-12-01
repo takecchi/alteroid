@@ -168,8 +168,8 @@ import {
   type ManagerSummary,
   type WorkerToolEvent,
 } from './manager.js';
-import { describeMemoryDuplicateHeadings } from './memory-duplicate-headings.js';
 import {
+  describeMemoryDuplicateHeadings,
   describeMemoryTidyTargets,
   renderMemoryDocuments,
   renderMemoryDocumentsWithBake,

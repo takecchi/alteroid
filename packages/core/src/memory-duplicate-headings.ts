@@ -7,7 +7,11 @@
  */
 
 import { renderListing } from './excerpt.js';
-import { formatMemoryCharCount, type MemorySection, scanMemorySections } from './memory-sections.js';
+import {
+  formatMemoryCharCount,
+  type MemorySection,
+  scanMemorySections,
+} from './memory-sections.js';
 
 // 棚卸しの的（MEMORY_TIDY_TARGETS_BUDGET）と別に締める: 候補が多い記憶で、大きさの的が押し出されないため
 export const MEMORY_DUPLICATE_HEADING_BUDGET = 2_000;

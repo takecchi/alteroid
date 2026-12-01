@@ -13,7 +13,8 @@ function idOf(content: string, heading: string, nth = 0): string {
 
 describe('describeMemoryDuplicateHeadings — 食い違い・重複の候補', () => {
   it('同じ文書の中で同じ見出しが2回出る節を、文書・節id つきで候補に挙げる', () => {
-    const content = '# 方針\n\n## 返信の締め切り\n\n24時間以内。\n\n## 返信の締め切り\n\n48時間以内に改めた。\n';
+    const content =
+      '# 方針\n\n## 返信の締め切り\n\n24時間以内。\n\n## 返信の締め切り\n\n48時間以内に改めた。\n';
     const out = describeMemoryDuplicateHeadings([{ slug: 'policy', content }]);
 
     expect(out).toContain('全 1 組');
@@ -53,7 +54,9 @@ describe('describeMemoryDuplicateHeadings — 食い違い・重複の候補', (
   });
 
   it('見出しも中身も同一の節が同じ文書に在るときは、節id が曖昧で節の道具では指せないと名乗る', () => {
-    const content = '## 同じ\n\n同じ本文\n\n## 同じ\n\n同じ本文\n';
+    // 節の中身は次の見出しの直前まで（空行込み）なので、末尾の節にも同じ空行を置いて中身を揃える
+    const content = '## 同じ\n\n同じ本文\n\n## 同じ\n\n同じ本文\n\n';
+    expect(idOf(content, '## 同じ', 0)).toBe(idOf(content, '## 同じ', 1));
     const out = describeMemoryDuplicateHeadings([{ slug: 'a', content }]);
 
     expect(out).toContain('⚠同じ文書に見出しも中身も同一の節が在る');
