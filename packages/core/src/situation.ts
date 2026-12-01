@@ -79,12 +79,12 @@ const RUNNER_VANISHED_NOTICE =
   '⟹ **必ず「走行中」の内側に座る**（区分とは足し合わせない）。' +
   readingRef(READING.runnerVanished);
 
-// 止まり方を問わない軸（#6883）。区分にしない: 走行中にも背景処理待ちにも座り、外すと「置けない」と読まれるため
+// 止まり方を問わない軸（#6883）。区分にしない: 走行中にも背景処理待ちにも、走りかけの処理を残した done（#6887）なら手が空いているにも座り、外すと「置けない」と読まれるため
 const SILENT_TURN_LABEL = `担当の手番のまま報告も動きも ${String(MANAGER_SILENT_TURN_MS / 60_000)} 分以上無い`;
 
 const SILENT_TURN_NOTICE =
   `**${SILENT_TURN_LABEL}委譲は、区分の中では見分けが付かない。** ` +
-  '⟹ **この本数のぶん、「走行中」「背景処理待ち」は「進んでいる」を意味しない。** ' +
+  '⟹ **この本数のぶん、「走行中」「背景処理待ち」は「進んでいる」を意味せず、「手が空いている」は「仕事を終えて空いた」を意味しない。** ' +
   readingRef(READING.silentTurn);
 
 // done のまま、知らせの来ないプロセスを残している軸（#6886）。区分にしない: 「手が空いている」にも「背景処理待ち」にも座り、外すと「置けない」と読まれるため
@@ -124,7 +124,7 @@ interface ManagerSituationCounts {
   readonly usageStoppedIdle: number;
   // runnerVanished に idle 側の部分集合を作らない: status === 'running' のときしか立たず、値が常に 0 になる軸の行を作ることになるため
   readonly runnerVanished: number;
-  // silentTurn に idle 側の部分集合を作らない: 担当の手番（running・背景処理待ち）にしか立たず、idle には座らないため
+  // silentTurn に idle 側の部分集合を作らない: 走りかけの処理を残した done（#6887）では idle にも座るが、内訳を割ると行が増えるだけで打つ手（manager_list の ⚠ 黙っている）は変わらないため
   readonly silentTurn: number;
   // detachedProcesses に idle 側の部分集合を作らない: 背景処理待ちの done にも立ち、idle だけに割ると片方が落ちるため
   readonly detachedProcesses: number;
@@ -504,7 +504,7 @@ export function describeSituationParts(input: SituationInput): SituationPart[] {
     (counts.silentTurn === 0
       ? ''
       : `${SILENT_TURN_LABEL}のは ${counts.silentTurn} 本` +
-        '（「走行中」か「背景処理待ち」の内側。上の区分とは足し合わせない）。') +
+        '（「走行中」か「背景処理待ち」、または走りかけの処理を残した done の内側。上の区分とは足し合わせない）。') +
     (counts.detachedProcesses === 0
       ? ''
       : `${DETACHED_PROCESSES_LABEL}のは ${counts.detachedProcesses} 本` +
