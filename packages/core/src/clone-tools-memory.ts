@@ -839,9 +839,7 @@ function describeMemorySectionDeleteJournalSummary(
   summary: string,
   ordered: readonly MemorySection[],
 ): string {
-  const named = ordered
-    .map((section) => `「${section.heading}」(${section.chars}文字)`)
-    .join('、');
+  const named = ordered.map((section) => `「${section.heading}」(${section.chars}文字)`).join('、');
   return `${summary}（消した節: ${named}）`;
 }
 
@@ -2121,11 +2119,7 @@ export function memoryTools(context: ToolContext, shared: CloneToolsShared) {
         const denial = await guardFullReplace(stores, slug, cause, '節の削除');
         if (denial !== null) return text(denial);
 
-        const frontmatterCheck = checkMemoryMoveSourceFrontmatter(
-          slug,
-          existing.content,
-          'delete',
-        );
+        const frontmatterCheck = checkMemoryMoveSourceFrontmatter(slug, existing.content, 'delete');
         if (frontmatterCheck.kind === 'refused') return text(frontmatterCheck.body);
 
         const scan = scanMemorySections(existing.content);

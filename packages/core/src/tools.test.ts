@@ -3858,7 +3858,7 @@ describe('クローンの道具', () => {
         const h = harness();
         await seed(h);
         const id = await idOf(h, 'values', '## 古い判断');
-        const section = scanMemorySections(((await contentOf(h)) as string)).sections.find(
+        const section = scanMemorySections((await contentOf(h)) as string).sections.find(
           (entry) => entry.id === id,
         );
 
@@ -3887,7 +3887,9 @@ describe('クローンの道具', () => {
         });
 
         expect(reply).toContain('values:');
-        expect(reply).toMatch(/毎ターンの床（焼き込み全体。いま読み直した値）: [\d,]+ 文字から [\d,]+ 文字へ/);
+        expect(reply).toMatch(
+          /毎ターンの床（焼き込み全体。いま読み直した値）: [\d,]+ 文字から [\d,]+ 文字へ/,
+        );
         expect(reply).toContain('次のターンの会話へ載る見込み');
       });
 
@@ -3898,7 +3900,7 @@ describe('クローンの道具', () => {
           return `# 節${pad}: ${'み'.repeat(60)}\n\n本文${pad}: ${'あ'.repeat(120)}\n`;
         }).join('\n');
         await seed(h, 'many', `---\ndescription: 節の多い文書\ntype: fact\n---\n${body}`);
-        const ids = scanMemorySections(((await contentOf(h, 'many')) as string)).sections.map(
+        const ids = scanMemorySections((await contentOf(h, 'many')) as string).sections.map(
           (section) => section.id,
         );
 
@@ -3940,9 +3942,7 @@ describe('クローンの道具', () => {
         expect(entry?.summary).not.toContain(SECRET);
         expect(entry?.summary).not.toContain('撤回した判断の本文');
         expect(entry?.bytesBefore).toBe(Buffer.byteLength(before, 'utf8'));
-        expect(entry?.bytesAfter).toBe(
-          Buffer.byteLength(((await contentOf(h)) as string), 'utf8'),
-        );
+        expect(entry?.bytesAfter).toBe(Buffer.byteLength((await contentOf(h)) as string, 'utf8'));
         expect(entry?.bytesAfter).toBeLessThan(entry?.bytesBefore as number);
       });
 
