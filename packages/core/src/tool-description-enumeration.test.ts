@@ -139,6 +139,10 @@ const EXEMPT: readonly Exemption[] = [
     tool: 'memory_section_move',
     why: '断りの列挙が実装側に配列として存在しない（ハンドラの early return が出所）。この歯では捕まらないので、ふるまいを実際に走らせる歯を tools.test.ts に置いた（「出どころの文書がそもそも存在しない」の断り）',
   },
+  {
+    tool: 'memory_section_delete',
+    why: '断りの列挙が実装側に配列として存在しない（memory_section_move と検査を共有し、出所はハンドラの early return）。ふるまいを実際に走らせる歯を tools.test.ts に置いた',
+  },
   { tool: 'journal_write', why: '実装側に、説明文が数え直すような一覧が無い' },
   {
     tool: 'journal_read',
