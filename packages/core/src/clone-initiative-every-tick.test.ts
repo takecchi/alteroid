@@ -112,22 +112,18 @@ describe('クローン — 発意 tick は毎回回す', () => {
     await stores.tasks.add(makeTask({ status: 'waiting' }));
     const s = setup(() => '動く', stores);
 
+    const tickInputs = () =>
+      s.calls.flatMap((call) => call.inputs).filter((input) => input.includes(SELF_INITIATIVE_REF));
+
     s.clone.post(tickEvent('evt-first'));
+    await waitForExpect(() => expect(tickInputs()).toHaveLength(1), '1回目の tick が回る');
+    // 1回目が処理済みになってから送る: 読まれる前に積み重なった同じ tick は畳む（別の規則）ため
     await waitForExpect(
-      () =>
-        expect(
-          s.calls.filter((call) => call.inputs.join('\n').includes(SELF_INITIATIVE_REF)),
-        ).toHaveLength(1),
-      '1回目の tick が回る',
+      async () => expect((await stores.inbox.pending()).count).toBe(0),
+      '1回目の合図が処理済みになる',
     );
     s.clone.post(tickEvent('evt-second'));
-    await waitForExpect(
-      () =>
-        expect(
-          s.calls.filter((call) => call.inputs.join('\n').includes(SELF_INITIATIVE_REF)),
-        ).toHaveLength(2),
-      '2回目の tick も回る',
-    );
+    await waitForExpect(() => expect(tickInputs()).toHaveLength(2), '2回目の tick も回る');
     expect(await thinningLines(stores)).toEqual([]);
 
     await s.clone.stop();
