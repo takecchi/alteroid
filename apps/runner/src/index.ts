@@ -351,7 +351,8 @@ export function doneTreeReapAfterMsOf(env: NodeJS.ProcessEnv): number | undefine
   return minutes * 60_000;
 }
 
-export const IDLE_CLI_RELEASE_AFTER_MINUTES_ENV_KEY = 'ALTEROID_RUNNER_IDLE_CLI_RELEASE_AFTER_MINUTES';
+export const IDLE_CLI_RELEASE_AFTER_MINUTES_ENV_KEY =
+  'ALTEROID_RUNNER_IDLE_CLI_RELEASE_AFTER_MINUTES';
 
 // 30分: 続けて話しかけられる間は CLI を畳んで開き直す往復を作らず、手が空いた担当が何時間も器の pids を占めない長さ
 const DEFAULT_IDLE_CLI_RELEASE_AFTER_MINUTES = 30;

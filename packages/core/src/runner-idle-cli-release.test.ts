@@ -95,7 +95,7 @@ function fakeSdk(opts: {
               toolUseID: `tool-${String(++seq)}`,
               requestId: `req-${String(++seq)}`,
             } as never);
-            await new Promise((resolve) => setTimeout(resolve, 10));
+            await new Promise((resolve) => setTimeout(resolve, 0));
           }
           yield {
             type: 'assistant',
@@ -288,7 +288,8 @@ describe('done のまま手が空いた担当の CLI を畳み、次の入力で
     expect(sdk.started[0]?.ended).toBe(false);
   });
 
-  it('畳んだ担当を止めると closed が出て、CLI は開き直さない', async () => {
+  // `stop()` は `closed` を出さない（デーモンが止めた側で、`runner-stop-finish-order.test.ts` が同じ形を固定している）。畳んだ担当でも同じ
+  it('畳んだ担当を止めると名簿から消え、closed は出ず、CLI は開き直さない', async () => {
     const sdk = fakeSdk({});
     const { host, events } = setup(sdk);
     await host.start({ managerId: 'mgr-1', request: '調べて', cwd: '/work/project' });
@@ -298,7 +299,7 @@ describe('done のまま手が空いた担当の CLI を畳み、次の入力で
     });
 
     await host.stop('mgr-1');
-    expect(events.some((event) => event.type === 'closed')).toBe(true);
+    expect(events.some((event) => event.type === 'closed')).toBe(false);
     expect(host.list()).toHaveLength(0);
     await settle(30);
     expect(sdk.started).toHaveLength(1);

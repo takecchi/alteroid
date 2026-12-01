@@ -3550,7 +3550,9 @@ class RunnerSession {
 
   // 写せない回は畳まない: 写しが無いまま畳むと、resume の一時ディレクトリが消えて会話を見つけられずに開き直すため
   async #copyTranscriptInResumeConfigDir(): Promise<
-    { kind: 'not-needed' } | { kind: 'copied'; copy: { dir: string; path: string } } | { kind: 'failed' }
+    | { kind: 'not-needed' }
+    | { kind: 'copied'; copy: { dir: string; path: string } }
+    | { kind: 'failed' }
   > {
     const path = this.#sdkSession.transcriptPath;
     const sessionId = this.#resumeState.sessionId;
