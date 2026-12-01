@@ -117,6 +117,13 @@ interface AgentToolResult {
   type: 'tool_result';
   // 結果が答えた `tool_use` の id（#5086）。読めたものだけを並べ、読めなければ省く
   toolUseIds?: readonly string[];
+  /**
+   * 誰も拒否していないのに provider がターンの中断で取り消した呼び出しの id（`toolUseIds` の部分集合）。
+   * 取り消しの文言が「利用者が拒否した」と読める provider だけが載せる。無ければ欄ごと省く。
+   */
+  providerCancelledToolUseIds?: readonly string[];
+  /** 作業者（Task）の中の結果なら、その Task を呼んだ tool_use の id。担当本人の結果は null。読めない provider は省く */
+  parentToolUseId?: string | null;
 }
 
 export interface AgentDelegationStarted {
@@ -194,6 +201,8 @@ export interface AgentTurnEnded {
   requestStats?: AgentRequestStats;
   // provider が測ったそのターンの所要時間（#5086。SDK の `duration_ms` / `duration_api_ms`）。数値でなければ置かない（0 を埋めない）
   timing?: { durationMs?: number; durationApiMs?: number };
+  /** provider が名乗ったターンの終わり方（SDK の `terminal_reason`。'aborted_tools' など）。文字列でなければ置かない */
+  terminalReason?: string;
   id?: string;
   denials: readonly AgentPermissionDenial[];
 }

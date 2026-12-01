@@ -83,6 +83,7 @@ describe('ClaudeManagerDriver#open', () => {
       kind: 'permission',
       toolName: 'Bash',
       input: { command: 'ls' },
+      toolUseId: 'tu-1',
       signal,
     });
     expect(result).toEqual({ behavior: 'deny', message: 'no' });

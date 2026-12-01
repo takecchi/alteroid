@@ -49,6 +49,8 @@ export interface AgentPermissionRequest {
   readonly reason?: string;
   /** 作業者（Task）の中の確認なら、その agent id。担当本人の確認・取れない provider では無い。 */
   readonly agentId?: string;
+  /** 確認の対象の tool_use の id。取れない provider では無い（`requestId` とは別物になりうる） */
+  readonly toolUseId?: string;
   readonly signal: AbortSignal;
 }
 

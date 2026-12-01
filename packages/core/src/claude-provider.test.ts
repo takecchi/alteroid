@@ -27,6 +27,7 @@ import {
   buildCloneSessionOptions,
   buildManagerSessionOptions,
   CLAUDE_PROVIDER,
+  CLAUDE_TURN_ABORT_TOOL_RESULT_TEXT,
   foldClaudeMessage,
   SUBAGENT_STOP_HOOK_TIMEOUT_SECONDS,
   withCliSessionEnv,
@@ -583,7 +584,7 @@ describe('foldClaudeMessage — rate_limit_event / stream_event / user', () => {
   it('道具の結果が返った user メッセージだけを写す（人間の発言のエコーは写さない）', () => {
     expect(
       only(sdk({ type: 'user', message: { content: [{ type: 'tool_result', content: 'ok' }] } })),
-    ).toEqual({ type: 'tool_result' });
+    ).toEqual({ type: 'tool_result', parentToolUseId: null });
 
     expect(
       foldClaudeMessage(
@@ -623,7 +624,70 @@ describe('foldClaudeMessage — rate_limit_event / stream_event / user', () => {
           message: { content: [{ type: 'tool_result', tool_use_id: 't-1', content: 'ok' }] },
         }),
       ),
-    ).toEqual({ type: 'tool_result', toolUseIds: ['t-1'] });
+    ).toEqual({ type: 'tool_result', toolUseIds: ['t-1'], parentToolUseId: null });
+  });
+
+  it('ターンの中断で取り消された結果（誰も拒否していない）の id を、拒否とは別に運ぶ', () => {
+    expect(
+      only(
+        sdk({
+          type: 'user',
+          parent_tool_use_id: 'toolu_task',
+          message: {
+            content: [
+              {
+                type: 'tool_result',
+                tool_use_id: 'toolu_a',
+                is_error: true,
+                content: CLAUDE_TURN_ABORT_TOOL_RESULT_TEXT,
+              },
+              {
+                type: 'tool_result',
+                tool_use_id: 'toolu_b',
+                is_error: true,
+                content: [{ type: 'text', text: CLAUDE_TURN_ABORT_TOOL_RESULT_TEXT }],
+              },
+              { type: 'tool_result', tool_use_id: 'toolu_c', content: 'ok' },
+            ],
+          },
+        }),
+      ),
+    ).toEqual({
+      type: 'tool_result',
+      toolUseIds: ['toolu_a', 'toolu_b', 'toolu_c'],
+      providerCancelledToolUseIds: ['toolu_a', 'toolu_b'],
+      parentToolUseId: 'toolu_task',
+    });
+  });
+
+  it('許可の拒否（別の文）や is_error の無い同じ文は、取り消しとして運ばない', () => {
+    expect(
+      only(
+        sdk({
+          type: 'user',
+          message: {
+            content: [
+              {
+                type: 'tool_result',
+                tool_use_id: 'toolu_denied',
+                is_error: true,
+                content:
+                  'Permission for this action was denied by the Claude Code auto mode classifier.',
+              },
+              {
+                type: 'tool_result',
+                tool_use_id: 'toolu_quoted',
+                content: CLAUDE_TURN_ABORT_TOOL_RESULT_TEXT,
+              },
+            ],
+          },
+        }),
+      ),
+    ).toEqual({
+      type: 'tool_result',
+      toolUseIds: ['toolu_denied', 'toolu_quoted'],
+      parentToolUseId: null,
+    });
   });
 });
 
