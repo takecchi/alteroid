@@ -54,6 +54,7 @@ import {
   usageAggregateSchema,
   usageBreakdownSchema,
   usageDateSchema,
+  WAITING_COUNTERPARTS,
   waitingKindSchema,
   workspaceLocatorSchema,
   type CloneHost,
@@ -587,9 +588,16 @@ export const scheduleListResponseSchema = z.object({
 });
 
 // 位置は行の欄ではなく並び（`entries` の順序）で表す: 数値の優先度を外へ出すと、器が順序を数値で決めているように読める。
-// 窓・導出値を持たない: 足すのは必要が出てからでよい。
+// 窓を持たない: 足すのは必要が出てからでよい。
+// 導出値は `waitingCounterpart` だけ（`waiting` の行にだけ付く。`taskSchema`＝保存の型には足さない: 行を書き直すたびに古くなる値で、読むたびに計算する）。
+// 判定は core の `judgeWaitingCounterpart` の1か所で、API・CLI・画面・クローンの道具が同じものを使う（各口で書き直さない）
+export const waitingCounterpartSchema = z.enum(WAITING_COUNTERPARTS);
+export const taskListEntrySchema = taskSchema.extend({
+  waitingCounterpart: waitingCounterpartSchema.optional(),
+});
+
 export const taskListResponseSchema = z.object({
-  entries: z.array(taskSchema),
+  entries: z.array(taskListEntrySchema),
   // 窓では切らない: 読めない行は「無い」でも「終わった」でもない第3の状態
   unreadable: z.array(unreadableTaskSchema),
 });

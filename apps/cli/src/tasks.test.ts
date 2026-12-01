@@ -127,6 +127,24 @@ describe('renderTasks', () => {
     expect(out).toContain(`閉じた: ${AT}（daemon）`);
   });
 
+  it('待つ相手が居ない waiting の行にだけ印を出す（API の欄を読む。判定は CLI で書き直さない）', () => {
+    const out = renderTasks({
+      entries: [
+        row({ id: 'n', title: '居ない', status: 'waiting', waitingCounterpart: 'none' }),
+        row({ id: 'm', title: '委譲あり', status: 'waiting', waitingCounterpart: 'manager' }),
+        row({ id: 'a', title: '問いあり', status: 'waiting', waitingCounterpart: 'approval' }),
+        row({ id: 'u', title: '不明', status: 'waiting', waitingCounterpart: 'unknown' }),
+        row({ id: 'q', title: '待ちではない', status: 'queued' }),
+      ],
+      unreadable: [],
+    });
+    const lineOf = (title: string): string => out.split('\n').find((l) => l.includes(title)) ?? '';
+    expect(lineOf('居ない')).toContain('⚠ 待つ相手が居ない');
+    for (const title of ['委譲あり', '問いあり', '不明', '待ちではない']) {
+      expect(lineOf(title)).not.toContain('待つ相手が居ない');
+    }
+  });
+
   it('本文は先頭の一行を80字で切り、全文は出さない', () => {
     const out = renderTasks({
       entries: [row({ body: `${'あ'.repeat(200)}\n二行目の印` })],

@@ -6,6 +6,7 @@ import { LoadError } from '~/components/load-error';
 import {
   AnchorSelect,
   EditedBadge,
+  NamelessWaitingBadge,
   PLACEMENT_KIND_LABEL,
   TaskCloseForm,
   TaskMoveControls,
@@ -171,6 +172,7 @@ function OpenRow({
       <div className="mb-1.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
         <span className="font-mono">{position}.</span>
         <TaskStatusBadge status={task.status} />
+        <NamelessWaitingBadge task={task} />
         <TaskOriginBadge origin={task.origin} />
         <EditedBadge editedAt={task.editedAt} />
         <span>{formatDateTime(task.createdAt)}</span>

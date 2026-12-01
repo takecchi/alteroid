@@ -45,6 +45,33 @@ describe('/tasks 一覧', () => {
     expect(screen.getByText('判断待ち（needs_decision）')).toBeTruthy();
   });
 
+  it('待つ相手が居ない waiting の行にだけ印と説明を出す（判定は API の欄を読む）', async () => {
+    stubTasksServer([
+      task({ id: 'n', title: '居ない', status: 'waiting', waitingCounterpart: 'none' }),
+      task({ id: 'm', title: '委譲あり', status: 'waiting', waitingCounterpart: 'manager' }),
+      task({ id: 'a', title: '問いあり', status: 'waiting', waitingCounterpart: 'approval' }),
+      task({ id: 'u', title: '不明', status: 'waiting', waitingCounterpart: 'unknown' }),
+      task({ id: 'q', title: '待ちではない', status: 'queued' }),
+    ]);
+    renderTasksAt('/tasks');
+
+    await screen.findByText('居ない');
+    const marks = screen.getAllByText('待つ相手が居ない');
+    expect(marks).toHaveLength(1);
+    expect(marks[0]!.getAttribute('title')).toContain(
+      '走っている委譲も答えの無い問いも結び付いていない返事待ち',
+    );
+    const list = screen.getByRole('list', { name: '開いている行（優先順）' });
+    const rowOf = (title: string) =>
+      within(list)
+        .getAllByRole('listitem')
+        .find((item) => within(item).queryByText(title) !== null)!;
+    expect(within(rowOf('居ない')).queryByText('待つ相手が居ない')).not.toBeNull();
+    for (const title of ['委譲あり', '問いあり', '不明', '待ちではない']) {
+      expect(within(rowOf(title)).queryByText('待つ相手が居ない')).toBeNull();
+    }
+  });
+
   it('閉じた行は押されたときだけ includeClosed=true で取りに行き、状態と理由を出す', async () => {
     const server = stubTasksServer([
       ...THREE(),

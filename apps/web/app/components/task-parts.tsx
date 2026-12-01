@@ -43,6 +43,20 @@ export function TaskStatusBadge({ status }: { status: Task['status'] }) {
   return <Badge tone={tones[status] ?? 'neutral'}>{label}</Badge>;
 }
 
+// 判定は API の欄（`waitingCounterpart`。core の判定の1か所）を読むだけで、画面では書き直さない。`none` のときだけ出す:
+// `unknown`（台帳を読み切れなかった）を「相手が居ない」と言い切らないため。
+export function NamelessWaitingBadge({ task }: { task: Task }) {
+  if (task.waitingCounterpart !== 'none') return null;
+  return (
+    <Badge
+      tone="warn"
+      title="走っている委譲も答えの無い問いも結び付いていない返事待ち。器は状態を動かさず、見回りも戻さない。戻す・委譲や問いで押す・閉じるのどれにするかは、クローンか人間が決める。"
+    >
+      待つ相手が居ない
+    </Badge>
+  );
+}
+
 // editedAt の有無だけを見る: 書き換えを通すかはサーバが決めており、editedBy はラベルに使わない。
 export function EditedBadge({ editedAt }: { editedAt: string | undefined }) {
   if (editedAt === undefined) return null;

@@ -12,10 +12,8 @@ import { isWithinTaskFollowGrace } from './task-follow-grace.js';
  * manager: 走っている委譲（保留・猶予の内を含む）が結び付いている / approval: 答えの無い問いが task か起点の会話に在る /
  * none: どちらも無い / unknown: 台帳を読めず、無いと言い切れない（名指ししない。none に倒さない）。
  */
-export type WaitingCounterpart = 'manager' | 'approval' | 'none' | 'unknown';
-
-/** `none` の waiting の行に付ける印（クローンの `task_list` と CLI が同じ字を使う）。 */
-export const NAMELESS_WAITING_MARK = '⚠ 待つ相手が居ない';
+export const WAITING_COUNTERPARTS = ['manager', 'approval', 'none', 'unknown'] as const;
+export type WaitingCounterpart = (typeof WAITING_COUNTERPARTS)[number];
 
 type DelegationJob = Pick<Job, 'status' | 'taskId' | 'awaitingBackgroundSince' | 'endedAt'>;
 

@@ -37,9 +37,9 @@ import {
   taskStatusLine,
 } from './task-tools.js';
 import { UnreadableTaskError, type JournalStore, type TaskStore } from './store.js';
+import { NAMELESS_WAITING_MARK } from './task-waiting-mark.js';
 import {
   judgeWaitingCounterpart,
-  NAMELESS_WAITING_MARK,
   readWaitingCounterpartLedger,
   type WaitingCounterpartLedger,
 } from './task-waiting-counterpart.js';

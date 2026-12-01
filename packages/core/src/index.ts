@@ -291,6 +291,13 @@ export type {
   TaskSetStatusResult,
 } from './task.js';
 export { TASK_TITLE_MAX, describeTaskPlacement } from './task-tools.js';
+export {
+  judgeWaitingCounterpart,
+  readWaitingCounterpartLedger,
+  WAITING_COUNTERPARTS,
+} from './task-waiting-counterpart.js';
+export { NAMELESS_WAITING_MARK, NAMELESS_WAITING_MEANING } from './task-waiting-mark.js';
+export type { WaitingCounterpart, WaitingCounterpartLedger } from './task-waiting-counterpart.js';
 export { scheduleReplaceEntry } from './schedule-replace.js';
 export {
   claimScheduledRunRow,

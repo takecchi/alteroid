@@ -4,6 +4,8 @@ import {
   UnreadableTaskError,
   describeTaskPlacement,
   isTaskClosed,
+  judgeWaitingCounterpart,
+  readWaitingCounterpartLedger,
   noteDroppedRecord,
   reasonOf,
   stripNul,
@@ -152,7 +154,10 @@ export function tasksRoutes(ctx: AppContext) {
             'クローンの `task_list` と同じものを人間の側から読む。**`entries` の並びが優先順**（先頭が先にやるもの）で、' +
             '数値の優先度・締切は持たない。既定は開いている行（`queued` / `waiting` / `needs_decision`）だけで、' +
             '`includeClosed=true` を付けると閉じた行（`done` / `cancelled`）が後ろに新しい順で続く。' +
-            '本文は切らずに返す。`unreadable` は読めなかった行で、「無い」でも「終わった」でもない第3の状態（0件でも欄は返る）。',
+            '本文は切らずに返す。`unreadable` は読めなかった行で、「無い」でも「終わった」でもない第3の状態（0件でも欄は返る）。' +
+            '`waiting` の行にだけ `waitingCounterpart`（待つ相手）が付く: `manager`=走っている委譲（背景処理待ちの保留・報告由来 done の猶予の内を含む）が結び付いている / ' +
+            '`approval`=その task か起点の会話に答えの無い問いが在る / `none`=どちらも無い（器は状態を動かさず、見回りも戻さない。画面とクローンが名指しする）/ ' +
+            '`unknown`=委譲か承認待ちを読み切れず、無いと言い切れない。保存の型（`taskSchema`）には無い、読むたびに計算する値。',
           responses: {
             200: jsonResponse('task の一覧。', taskListResponseSchema),
             400: errorResponse('クエリが不正（`includeClosed` は `true` / `false` だけ）。'),
@@ -164,7 +169,16 @@ export function tasksRoutes(ctx: AppContext) {
           const { entries, unreadable } = await stores.tasks.list(
             includeClosed === 'true' ? { includeClosed: true } : undefined,
           );
-          return c.json(taskListResponseSchema.parse({ entries, unreadable }));
+          // waiting が無い一覧では台帳を読まない（欄を付ける先が無い）
+          const ledger = entries.some((task) => task.status === 'waiting')
+            ? await readWaitingCounterpartLedger(stores, Date.now())
+            : undefined;
+          const withCounterpart = entries.map((task) => {
+            const waitingCounterpart =
+              ledger === undefined ? undefined : judgeWaitingCounterpart(task, ledger);
+            return waitingCounterpart === undefined ? task : { ...task, waitingCounterpart };
+          });
+          return c.json(taskListResponseSchema.parse({ entries: withCounterpart, unreadable }));
         },
       )
 

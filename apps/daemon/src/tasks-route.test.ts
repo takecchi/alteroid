@@ -4,7 +4,7 @@ import {
   createRunnerRegistry,
   fakeCloneHost,
 } from '@alteroid/core';
-import type { Stores, Task } from '@alteroid/core';
+import type { Job, Stores, Task } from '@alteroid/core';
 import { describe, expect, it } from 'vitest';
 
 import { createApp } from './app.js';
@@ -74,5 +74,58 @@ describe('GET /tasks（読むだけの口）', () => {
       });
       expect(response.status, method).toBe(404);
     }
+  });
+});
+
+describe('GET /tasks の waitingCounterpart（待つ相手。waiting の行にだけ付く計算値）', () => {
+  type Row = Task & { waitingCounterpart?: string };
+  const rowsOf = async (response: Response): Promise<Map<string, Row>> => {
+    const body = (await response.json()) as { entries: Row[] };
+    return new Map(body.entries.map((entry) => [entry.id, entry]));
+  };
+  const job = (id: string, taskId: string): Job => ({
+    id,
+    createdAt: AT,
+    updatedAt: AT,
+    status: 'running',
+    summary: '調べ物',
+    taskId,
+  });
+
+  it('待つ相手が居ない waiting は none、走っている委譲が結び付いていれば manager、答えの無い問いが在れば approval', async () => {
+    const { stores, get } = setup();
+    await stores.tasks.add(task('nameless', { status: 'waiting', originConversationId: 'c-1' }));
+    await stores.tasks.add(task('delegated', { status: 'waiting' }));
+    await stores.tasks.add(task('asked', { status: 'waiting', originConversationId: 'c-2' }));
+    await stores.jobs.putJob(job('j-1', 'delegated'));
+    await stores.jobs.putApproval({
+      id: 'ap-1',
+      createdAt: AT,
+      question: '聞きたいこと',
+      conversationId: 'c-2',
+    });
+    const rows = await rowsOf(await get('/tasks'));
+    expect(rows.get('nameless')?.waitingCounterpart).toBe('none');
+    expect(rows.get('delegated')?.waitingCounterpart).toBe('manager');
+    expect(rows.get('asked')?.waitingCounterpart).toBe('approval');
+  });
+
+  it('waiting 以外の行には欄が出ない', async () => {
+    const { stores, get } = setup();
+    await stores.tasks.add(task('q', { status: 'queued' }));
+    await stores.tasks.add(task('n', { status: 'needs_decision' }));
+    const rows = await rowsOf(await get('/tasks'));
+    expect('waitingCounterpart' in (rows.get('q') ?? {})).toBe(false);
+    expect('waitingCounterpart' in (rows.get('n') ?? {})).toBe(false);
+  });
+
+  it('委譲の台帳を読み切れなかった waiting は none ではなく unknown', async () => {
+    const { stores, get } = setup();
+    await stores.tasks.add(task('w', { status: 'waiting' }));
+    stores.jobs.listJobsWithUnreadable = async () => ({
+      jobs: [],
+      unreadable: [{ reason: '壊れている' }],
+    });
+    expect((await rowsOf(await get('/tasks'))).get('w')?.waitingCounterpart).toBe('unknown');
   });
 });

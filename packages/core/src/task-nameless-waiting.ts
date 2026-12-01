@@ -4,9 +4,9 @@ import type { JournalStore } from './store.js';
 import { taskStatusChangeHead } from './task-tools.js';
 import {
   judgeWaitingCounterpart,
-  NAMELESS_WAITING_MARK,
   type WaitingCounterpartLedger,
 } from './task-waiting-counterpart.js';
+import { NAMELESS_WAITING_MARK } from './task-waiting-mark.js';
 
 // 発意 tick の入力の「待ち行列の先頭」に足す、待つ相手の居ない waiting の名指し。器は状態を動かさない（戻す・押す・閉じるはクローンが決める）。
 // 24 時間のしきい値（`BACKLOG_WAITING_STALE_MS`）は掛けない: 古さで雑音を減らす線は、結び付かない waiting を隠す側に倒れる（#6888）。

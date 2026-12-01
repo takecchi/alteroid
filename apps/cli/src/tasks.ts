@@ -1,4 +1,4 @@
-import { clipWithEllipsis } from '@alteroid/core/cli-light';
+import { clipWithEllipsis, NAMELESS_WAITING_MARK } from '@alteroid/core/cli-light';
 
 import { stdout } from './terminal-out.js';
 
@@ -35,7 +35,11 @@ export function renderTasks(view: TasksView, now: number = Date.now()): string {
     const closed = task.closedAt !== undefined;
     const mark = closed ? '  ✓' : String(++position).padStart(3, ' ');
     // 「続く」の印（返答しても器が自動で done にしない。#5469 P5）はタイトルの後ろに出す
-    lines.push(`${mark} [${task.status}] ${task.title}${task.keep === true ? '  （続く）' : ''}`);
+    // 判定は API の欄（`waitingCounterpart`。core の `judgeWaitingCounterpart` の1か所）を読む。ここでは書き直さない
+    const nameless = task.waitingCounterpart === 'none' ? `  ${NAMELESS_WAITING_MARK}` : '';
+    lines.push(
+      `${mark} [${task.status}] ${task.title}${task.keep === true ? '  （続く）' : ''}${nameless}`,
+    );
     lines.push(
       `      id: ${task.id}  起点: ${task.origin}${task.source === undefined ? '' : `(${task.source})`}` +
         `  作成: ${task.createdAt}（${formatElapsedAgo(task.createdAt, now)}）  更新: ${task.updatedAt}`,
