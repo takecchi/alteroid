@@ -8,6 +8,7 @@ import { isManagerOutcomeUnobserved } from './digest.js';
 import { denialActorTag, describeDenialFollowUp } from './denial-format.js';
 import { HELD_MESSAGE_TTL_MS } from './held-messages.js';
 import { type ManagerSummary } from './manager.js';
+import { backgroundTasksWhileDoneOf } from './manager-background-while-done.js';
 import { detachedProcessesWhileDoneOf } from './manager-detached-processes.js';
 import { MANAGER_SILENT_TURN_MS } from './manager-silent-turn.js';
 import type { ManagerDenial } from './denial-key.js';
@@ -179,7 +180,7 @@ export function describeSilentTurn(manager: ManagerSummary): string | null {
   const silent = manager.silentTurn;
   if (silent === undefined) return null;
   const head =
-    `⚠ 黙っている: 担当の手番のまま ${SILENT_TURN_MINUTES} 分以上、報告も動き（担当と作業者の道具の出来事・ターンの始まり）も無い` +
+    `⚠ 黙っている: 担当の手番（背景処理か切り離したプロセスを残したまま閉じた done を含む）のまま ${SILENT_TURN_MINUTES} 分以上、報告も動き（担当と作業者の道具の出来事・ターンの始まり）も無い` +
     (silent.basis === 'observing-since'
       ? `（${silent.since} はデーモンがこの委譲を見始めた時刻。それより前の動きは分からない）。`
       : `（最後の動きは ${silent.since}）。`);
@@ -205,6 +206,21 @@ export function describeDetachedProcesses(manager: ManagerSummary): string | nul
   return (
     `⚠ 切り離したプロセスが残っている: done だが、担当の CLI の木の外へ切り離された生きたプロセスが ${count} 本ある` +
     '（`&`・`nohup`・`setsid` で起こした試験・ビルド・サーバーなど）。背景処理の一覧に載らないので、終わっても担当は起こされない。' +
+    '意図して残したもの（開発用サーバーなど）とは見分けられない —— manager_report で最後の報告を確かめ、' +
+    '続きを約束したまま止まっているなら manager_send で促すこと。自動では起こし直さない。'
+  );
+}
+
+/**
+ * done のまま、背景処理の完了待ちに入らずに背景処理を残している委譲の注記（#6887）。起こし直さない: 担当が意図して残したもの
+ * （開発用サーバーなど）と区別できず、続きを促すかはクローンが報告を読んで決めるため。
+ */
+export function describeBackgroundWhileDone(manager: ManagerSummary): string | null {
+  const count = backgroundTasksWhileDoneOf(manager);
+  if (count === undefined) return null;
+  return (
+    `⚠ 背景処理を残している: done だが、背景処理の完了待ちに入らないまま、runner が見ている背景処理が ${count} 本ある。` +
+    '担当の待ちに数えていない背景処理は、終わっても担当を起こすとは限らない。' +
     '意図して残したもの（開発用サーバーなど）とは見分けられない —— manager_report で最後の報告を確かめ、' +
     '続きを約束したまま止まっているなら manager_send で促すこと。自動では起こし直さない。'
   );
