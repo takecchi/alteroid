@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-import { createRunnerHost, type RunnerEvent, type RunnerHost } from '@alteroid/core';
+import { createRunnerHost, type RunnerHost } from '@alteroid/core';
 import type { Query, query as sdkQuery } from '@anthropic-ai/claude-agent-sdk';
 import { describe, expect, it } from 'vitest';
 
@@ -45,7 +45,7 @@ function hostOf(sdk: typeof sdkQuery): RunnerHost {
   return createRunnerHost({
     runnerId: 'runner-6905',
     workspacePath: '/workspace',
-    emit: (_event: RunnerEvent) => undefined,
+    emit: () => undefined,
     queryFn: sdk,
     env: { PATH: '/usr/bin' },
   });
