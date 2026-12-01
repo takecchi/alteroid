@@ -124,8 +124,20 @@ describe('クローンのシステムプロンプト — 道具と委譲', () =>
     expect(prompt).toContain('`memory_section_read` は節 id を複数渡せる');
   });
 
-  it('発言に全文が載っている報告は引き直さず、状態の注記は manager_list の行を見ると言う', () => {
-    expect(prompt).toContain('発言に全文が載っている報告は引き直さない');
+  // 以前は「発言に全文が載っている報告は引き直さない」を在ることで固定していた。費用を理由に読む回数を
+  // 絞らせる文だったので外し、期待を反転した（2026-12-01 のオーナー決定）。
+  it('枠を理由に見送らず本数も減らさないと言い、「本数を絞る」へ逃がさない（2026-12-01 のオーナー決定）', () => {
+    expect(prompt).toContain('枠を理由に見送らず、本数も減らさない');
+    expect(prompt).not.toContain('本数を絞る');
+  });
+
+  it('task を閉じるためだけに道具を呼ぶなとは言わず、`closes` で一緒に閉じられることだけを案内する', () => {
+    expect(prompt).not.toContain('閉じるためだけに道具を呼ばない');
+    expect(prompt).toContain('`closes` に `task` の id と理由を渡して一緒に `done` にしてよい');
+  });
+
+  it('報告を引き直すなとは言わず、状態の注記は manager_list の行を見ると言う', () => {
+    expect(prompt).not.toContain('引き直さない');
     expect(prompt).toContain('未 push などの状態の注記が要るときは `manager_list` の行を見る');
   });
 
@@ -723,20 +735,24 @@ describe('peer（Codex）に頼めることの案内（#4125）', () => {
   });
 });
 
+// #5323 / #5325 で足した「読み込みの節約」の4規則のうち、費用を理由に読む量を絞らせる3つ（報告の 3,000 字・
+// 退避ファイルを全文で読み戻さない・Bash の出力を絞る）は 2026-12-01 のオーナー決定で外した。
+// それらを在ることで固定していた歯は消さずに期待を反転し、戻ってきたら赤くなるようにしてある。
 describe('読み込みの節約の規則（#5323）— マネージャーと作業者の層だけ', () => {
   const manager = buildManagerSystemPrompt({ managerId: 'mgr-test', workerName: 'worker' });
   const worker = buildWorkerPrompt();
   const clone = buildCloneSystemPrompt({ memory: renderMemoryDocuments([]) });
 
-  it('作業者: 報告は結論先頭・長い根拠はファイル・在りかを書く・3,000 字', () => {
-    expect(worker).toContain('結論・PR 番号・SHA・残りを先に書く');
-    expect(worker).toContain('/tmp/mgr-<識別子>/');
-    expect(worker).toContain('3,000 字');
-    expect(worker).toContain('ファイルの在りかは報告に必ず書く');
+  it('作業者: 報告の字数の目安・長い根拠をファイルへ逃がす指示を載せない', () => {
+    expect(worker).not.toContain('結論・PR 番号・SHA・残りを先に書く');
+    expect(worker).not.toContain('/tmp/mgr-<識別子>/');
+    expect(worker).not.toContain('3,000 字');
+    expect(worker).not.toContain('ファイルの在りかは報告に必ず書く');
   });
 
-  it('マネージャー: 作業者の報告の形を知っている', () => {
-    expect(manager).toContain('作業者の最終の報告は、結論・PR 番号・SHA・残りを先に');
+  it('マネージャー: 作業者の報告が 3,000 字に絞られて返るとは言わない', () => {
+    expect(manager).not.toContain('作業者の最終の報告は、結論・PR 番号・SHA・残りを先に');
+    expect(manager).not.toContain('3,000 字');
   });
 
   it('AGENTS.md と CLAUDE.md が同一なら片方だけ読む（両層）', () => {
@@ -746,16 +762,21 @@ describe('読み込みの節約の規則（#5323）— マネージャーと作�
     }
   });
 
-  it('Output too large の退避ファイルは全文を読み戻さない（両層）', () => {
+  it('Output too large の退避ファイルを全文で読み戻すなとは言わない（両層）', () => {
     for (const prompt of [manager, worker]) {
-      expect(prompt).toContain('Output too large');
-      expect(prompt).toContain('全文を Read で読み戻さず');
+      expect(prompt).not.toContain('Output too large');
+      expect(prompt).not.toContain('全文を Read で読み戻さず');
     }
   });
 
-  it('作業者の Bash は出力を絞る', () => {
-    expect(worker).toContain('--reporter=dot');
-    expect(worker).toContain('git diff --stat');
+  it('作業者の Bash の出力を絞らせない', () => {
+    expect(worker).not.toContain('--reporter=dot');
+    expect(worker).not.toContain('git diff --stat');
+  });
+
+  it('作業者: 背景処理を残して閉じない理由を、費用（余分なターン）ではなく報告の中身で言う', () => {
+    expect(worker).not.toContain('1ターン余分');
+    expect(worker).toContain('閉じた時点でまだ終わっていない処理の結果は、その報告に載らない');
   });
 
   it('クローンのプロンプトには入っていない', () => {
