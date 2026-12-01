@@ -31,6 +31,8 @@ export interface AgentUserInput {
    * Claude は auto mode の分類器が「利用者の発言」と数えないように `isSynthetic` へ写す。Codex の駆動役は対応する口が無いので読まない。
    */
   readonly synthetic?: boolean;
+  /** provider が「この入力が会話に載った」と知らせる（`input_taken`）ときの照合の鍵。付けない入力は照合しない。 */
+  readonly id?: string;
 }
 
 export interface AgentInputImage {

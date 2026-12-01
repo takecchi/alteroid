@@ -164,6 +164,12 @@ interface AgentCompactionStarted {
   type: 'compaction_started';
 }
 
+// 送った入力（`AgentUserInput.id`）が会話に載った合図。provider が会話への取り込みを知らせられるときだけ出す
+interface AgentInputTaken {
+  type: 'input_taken';
+  id: string;
+}
+
 // 安全分類器などによる拒否の合図。`category` は provider が付けた分類（'cyber' 等）で、付かなければ null。
 // `fellBack` は降格して再試行した回（true）か、再試行せずに終わった回（false）か
 interface AgentRefusalEvent {
@@ -205,5 +211,6 @@ export type AgentEvent =
   | AgentBackgroundTasksEvent
   | AgentCompactionStarted
   | AgentCompactionEvent
+  | AgentInputTaken
   | AgentRefusalEvent
   | AgentTurnEnded;

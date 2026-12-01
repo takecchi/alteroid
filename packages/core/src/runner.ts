@@ -105,6 +105,13 @@ import {
   failedContextUsageObservation,
 } from './context-usage.js';
 import { controlRequestWithin, SESSION_ALLOW_RULES_TIMEOUT_MS } from './control-deadline.js';
+import { excerptLine } from './excerpt.js';
+import {
+  RunnerInputReceipts,
+  UNTAKEN_INPUT_NOTICE_MS,
+  type UntakenInput,
+  type WatchUptake,
+} from './runner-input-receipts.js';
 import type { DeniedRecord } from './denial-shape.js';
 import { buildDenialInputHead, matchInputOf, redactErrorText } from './denial-input-head.js';
 import {
@@ -610,6 +617,8 @@ export interface RunnerHostOptions {
   contextUsageTimeoutMs?: number;
   // 一時規則（#4905）の置き直しを待つ期限。既定は `SESSION_ALLOW_RULES_TIMEOUT_MS`。試験が短くするための口
   sessionAllowRulesTimeoutMs?: number;
+  // 担当へ渡した指示が会話に載った印を待つ期限。既定は `UNTAKEN_INPUT_NOTICE_MS`。試験が短くするための口
+  untakenInputNoticeMs?: number;
   readCgroupEventCountersFn?: () => Promise<CgroupEventCounters>;
   /**
    * 器の pids（cgroup の `pids.current` / `pids.max`）を読む口。渡したときだけ、上限に近い器の担当に道具の結果へ知らせを添える
@@ -831,6 +840,7 @@ type RunnerSessionOverrides = Pick<
   | 'handOverMcpConfigDirFn'
   | 'contextUsageTimeoutMs'
   | 'sessionAllowRulesTimeoutMs'
+  | 'untakenInputNoticeMs'
   | 'rescueMaxWorktrees'
   | 'readCgroupEventCountersFn'
   | 'finishUnpushedWorkFn'
@@ -990,6 +1000,7 @@ class Host implements RunnerHost {
       handOverMcpConfigDirFn: options.handOverMcpConfigDirFn,
       contextUsageTimeoutMs: options.contextUsageTimeoutMs,
       sessionAllowRulesTimeoutMs: options.sessionAllowRulesTimeoutMs,
+      untakenInputNoticeMs: options.untakenInputNoticeMs,
       rescueMaxWorktrees: options.rescueMaxWorktrees,
       readCgroupEventCountersFn: options.readCgroupEventCountersFn,
       finishUnpushedWorkFn: options.finishUnpushedWorkFn,
@@ -1928,7 +1939,9 @@ class Host implements RunnerHost {
             const input = placing instanceof Promise ? await placing : placing;
             // 置いている間に畳まれたら積まずに畳み待ちへ落ちる: `push()` は畳み済みなら黙って捨てるので、成功と答えると追加の一言が誰にも届かないため
             if (!current.stopping && this.#sessions.get(command.managerId) === current) {
-              current.push(input.text, input.images, command.messageSynthetic === true);
+              current.push(input.text, input.images, {
+                synthetic: command.messageSynthetic === true,
+              });
               return { cwd: current.cwd, reusedLiveSession: true, ...this.#generationOf(current) };
             }
           }
@@ -2022,7 +2035,14 @@ class Host implements RunnerHost {
     const placing = this.#attachmentInput(managerId, text, attachments);
     const input = placing instanceof Promise ? await placing : placing;
     if (session.stopping || this.#sessions.get(managerId) !== session) return false;
-    session.push(input.text, input.images, synthetic === true);
+    // 依頼者の言葉を含む外からの指示だけを見張る: runner 自身の催促や引き継ぎ、alteroid だけで組んだ合図（synthetic）は、載らなくてもクローンが送り直して直す話ではないため
+    session.push(
+      input.text,
+      input.images,
+      synthetic === true
+        ? { synthetic: true }
+        : { watchUptake: { excerpt: excerptLine(input.text, UNTAKEN_EXCERPT_CHARS) } },
+    );
     return true;
   }
 
@@ -2634,6 +2654,7 @@ interface RunnerSessionOptions {
   contextUsageTimeoutMs?: number;
   // 一時規則（#4905）の置き直しを待つ期限。既定は `SESSION_ALLOW_RULES_TIMEOUT_MS`。試験が短くするための口
   sessionAllowRulesTimeoutMs?: number;
+  untakenInputNoticeMs?: number;
   readCgroupEventCountersFn?: () => Promise<CgroupEventCounters>;
   rescueMaxWorktrees?: number;
   /** 器の pids と、器の上の担当の本数。渡されたときだけ、上限に近ければ道具の結果へ知らせを添える。 */
@@ -2645,6 +2666,8 @@ interface RunnerSessionOptions {
   ) => { id: string; chars: number };
   finishUnpushedWorkFn?: (options?: { signal?: AbortSignal }) => Promise<UnpushedWorkResult>;
 }
+
+const UNTAKEN_EXCERPT_CHARS = 80;
 
 // `manager.ts` の定数と共有しない: `runner.ts` → `manager.ts` の逆向き import を増やさないため
 const FINISH_UNPUSHED_WORK_TIMEOUT_MS = 5_000;
@@ -2733,6 +2756,8 @@ class RunnerSession {
   // 閉じる前の最後の待ち（`#closeContextUsage`）を抜けた後は true。以後に届いた `turn_ended` は観測を積まない（積むと、閉じたセッションへ聞いて偽の失敗の行になる）
   #contextUsageClosed = false;
   readonly #sessionAllowRulesTimeoutMs: number;
+  readonly #inputReceipts: RunnerInputReceipts;
+  readonly #untakenInputNoticeMs: number;
   readonly #rescueMaxWorktrees: number | undefined;
   readonly #readCgroupEventCountersFn: () => Promise<CgroupEventCounters>;
   readonly #pidsPressureFn: (() => Promise<PidsPressureReading | undefined>) | undefined;
@@ -2996,6 +3021,12 @@ class RunnerSession {
     this.#contextUsageTimeoutMs = options.contextUsageTimeoutMs ?? CONTEXT_USAGE_READ_TIMEOUT_MS;
     this.#sessionAllowRulesTimeoutMs =
       options.sessionAllowRulesTimeoutMs ?? SESSION_ALLOW_RULES_TIMEOUT_MS;
+    this.#untakenInputNoticeMs = options.untakenInputNoticeMs ?? UNTAKEN_INPUT_NOTICE_MS;
+    this.#inputReceipts = new RunnerInputReceipts({
+      noticeMs: this.#untakenInputNoticeMs,
+      isStopped: () => this.#sdkSession.stopped,
+      onUntaken: (input) => this.#noteUntakenInput(input),
+    });
     this.#rescueMaxWorktrees = options.rescueMaxWorktrees;
     this.#readCgroupEventCountersFn =
       options.readCgroupEventCountersFn ?? (() => readCgroupEventCounters());
@@ -3042,7 +3073,7 @@ class RunnerSession {
       if (peer.provider !== 'codex') continue;
       this.#peerSeeds.set(peer.peerId, peer);
     }
-    if (message !== undefined) this.push(message, images, messageSynthetic);
+    if (message !== undefined) this.push(message, images, { synthetic: messageSynthetic === true });
     this.#open(sessionId);
   }
 
@@ -3094,13 +3125,16 @@ class RunnerSession {
 
   // 作業者の完了を契機に呼ばない: 同一の query ストリームで完了が現れるので、呼ぶと SDK の自己継続と二重にターンが回るため
   // `synthetic` は alteroid だけで組んだ1通のときだけ真（{@link AgentUserInput.synthetic}）。既定を偽にする: 依頼者の言葉を synthetic に数えると、auto mode の分類器がその依頼を利用者の発言として扱わなくなるため
-  push(text: string, images?: readonly AgentInputImage[], synthetic = false): void {
+  push(
+    text: string,
+    images?: readonly AgentInputImage[],
+    options: { synthetic?: boolean; watchUptake?: WatchUptake } = {},
+  ): void {
     if (this.#sdkSession.stopped) return;
-    this.#sdkSession.enqueueInput({
-      text,
-      ...(images === undefined || images.length === 0 ? {} : { images }),
-      ...(synthetic ? { synthetic: true } : {}),
-    });
+    const stamped = this.#inputReceipts.stamp(text, images, options.watchUptake);
+    this.#sdkSession.enqueueInput(
+      options.synthetic === true ? { ...stamped, synthetic: true } : stamped,
+    );
     this.#sdkSession.setStatus('running');
     this.#sdkSession.wakeInput();
     // 手が空いて CLI を畳んでいた担当は、ここで開き直す（背景処理の完了・peer の知らせもこの口を通る）
@@ -3325,6 +3359,7 @@ class RunnerSession {
     } = {},
   ): Promise<void> {
     this.#sdkSession.markStopped();
+    this.#inputReceipts.clear();
     // 預け終えるまでの間に届く背景 peer の止まりどころは、捨てずに預かる（下の `parked = true` で降ろす）
     const parking =
       options.keepPeers === true &&
@@ -3424,6 +3459,19 @@ class RunnerSession {
         `この器で担当 [${this.#id}] の peer（${event.provider}）が残高切れで断られた。Codex の原文: ${event.detail}。` +
         '人間が残高を足すまで peer は閉じる。30 分おきに1度開き直して試す（資格を置き直しても開き直す）。' +
         '人間に Codex のワークスペースへ残高を足すよう頼むこと',
+      notifyClone: true,
+    });
+  }
+
+  #noteUntakenInput(input: UntakenInput): void {
+    const minutes = Math.max(1, Math.round(this.#untakenInputNoticeMs / 60_000));
+    this.#emit({
+      type: 'note',
+      managerId: this.#id,
+      text:
+        `${input.deliveredAt.toISOString()} に担当へ渡した指示（抜粋: 「${input.excerpt}」）が、${minutes} 分たっても担当の会話に載っていない` +
+        '（CLI が本文を会話へ取り込んだ印が来ていない）。担当はこの指示を読んでいない恐れがある。' +
+        'manager_report で担当の様子を見て、読んでいなければ同じ本文を manager_send で送り直すこと（新しい委譲は立てない）。',
       notifyClone: true,
     });
   }
@@ -4421,6 +4469,7 @@ class RunnerSession {
       if (generation !== this.#sdkSession.generation) return;
       const next = this.#sdkSession.dequeueInput();
       if (next !== undefined) {
+        this.#inputReceipts.delivered(next);
         yield next;
         continue;
       }
@@ -4575,7 +4624,7 @@ class RunnerSession {
       ...(nudge ? [WORKER_LIMIT_REOPENED_NUDGE] : []),
       ...(owed.length === 0 ? [] : [owedWakeReopenedNudge(owed)]),
     ];
-    if (nudges.length > 0) this.push(nudges.join('\n\n'), undefined, true);
+    if (nudges.length > 0) this.push(nudges.join('\n\n'), undefined, { synthetic: true });
   }
 
   #markProgressed(): void {
@@ -4616,7 +4665,7 @@ class RunnerSession {
     },
     pushHandoff: (input) => {
       // 画像は引き継がない（今までも本文だけ）。印だけ持ち越す
-      this.push(handoffPrompt(input), undefined, input.synthetic);
+      this.push(handoffPrompt(input), undefined, { synthetic: input.synthetic === true });
     },
     openSession: () => {
       this.#open();
@@ -4679,6 +4728,11 @@ class RunnerSession {
       case 'text_delta':
       case 'tool_result':
         return;
+
+      case 'input_taken': {
+        this.#inputReceipts.taken(event.id);
+        return;
+      }
 
       case 'compaction':
         return;
@@ -5158,7 +5212,7 @@ class RunnerSession {
         '続けるなら peer_reply、確認待ちなら peer_approve で答えること。\n\n' +
         bodies.join('\n\n---\n\n'),
       undefined,
-      true,
+      { synthetic: true },
     );
   }
 
@@ -5175,7 +5229,7 @@ class RunnerSession {
         'alteroid が自動で送った知らせである（#1554）。作業者は打ち切られていて、' +
           `自分では再開しない。\n\n${body}`,
         undefined,
-        true,
+        { synthetic: true },
       );
       return;
     }
@@ -5185,7 +5239,7 @@ class RunnerSession {
         'alteroid が自動で送った知らせである。この背景処理を起こした作業者は既に終わっていて、' +
           `完了の知らせを受け取る者が居ない。\n\n${body}`,
         undefined,
-        true,
+        { synthetic: true },
       );
       return;
     }
@@ -5197,7 +5251,7 @@ class RunnerSession {
         '作業者が自分では再開しない。終わった作業者の分は、この背景処理を起こした作業者が既に終わっていて、' +
         `完了の知らせを受け取る者が居ない。\n\n${body}`,
       undefined,
-      true,
+      { synthetic: true },
     );
   }
 
@@ -5270,6 +5324,7 @@ class RunnerSession {
     options: { selfFenced?: true; systemError?: SystemErrorFacts } = {},
   ): Promise<void> {
     this.#sdkSession.markStopped();
+    this.#inputReceipts.clear();
     // 確認待ちの間に溜めた背景 peer の知らせは、下の `#settleAll` が捨てる前に閉じの集めへ移す（#6123）
     if (this.#peerBinding !== undefined) this.#holdPeerNotices(this.#peerBinding);
     // 量をここでも1行にまとめる: `stop()` は `#finish` を通らず、片方だけにすると存在は残るが量だけが失われ、落ちていることに気づく手がかりが出力に無いため
