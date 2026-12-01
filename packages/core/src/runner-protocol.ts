@@ -7,6 +7,7 @@ import { cgroupEventsDeltaSchema } from './cgroup-events.js';
 import type { ClassifierDenialOverLimit } from './classifier-denial-streak.js';
 import { CREDENTIAL_NAME_MAX_LENGTH } from './credentials.js';
 import { excerptLine } from './excerpt.js';
+import { isPidsUnderPressure } from './manager-auto-fold.js';
 import type { McpServers } from './mcp-servers.js';
 import type { RunnerPlugin as RunnerPluginPush } from './plugins.js';
 import { type RunnerRevisionReport } from './revision.js';
@@ -1870,7 +1871,7 @@ export interface RunnerRegistry {
 interface PlacementCandidate {
   readonly runnerId: string;
   /** 点数の前の段。小さい段が勝つ（`chooseByResources` の doc）。 */
-  readonly tier: 'healthy' | 'unreachable' | 'pids-saturated';
+  readonly tier: 'healthy' | 'pids-pressure' | 'unreachable' | 'pids-saturated';
   readonly score: number;
   readonly recentFailures: number;
   readonly managers?: number;
@@ -1886,7 +1887,12 @@ export interface PlacementDecision {
 
 /** 配置の判断を日誌の1行の文にする（#5113）。値は数と器の名前だけで、秘密を含まない。 */
 export function describePlacementDecision(decision: PlacementDecision): string {
-  const tierLabel = { healthy: '健全', unreachable: '聞けなかった', 'pids-saturated': 'pids 飽和' };
+  const tierLabel = {
+    healthy: '健全',
+    'pids-pressure': 'pids 逼迫',
+    unreachable: '聞けなかった',
+    'pids-saturated': 'pids 飽和',
+  };
   const parts = decision.candidates.map(
     (c) =>
       `${c.runnerId}（${tierLabel[c.tier]}・点数 ${c.score.toPrecision(3)}` +
@@ -2530,7 +2536,14 @@ class Registry implements RunnerRegistry {
         const resources = report?.resources;
         scored.push({
           runnerId: client.runnerId,
-          tier: tier === 2 ? 'pids-saturated' : tier === 1 ? 'unreachable' : 'healthy',
+          tier:
+            tier === 3
+              ? 'pids-saturated'
+              : tier === 2
+                ? 'unreachable'
+                : tier === 1
+                  ? 'pids-pressure'
+                  : 'healthy',
           score,
           recentFailures: failures,
           ...(resources?.managers === undefined ? {} : { managers: resources.managers }),
@@ -3086,7 +3099,10 @@ function withDeadline<T>(
  *
  * **0点でも返る。** 資源を見るのは「どこに置くか」を決めるためで、「置けるか」を決めるためではない（north_star 禁止2）。
  *
- * 点数の前に「段」で分ける: 0 = 健全、1 = 聞けなかった（`unreachable`）、2 = pids 飽和。小さい段が前で、全台が同じ段なら点数で選ぶ（断らない）。
+ * 点数の前に「段」で分ける: 0 = 健全、1 = pids 逼迫（`isPidsUnderPressure`。飽和・聞けなかった器は含まない）、2 = 聞けなかった（`unreachable`）、3 = pids 飽和。
+ * 小さい段が前で、全台が同じ段なら点数で選ぶ（断らない）。pids を報告しない器は逼迫にしない（材料が無いことを逼迫と読まない）。
+ * 逼迫を「聞けなかった」より前に置く: 値が読めていて余りが少ない器のほうが、期限切れで状態の分からない器より置いてよい。
+ * 逼迫を段にした理由: 点数の掛け算だけでは、メモリと CPU と委譲の本数次第で 80% 超えの器が勝ち、置いた直後に上限に当たって担当の CLI が落ちるため。
  * 「聞けなかった」を平均で埋めない: 期限切れの器は定義上いま最も混んでいる器で、平均で埋めると見えている器の写しになり、
  * 報告者が1台だけの艦隊では `scoresTie` で同点になって登録順の先（聞けなかった器）が勝つ。段は順序であって重みではなく、記憶を持たない（sticky にしない）。
  */
@@ -3139,7 +3155,10 @@ function chooseByResources(
   let bestTier = Infinity;
   for (const report of reports) {
     const unreachable = report.unreachable ?? false;
-    const tier = report.pidsSaturated === true ? 2 : unreachable ? 1 : 0;
+    const pressured =
+      report.resources?.pids !== undefined && isPidsUnderPressure(report.resources.pids);
+    const tier =
+      report.pidsSaturated === true ? 3 : unreachable ? 2 : pressured ? 1 : 0;
     const room = report.resources?.memory ? memoryRoomOf(report.resources.memory) : meanRoom;
     const pidsRoom = report.resources?.pids ? pidsRoomOf(report.resources.pids) : meanPidsRoom;
     const roomTimesPids =
