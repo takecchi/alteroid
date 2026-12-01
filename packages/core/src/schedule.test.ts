@@ -1723,16 +1723,14 @@ describe('memoryTidyEntry — 記憶の棚卸しの刻み', () => {
 describe('selfInitiativeEntry の説明文 — web の予定の画面とホームにそのまま出る', () => {
   const { description } = selfInitiativeEntry({ everyMinutes: 60 });
 
-  it('生の値は web の待ち行列の画面と同じ併記で残す（CLI・クローンの語と結べる）', () => {
-    expect(description).toContain('順番待ち（queued）');
-    expect(description).toContain('判断待ち（needs_decision）');
-    expect(description).not.toContain('queued / needs_decision');
-  });
-
-  it('内部の語（発意 tick）を使わず、24時間の条件は言う', () => {
+  // 2026-12-01: 待ち行列の状態で間引く門（#5469 P6a）を外した（オーナーの依頼）。以前は「動ける仕事（queued・needs_decision）があるときと直近24時間に一度も回していないときだけ」と言い、その条件を固定していた
+  it('内部の語（発意 tick）を使わず、間隔ごとに毎回回すことを言う', () => {
     expect(description).not.toContain('tick');
     expect(description).not.toContain('発意');
-    expect(description).toContain('直近24時間に一度も回していない');
+    expect(description).toContain('60 分ごとに毎回');
+    expect(description).toContain('返事待ちばかりのときも回す');
+    expect(description).not.toContain('24時間');
+    expect(description).not.toContain('ときだけ');
   });
 });
 

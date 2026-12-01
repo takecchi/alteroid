@@ -544,10 +544,10 @@ export function selfInitiativeEntry(options: { everyMinutes: number }): Schedule
 
   return {
     kind: SELF_INITIATIVE_KIND,
-    // この文は web の予定の画面・ホームの「次の自動実行」・CLI の予定の一覧にそのまま出る。生の値（queued / needs_decision）は web の待ち行列の画面と同じ併記で残す: CLI・クローンの語と結べなくなるため
+    // この文は web の予定の画面・ホームの「次の自動実行」・CLI の予定の一覧にそのまま出る
     description:
-      `${Math.max(1, Math.floor(everyMinutes))} 分ごとに確かめ、動ける仕事（待ち行列の順番待ち（queued）・判断待ち（needs_decision）の行）があるときと、` +
-      '直近24時間に一度も回していないときだけ、記憶にある目的から次にやることを決める（手で起こした回は常に回す）',
+      `${Math.max(1, Math.floor(everyMinutes))} 分ごとに毎回、記憶にある目的と待ち行列から次にやることを決める` +
+      '（動ける仕事が無く、返事待ちばかりのときも回す）',
     nextAt(after) {
       return new Date(after.getTime() + interval);
     },
