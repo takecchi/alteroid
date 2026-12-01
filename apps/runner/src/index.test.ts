@@ -12,6 +12,8 @@ import {
   childUserOf,
   DONE_TREE_REAP_AFTER_MINUTES_ENV_KEY,
   doneTreeReapAfterMsOf,
+  IDLE_CLI_RELEASE_AFTER_MINUTES_ENV_KEY,
+  idleCliReleaseAfterMsOf,
   listenPlanOf,
   RECLAIM_ENV_KEY,
   reclaimScanOf,
@@ -239,6 +241,31 @@ describe('doneTreeReapAfterMsOf（終わって久しい done の担当の木を�
     '正の整数でも off でもない値（%s）は黙って既定へ倒さず落とす',
     (value) => {
       expect(() => doneTreeReapAfterMsOf({ [key]: value })).toThrow(/知らない値/);
+    },
+  );
+});
+
+describe('idleCliReleaseAfterMsOf（done のまま手が空いた担当の CLI を畳むまでの期限）', () => {
+  const key = IDLE_CLI_RELEASE_AFTER_MINUTES_ENV_KEY;
+
+  it('置かない・空文字は既定の30分', () => {
+    expect(idleCliReleaseAfterMsOf({})).toBe(30 * 60_000);
+    expect(idleCliReleaseAfterMsOf({ [key]: '' })).toBe(30 * 60_000);
+  });
+
+  it('off は無効（undefined）', () => {
+    expect(idleCliReleaseAfterMsOf({ [key]: 'off' })).toBeUndefined();
+  });
+
+  it('正の整数は分として ms に直す', () => {
+    expect(idleCliReleaseAfterMsOf({ [key]: '1' })).toBe(60_000);
+    expect(idleCliReleaseAfterMsOf({ [key]: '120' })).toBe(120 * 60_000);
+  });
+
+  it.each(['0', '-5', '1.5', '30m', 'Off', 'abc', '1 0', '1e3', '99999999999999999999'])(
+    '正の整数でも off でもない値（%s）は黙って既定へ倒さず落とす',
+    (value) => {
+      expect(() => idleCliReleaseAfterMsOf({ [key]: value })).toThrow(/知らない値/);
     },
   );
 });

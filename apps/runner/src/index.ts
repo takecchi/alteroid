@@ -351,6 +351,28 @@ export function doneTreeReapAfterMsOf(env: NodeJS.ProcessEnv): number | undefine
   return minutes * 60_000;
 }
 
+export const IDLE_CLI_RELEASE_AFTER_MINUTES_ENV_KEY = 'ALTEROID_RUNNER_IDLE_CLI_RELEASE_AFTER_MINUTES';
+
+// 30分: 続けて話しかけられる間は CLI を畳んで開き直す往復を作らず、手が空いた担当が何時間も器の pids を占めない長さ
+const DEFAULT_IDLE_CLI_RELEASE_AFTER_MINUTES = 30;
+
+// done のまま手が空いた担当の CLI を畳むまでの期限（ms。`RunnerSession#releaseCliIfIdle`）。`off`（`undefined`）は畳まない旧来の挙動。
+// 知らない値は既定へ倒さず落とす: `doneTreeReapAfterMsOf` と同じ理由
+export function idleCliReleaseAfterMsOf(env: NodeJS.ProcessEnv): number | undefined {
+  const raw = placedEnvValue(env, IDLE_CLI_RELEASE_AFTER_MINUTES_ENV_KEY);
+  if (raw === null) return DEFAULT_IDLE_CLI_RELEASE_AFTER_MINUTES * 60_000;
+  if (raw === 'off') return undefined;
+  const minutes = Number(raw);
+  if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(minutes)) {
+    throw new Error(
+      `${IDLE_CLI_RELEASE_AFTER_MINUTES_ENV_KEY} に知らない値が置かれている: ${JSON.stringify(raw)}` +
+        '（この版が受け付けるのは正の整数（分）と off だけである。' +
+        '黙って既定へ倒れると「置いた」と「効いている」が食い違ったまま残る）',
+    );
+  }
+  return minutes * 60_000;
+}
+
 // 委譲の CLI の引き取り手（`tini -s`）を PATH から探す（#4494）。子の UID へ降ろさない構成では使わない: 委譲を自前で起こす経路（`spawnProcess`）がそもそも無いため。
 // 見つからなければ `undefined`（CLI を直に起こす）。起動ログに出すので黙っては倒れない。
 export function delegationSubreaperOf(
@@ -450,6 +472,7 @@ export async function main(): Promise<void> {
   const delegationSubreaper = delegationSubreaperOf(process.env, childUser);
   // 起動時に読む: 不正な値は走り出してから気づかせず、ここで落とす
   const doneTreeReapAfterMs = doneTreeReapAfterMsOf(process.env);
+  const idleCliReleaseAfterMs = idleCliReleaseAfterMsOf(process.env);
   const outbox = new Outbox();
   const host = createRunnerHost({
     runnerId,
@@ -481,6 +504,7 @@ export async function main(): Promise<void> {
     sweepMcpConfigOnStart: true,
     ...(delegationSubreaper === undefined ? {} : { delegationSubreaper }),
     ...(doneTreeReapAfterMs === undefined ? {} : { doneTreeReapAfterMs }),
+    ...(idleCliReleaseAfterMs === undefined ? {} : { idleCliReleaseAfterMs }),
     // 器の pids が上限に近いとき、走っている担当に知らせる（runner-pids-pressure.ts）。cgroup が読めない器では `undefined` で、何も添えない
     readPidsFn: async () => (await readExecutionResources()).pids,
   });

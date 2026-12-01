@@ -65,7 +65,16 @@ export class RunnerSdkSession {
     return this.#status;
   }
 
+  // `done` に入った時刻。`done` のまま書き直しても動かさない: 手が空いてからの長さ（`RunnerSession#releaseCliIfIdle`）を測るため
+  #doneSince: number | undefined;
+
+  get doneSince(): number | undefined {
+    return this.#doneSince;
+  }
+
   setStatus(status: JobStatus): void {
+    if (status !== 'done') this.#doneSince = undefined;
+    else if (this.#status !== 'done' || this.#doneSince === undefined) this.#doneSince = Date.now();
     this.#status = status;
   }
 
@@ -172,6 +181,19 @@ export class RunnerSdkSession {
   takeEndedForTokenRotation(): boolean {
     const ended = this.#endedInputForTokenRotation;
     this.#endedInputForTokenRotation = false;
+    return ended;
+  }
+
+  /** `#endedInputForTokenRotation` と同じ役割の、手が空いた CLI を畳んだ回の印。開き直しは次の入力まで遅らせるので印を分ける。 */
+  #endedInputForIdleRelease = false;
+
+  markEndedForIdleRelease(): void {
+    this.#endedInputForIdleRelease = true;
+  }
+
+  takeEndedForIdleRelease(): boolean {
+    const ended = this.#endedInputForIdleRelease;
+    this.#endedInputForIdleRelease = false;
     return ended;
   }
 
