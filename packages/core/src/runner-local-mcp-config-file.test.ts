@@ -158,11 +158,11 @@ describe('childUser の無い runner: MCP の資格は argv ではなく 0600 �
 });
 
 describe('childUser の有る runner: ファイルへ逃がさない（#5181 の spawnProcess の差し替えのまま）', () => {
-  it('extraArgs が付かず、spawnClaudeCodeProcess が渡る', async () => {
+  it('extraArgs に mcp-config が付かず、spawnClaudeCodeProcess が渡る', async () => {
     const { host, sessions } = startHost(true);
     await host.start({ managerId: 'mgr-1', request: 'やって', cwd: '/work' });
     const options = sessions.options[0] as Options;
-    expect(options.extraArgs).toBeUndefined();
+    expect(options.extraArgs).toEqual({ 'replay-user-messages': null });
     expect(options.spawnClaudeCodeProcess).toBeTypeOf('function');
     expect(JSON.stringify(options.mcpServers)).toContain(HUMAN_ENV_VALUE);
   });

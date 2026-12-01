@@ -53,7 +53,11 @@ describe('buildManagerSessionOptions: mcpConfigPath', () => {
       managerRequest({ own: real, a: stdio, b: http }, '/run/mcp-config.json'),
     );
     expect(Object.keys(options.mcpServers ?? {})).toEqual(['own']);
-    expect(options.extraArgs).toEqual({ 'mcp-config': '/run/mcp-config.json' });
+    // replay-user-messages（受領の印）と同居する: 片方が上書きで消えると、資格が argv に載るか受領の見張りが黙って死ぬ
+    expect(options.extraArgs).toEqual({
+      'mcp-config': '/run/mcp-config.json',
+      'replay-user-messages': null,
+    });
   });
 
   it('インプロセスが無ければ mcpServers の欄ごと省く', () => {
@@ -61,13 +65,16 @@ describe('buildManagerSessionOptions: mcpConfigPath', () => {
       managerRequest({ a: stdio }, '/run/mcp-config.json'),
     );
     expect('mcpServers' in options).toBe(false);
-    expect(options.extraArgs).toEqual({ 'mcp-config': '/run/mcp-config.json' });
+    expect(options.extraArgs).toEqual({
+      'mcp-config': '/run/mcp-config.json',
+      'replay-user-messages': null,
+    });
   });
 
-  it('無ければ今までどおり mcpServers に全部載り、extraArgs は付かない', () => {
+  it('無ければ今までどおり mcpServers に全部載り、extraArgs に mcp-config は付かない', () => {
     const options = buildManagerSessionOptions(managerRequest({ a: stdio }, undefined));
     expect(Object.keys(options.mcpServers ?? {})).toEqual(['a']);
-    expect(options.extraArgs).toBeUndefined();
+    expect(options.extraArgs).toEqual({ 'replay-user-messages': null });
   });
 });
 

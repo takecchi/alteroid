@@ -591,6 +591,81 @@ describe('foldClaudeMessage — rate_limit_event / stream_event / user', () => {
       ),
     ).toEqual([]);
   });
+
+  it('replay の echo（isReplay と uuid）は、会話に載った合図 input_taken になる', () => {
+    expect(
+      only(
+        sdk({
+          type: 'user',
+          isReplay: true,
+          uuid: 'u-1',
+          message: { content: [{ type: 'text', text: 'やって' }] },
+        }),
+      ),
+    ).toEqual({ type: 'input_taken', id: 'u-1' });
+  });
+
+  it('isReplay の無い user の echo や、uuid の読めない replay は input_taken にしない', () => {
+    const body = { content: [{ type: 'text', text: 'やって' }] };
+    expect(foldClaudeMessage(sdk({ type: 'user', uuid: 'u-1', message: body }))).toEqual([]);
+    expect(foldClaudeMessage(sdk({ type: 'user', isReplay: true, message: body }))).toEqual([]);
+    expect(
+      foldClaudeMessage(sdk({ type: 'user', isReplay: true, uuid: '', message: body })),
+    ).toEqual([]);
+  });
+
+  it('isReplay の無い tool_result は今までどおり tool_result になる', () => {
+    expect(
+      only(
+        sdk({
+          type: 'user',
+          uuid: 'u-2',
+          message: { content: [{ type: 'tool_result', tool_use_id: 't-1', content: 'ok' }] },
+        }),
+      ),
+    ).toEqual({ type: 'tool_result', toolUseIds: ['t-1'] });
+  });
+});
+
+describe('replay-user-messages は担当の CLI にだけ渡る', () => {
+  it('担当の options は replay-user-messages を載せ、クローンの options は載せない', () => {
+    const manager = buildManagerSessionOptions({
+      model: 'opus',
+      permissionMode: DEFAULT_PERMISSION_MODE,
+      systemPromptAppend: '追記',
+      workerAgentName: WORKER_AGENT_NAME,
+      workerPrompt: '作業者のプロンプト',
+      workerModel: 'sonnet',
+      cwd: '/work',
+      env: {},
+      sessionStore: undefined as never,
+      canUseTool: undefined as never,
+      onPostToolUse: () => ({ kind: 'continue' as const }),
+      onPostToolUseFailure: () => {},
+      onPreCompact: () => {},
+      onSubagentStop: () => ({ kind: 'continue' as const }),
+      onStop: () => {},
+      onPreToolUse: () => ({ kind: 'continue' as const }),
+      onPermissionDenied: async () => ({ kind: 'no-retry' as const }),
+      managerAutoMemoryEnabled: false,
+    });
+    expect(manager.extraArgs).toEqual({ 'replay-user-messages': null });
+
+    const clone = buildCloneSessionOptions({
+      model: 'fable',
+      permissionMode: DEFAULT_PERMISSION_MODE,
+      mcpServer,
+      systemPrompt: 'システムプロンプト',
+      env: {},
+      resume: null,
+      onPreCompact: () => {},
+      onPostToolUse: () => {},
+      onPostToolUseFailure: () => {},
+      onPreToolUse: () => ({ kind: 'continue' }),
+      onSubagentStop: () => {},
+    });
+    expect(clone.extraArgs).toBeUndefined();
+  });
 });
 
 describe('foldClaudeMessage — assistant', () => {
@@ -2955,6 +3030,9 @@ describe('返す options の全体（キーと値・キーの順）を固定す�
           "project",
           "local"
         ],
+        "extraArgs": {
+          "replay-user-messages": null
+        },
         "skills": "all",
         "env": {
           "CLAUDE_CODE_NO_MODEL_FALLBACK": "1",

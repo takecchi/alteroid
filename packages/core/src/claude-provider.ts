@@ -869,7 +869,11 @@ export function foldClaudeMessage(message: SDKMessage): AgentEvent[] {
     case 'user': {
       // `--replay-user-messages` の echo（担当だけが付ける）。会話へ載った時点で出るので、tool_result の判定より先に見る
       const uuid = (message as { uuid?: unknown }).uuid;
-      if ((message as { isReplay?: unknown }).isReplay === true && typeof uuid === 'string' && uuid !== '') {
+      if (
+        (message as { isReplay?: unknown }).isReplay === true &&
+        typeof uuid === 'string' &&
+        uuid !== ''
+      ) {
         return [{ type: 'input_taken', id: uuid }];
       }
       const results = contentBlocksRaw((message as { message?: unknown }).message).filter(

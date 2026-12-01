@@ -37,3 +37,28 @@ describe('toSdkInput の isSynthetic', () => {
     expect(message).toMatchObject({ isSynthetic: true });
   });
 });
+
+describe('toSdkInput: 入力の id', () => {
+  it('id が在れば uuid として付く（echo の照合の鍵になる）', async () => {
+    const [message] = await collect({ text: 'やって', id: '11111111-1111-4111-8111-111111111111' });
+    expect(message?.uuid).toBe('11111111-1111-4111-8111-111111111111');
+  });
+
+  it('id が無ければ uuid の欄ごと付けない', async () => {
+    const [message] = await collect({ text: 'やって' });
+    expect(message).toBeDefined();
+    expect('uuid' in message!).toBe(false);
+  });
+
+  it('synthetic と id は同居する', async () => {
+    const [message] = await collect({
+      text: '合図',
+      synthetic: true,
+      id: '22222222-2222-4222-8222-222222222222',
+    });
+    expect(message).toMatchObject({
+      isSynthetic: true,
+      uuid: '22222222-2222-4222-8222-222222222222',
+    });
+  });
+});
