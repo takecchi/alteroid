@@ -30,8 +30,6 @@ import {
   foldClaudeMessage,
   SUBAGENT_STOP_HOOK_TIMEOUT_SECONDS,
   withCliSessionEnv,
-  withCloneAutoCompactWindow,
-  withManagerAutoCompactWindow,
   withManagerWorkerCacheTtl,
 } from './claude-provider.js';
 import { CLONE_COMPACTION_INSTRUCTIONS } from './clone-compaction-instructions.js';
@@ -2314,10 +2312,6 @@ describe('モデルを黙って古い版へ降ろさせない env（withNoModelF
       PATH: '/bin',
       CLAUDE_CODE_NO_MODEL_FALLBACK: '1',
       CLAUDE_CODE_DISABLE_TERMINAL_TITLE: '1',
-      // 自動要約の窓の既定はクローン本体とマネージャーに入る（下の「自動の要約の窓」）
-      ...(build === cloneOptions || build === managerOptions
-        ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '350k' }
-        : {}),
       // 作業者のキャッシュの寿命はマネージャーだけに入る（下の「作業者のキャッシュの寿命」）
       ...(build === managerOptions ? { CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL: '1h' } : {}),
     });
@@ -2421,79 +2415,35 @@ describe('モデルを黙って古い版へ降ろさせない env（withNoModelF
       },
     );
 
-    it('クローン本体: env に窓が無ければ既定の 350k を渡す（settings には載せない）', () => {
-      const options = cloneOptions({ PATH: '/bin' });
-      expect(options.env).toMatchObject({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: '350k' });
+    // 元の名前は「クローン本体: env に窓が無ければ既定の 350k を渡す」「マネージャー: …350k を渡す」「窓が空なら既定を渡す」。
+    // 費用を理由に窓を絞る既定は外した（オーナー方針 2026-12-01）ので、期待を「env に名前が現れない」へ反転した。
+    it.each(builders)('%s: env に窓が無ければ足さない（SDK の既定のまま）', (_, build) => {
+      const options = build({ PATH: '/bin' });
+      expect(options.env).not.toHaveProperty('CLAUDE_CODE_AUTO_COMPACT_WINDOW');
       expect(options.settings).not.toHaveProperty('autoCompactWindow');
     });
 
     it.each([['500k'], ['auto'], ['1000000']])(
-      'クローン本体: env に窓が %s と置かれていれば、既定で上書きせずそのまま渡す',
+      'env に窓が %s と置かれていれば、3つの層すべてでそのまま渡す',
       (value) => {
-        const options = cloneOptions({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: value });
+        for (const [, build] of builders) {
+          const options = build({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: value });
+          expect(options.env).toMatchObject({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: value });
+        }
+      },
+    );
+
+    it.each([[''], ['  ']])('窓が空（%j）なら、足しも消しもせずそのまま渡す', (value) => {
+      for (const [, build] of builders) {
+        const options = build({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: value });
         expect(options.env).toMatchObject({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: value });
-      },
-    );
-
-    it.each([[''], ['  ']])(
-      'クローン本体: 窓が空（%j）なら置いていないと読み、既定を渡す',
-      (value) => {
-        const options = cloneOptions({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: value });
-        expect(options.env).toMatchObject({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: '350k' });
-      },
-    );
-
-    it('withCloneAutoCompactWindow は渡された env を書き換えない', () => {
-      const env: NodeJS.ProcessEnv = { PATH: '/bin' };
-      withCloneAutoCompactWindow(env);
-      expect(env).toEqual({ PATH: '/bin' });
+      }
     });
 
-    it('マネージャー: env に窓が無ければ既定の 350k を渡す（settings には載せない）', () => {
-      const options = managerOptions({ PATH: '/bin' });
-      expect(options.env).toMatchObject({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: '350k' });
-      expect(options.settings).not.toHaveProperty('autoCompactWindow');
-    });
-
-    it.each([['500k'], ['auto'], ['1000000']])(
-      'マネージャー: env に窓が %s と置かれていれば、既定で上書きせずそのまま渡す',
-      (value) => {
-        const options = managerOptions({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: value });
-        expect(options.env).toMatchObject({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: value });
-      },
-    );
-
-    it.each([[''], ['  ']])(
-      'マネージャー: 窓が空（%j）なら置いていないと読み、既定を渡す',
-      (value) => {
-        const options = managerOptions({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: value });
-        expect(options.env).toMatchObject({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: '350k' });
-      },
-    );
-
-    it('withManagerAutoCompactWindow は渡された env を書き換えない', () => {
-      const env: NodeJS.ProcessEnv = { PATH: '/bin' };
-      withManagerAutoCompactWindow(env);
-      expect(env).toEqual({ PATH: '/bin' });
-    });
-
-    it('マネージャーでも作業者のキャッシュの寿命の既定は引き続き入る', () => {
-      expect(managerOptions({ PATH: '/bin' }).env).toMatchObject({
-        CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL: '1h',
-        CLAUDE_CODE_AUTO_COMPACT_WINDOW: '350k',
-      });
-    });
-
-    // 元の名前は「マネージャーと蒸留には既定を入れない（効果と代償を見てから決める）」。
-    // 2026-11-24 JST の実測（teto・mgr-7d563c49）で効果と代償を見たので、マネージャーの期待だけ反転した。蒸留は入れないまま。
-    it('マネージャーには既定を入れ、蒸留には入れない（実測で効果と代償を見て、マネージャーだけ反転）', () => {
-      expect(managerOptions({ PATH: '/bin' }).env).toHaveProperty(
-        'CLAUDE_CODE_AUTO_COMPACT_WINDOW',
-        '350k',
-      );
-      expect(distillOptions({ PATH: '/bin' }).env).not.toHaveProperty(
-        'CLAUDE_CODE_AUTO_COMPACT_WINDOW',
-      );
+    it('マネージャーは作業者のキャッシュの寿命の既定だけを足し、窓は足さない', () => {
+      const env = managerOptions({ PATH: '/bin' }).env;
+      expect(env).toMatchObject({ CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL: '1h' });
+      expect(env).not.toHaveProperty('CLAUDE_CODE_AUTO_COMPACT_WINDOW');
     });
 
     it('帰属を消す settings は残る', () => {
@@ -2728,8 +2678,7 @@ describe('返す options の全体（キーと値・キーの順）を固定す�
         "skills": "all",
         "env": {
           "CLAUDE_CODE_NO_MODEL_FALLBACK": "1",
-          "CLAUDE_CODE_DISABLE_TERMINAL_TITLE": "1",
-          "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "350k"
+          "CLAUDE_CODE_DISABLE_TERMINAL_TITLE": "1"
         },
         "includePartialMessages": true,
         "cwd": "/work",
@@ -2957,8 +2906,7 @@ describe('返す options の全体（キーと値・キーの順）を固定す�
         "env": {
           "CLAUDE_CODE_NO_MODEL_FALLBACK": "1",
           "CLAUDE_CODE_DISABLE_TERMINAL_TITLE": "1",
-          "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL": "1h",
-          "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "350k"
+          "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL": "1h"
         },
         "sessionStore": {},
         "settings": {
