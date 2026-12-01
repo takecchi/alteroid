@@ -29,6 +29,7 @@ export const READING = {
   runnerVanished: '宛先の消えた委譲',
   silentTurn: '黙っている委譲',
   detachedProcesses: '切り離したプロセスが残る委譲',
+  backgroundWhileDone: '背景処理を残した done の委譲',
   queue: '待ち行列',
   intake: '取り込み',
   report: '報告',
@@ -121,12 +122,20 @@ export const DETACHED_PROCESSES_READING =
   '`manager_report <managerId>` で最後の報告を確かめ、続きを約束したまま止まっているなら `manager_send` で促すこと。' +
   '本数を数えられない構成・古い runner の委譲は数えない（0 本とは読まない）。絞りでは切り出せない（`status` の値ではない）。';
 
+/** done のまま背景処理を残している委譲の断りのうち、数えているものと打つ手（#6887）。 */
+export const BACKGROUND_WHILE_DONE_READING =
+  '`done` の委譲のうち、背景処理の完了待ち（「背景処理待ち」の区分）に入っていないのに、runner がその担当の背景処理（`run_in_background` の Bash・背景の作業者・peer のターン）を1本以上観測しているものを数えている（10秒ごとの観測を読むので少し古いことがある）。' +
+  '担当の待ちに数えていない背景処理（親の作業者が先に終わった子など）は、終わっても担当を起こすとは限らない——「済んだら続きを進める」と報告して閉じた担当は、そのまま止まっていることがある。開発用サーバーのように担当が意図して残したものとは見分けられない。' +
+  'デーモンは起こし直しも停止もしない——`manager_list` の各行に付く注記（⚠ 背景処理を残している）で委譲を名指しし、`manager_report <managerId>` で最後の報告を確かめ、続きを約束したまま止まっているなら `manager_send` で促すこと。' +
+  '60分以上動きが無ければ「黙っている」の側にも数える。' +
+  '本数を観測できない委譲は数えない（0 本とは読まない）。絞りでは切り出せない（`status` の値ではない）。';
+
 /** 黙っている委譲の断りのうち、数えているものと打つ手（#6883）。 */
 export const SILENT_TURN_READING =
-  '担当の手番（`running`、または背景処理の完了待ちで閉じた `done`）のまま、' +
+  '担当の手番（`running`、背景処理の完了待ちで閉じた `done`、または背景処理か切り離したプロセスを残したまま閉じた `done`）のまま、' +
   '報告も動き（担当と作業者の道具の出来事・ターンの始まり）も長く無い委譲（長さは「いまの全体」の行が名乗る）を、止まり方を問わず数えている' +
   '（担当の固まり・器だけの消失・知らせの欠落・器の入れ替えのどれでも立つ）。' +
-  '返事待ち・ただの `done`（報告して手が空いた）は、あなたの手番なので数えない。' +
+  '返事待ち・走りかけの処理を残していないただの `done`（報告して手が空いた）は、あなたの手番なので数えない。' +
   'デーモンを起こし直した直後は、見始めた時刻から数え直す（それより前の動きは分からない）。' +
   'デーモンは起こし直しも停止もしない——打つ手は止まり方で変わるので、' +
   '`manager_list` の各行に付く注記（⚠ 黙っている）で委譲を名指しし、`manager_report <managerId>` で確かめてから決めること。' +
@@ -252,6 +261,11 @@ export const TURN_READING_ENTRIES: readonly { name: ReadingName; where: string; 
     name: READING.detachedProcesses,
     where: '「いまの全体」の、done のまま切り離したプロセスを残している委譲の断り',
     text: DETACHED_PROCESSES_READING,
+  },
+  {
+    name: READING.backgroundWhileDone,
+    where: '「いまの全体」の、done のまま背景処理を残している委譲の断り',
+    text: BACKGROUND_WHILE_DONE_READING,
   },
   {
     name: READING.queue,

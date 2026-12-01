@@ -3278,6 +3278,11 @@ class Pool implements ManagerPool {
     },
   ): ManagerSummary {
     const job = record.job;
+    // 本数が分からない（`undefined`）は走りかけ無しと読む: 取れない軸に印を作らないため
+    const liveWorkOf = (field: 'sessionBackgroundTasks' | 'sessionDetachedProcesses') =>
+      (this.#observedSessionField(field, job.runnerId, job.id) ?? 0) >= 1;
+    const doneWithLiveWork =
+      liveWorkOf('sessionBackgroundTasks') || liveWorkOf('sessionDetachedProcesses');
     return summaryOf(record, {
       live: isLive(record, view.silent),
       runnerLostSince: lostSinceOf(record, view.silent),
@@ -3296,7 +3301,7 @@ class Pool implements ManagerPool {
       silentTurn:
         view.silentTurnNowMs === undefined || this.#observingSinceMs === undefined
           ? undefined
-          : silentTurnOf(record, view.silentTurnNowMs, this.#observingSinceMs),
+          : silentTurnOf(record, view.silentTurnNowMs, this.#observingSinceMs, doneWithLiveWork),
     });
   }
 

@@ -9,6 +9,7 @@ import {
 import { formatDurationMinutes, formatMinutesAgo } from './format-elapsed.js';
 import type { InboxBacklogBreakdown } from './inbox-backlog.js';
 import type { ManagerSummary } from './manager.js';
+import { backgroundTasksWhileDoneOf } from './manager-background-while-done.js';
 import { detachedProcessesWhileDoneOf } from './manager-detached-processes.js';
 import { MANAGER_SILENT_TURN_MS } from './manager-silent-turn.js';
 import type { RunnerLiveness } from './runner-protocol.js';
@@ -95,7 +96,15 @@ const DETACHED_PROCESSES_NOTICE =
   '⟹ **この本数のぶん、「手が空いている」は「仕事を終えて空いた」を意味しない。** ' +
   readingRef(READING.detachedProcesses);
 
-// 横断する軸（reachable / lastTurnFailed* / usageStopped* / runnerVanished / silentTurn / detachedProcesses）を6つの区分と足し合わせない: status と独立に立ち、走行中にも返事待ちにも重なりうるため。
+// done のまま、背景処理の完了待ちに入らずに背景処理を残している軸（#6887）。区分にしない: 「手が空いている」に座り、外すと「置けない」と読まれるため
+const BACKGROUND_WHILE_DONE_LABEL = 'done のまま、背景処理の完了待ちに入らずに背景処理を残している';
+
+const BACKGROUND_WHILE_DONE_NOTICE =
+  `**${BACKGROUND_WHILE_DONE_LABEL}委譲は、区分の中では見分けが付かない。** ` +
+  '⟹ **この本数のぶん、「手が空いている」は「仕事を終えて空いた」を意味しない。** ' +
+  readingRef(READING.backgroundWhileDone);
+
+// 横断する軸（reachable / lastTurnFailed* / usageStopped* / runnerVanished / silentTurn / detachedProcesses / backgroundWhileDone）を6つの区分と足し合わせない: status と独立に立ち、走行中にも返事待ちにも重なりうるため。
 // lost を other に入れない: 毎ターン載る節で other に潰れて、どの面からも本数が読めなかったため。
 // lastTurnFailed / usageStopped を区分にしない: done のまま座るのは仕様で、idle から外すと「置けない」と読まれるため。
 // lastUnreported / lastSystemError を lastTurnFailed に畳まない: 別の軸で、畳むと本数と ⚠ 行がまた食い違うため。
@@ -119,6 +128,8 @@ interface ManagerSituationCounts {
   readonly silentTurn: number;
   // detachedProcesses に idle 側の部分集合を作らない: 背景処理待ちの done にも立ち、idle だけに割ると片方が落ちるため
   readonly detachedProcesses: number;
+  // backgroundWhileDone に idle 側の部分集合を作らない: 区分の外の done に座るが、上の区分とは足し合わせない軸として並べるため
+  readonly backgroundWhileDone: number;
 }
 
 // 背景処理待ちを status より先に見る: case 'report' は status を awaitingBackground の分岐より前に書くので握り潰された回の status は done へ潰れており、先に status を見ると idle へ吸い込まれて問いが消えるため。
@@ -138,6 +149,7 @@ export function countManagerSituation(managers: readonly ManagerSummary[]): Mana
   let runnerVanished = 0;
   let silentTurn = 0;
   let detachedProcesses = 0;
+  let backgroundWhileDone = 0;
   for (const manager of managers) {
     if (manager.live) reachable += 1;
     // 区分の分岐より前に数える: 横断する軸を else if の鎖に混ぜると、どの区分に入ったかでこの軸が落ちるため
@@ -146,6 +158,7 @@ export function countManagerSituation(managers: readonly ManagerSummary[]): Mana
     if (manager.runnerVanished !== undefined) runnerVanished += 1;
     if (manager.silentTurn !== undefined) silentTurn += 1;
     if (detachedProcessesWhileDoneOf(manager) !== undefined) detachedProcesses += 1;
+    if (backgroundTasksWhileDoneOf(manager) !== undefined) backgroundWhileDone += 1;
     if (manager.awaitingBackground !== undefined) awaitingBackground += 1;
     else if (manager.status === 'running') running += 1;
     else if (manager.status === 'waiting_human') waitingHuman += 1;
@@ -173,6 +186,7 @@ export function countManagerSituation(managers: readonly ManagerSummary[]): Mana
     runnerVanished,
     silentTurn,
     detachedProcesses,
+    backgroundWhileDone,
   };
 }
 
@@ -495,6 +509,10 @@ export function describeSituationParts(input: SituationInput): SituationPart[] {
       ? ''
       : `${DETACHED_PROCESSES_LABEL}のは ${counts.detachedProcesses} 本` +
         '（status が done の委譲の内側。上の区分とは足し合わせない）。') +
+    (counts.backgroundWhileDone === 0
+      ? ''
+      : `${BACKGROUND_WHILE_DONE_LABEL}のは ${counts.backgroundWhileDone} 本` +
+        '（status が done の委譲の内側。上の区分とは足し合わせない）。') +
     // 0 本でも出す: 0 が合図で、閾値も ⚠ も持たないため
     `直近${RECENT_MANAGER_START_WINDOW_HOURS}時間に起こした ${recentStarts} 本${startClause}。`;
   const runnerLine = `器 ${input.runners.length} 台${runnerBreakdown === '' ? '' : `: ${runnerBreakdown}`}。`;
@@ -522,6 +540,9 @@ export function describeSituationParts(input: SituationInput): SituationPart[] {
     ...(counts.detachedProcesses === 0
       ? []
       : [{ name: 'detachedProcessesNotice', line: DETACHED_PROCESSES_NOTICE }]),
+    ...(counts.backgroundWhileDone === 0
+      ? []
+      : [{ name: 'backgroundWhileDoneNotice', line: BACKGROUND_WHILE_DONE_NOTICE }]),
     { name: 'runners', line: runnerLine },
     { name: 'readings', line: READINGS_REF },
     ...(inboxBacklogLine === null ? [] : [{ name: 'inboxBacklog', line: inboxBacklogLine }]),
