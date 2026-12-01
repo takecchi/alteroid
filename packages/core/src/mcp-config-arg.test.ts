@@ -4,13 +4,20 @@ import { describe, expect, it } from 'vitest';
 
 import { relocateMcpConfigArgs } from './mcp-config-arg.js';
 
-describe('実物の SDK: mcpServers は CLI の --mcp-config の引数として渡る', () => {
-  // SDK が資格を載せる口を別の形（環境変数・stdin）へ変えたら、差し替えが空振りしていることに気づくための歯
-  it('spawnClaudeCodeProcess の args に JSON の --mcp-config が現れ、差し替えると資格が消える', async () => {
+describe('実物の SDK: mcpServers の資格は argv に載らず、子の stdin の初期化要求で渡る', () => {
+  // SDK が資格を載せる口を別の形へ変えたら気づくための歯。
+  // 経緯: SDK 0.3.332 までは既定で `--mcp-config <JSON>` として argv に載り、この歯は「args に資格が現れ、
+  // relocateMcpConfigArgs で差し替えると消える」を測っていた。0.3.333 で `mcpServersDelivery` の既定が
+  // `'initialize'`（stdin で渡す）に変わり、args に資格が現れなくなってこの歯が鳴った（PR #6902）。
+  // 守りたいのは「資格が argv（同じ器の他のプロセスから `ps` で読める）に載らない」ことなので、
+  // 口の変化に合わせて「args に無い」と「stdin に在る（＝資格が黙って落ちたのではない）」の両方を測る形にした。
+  // `'argv'` の口へ戻ったら、args に資格が現れてここが赤になる（そのときは relocateMcpConfigArgs が効いているかを見直す）。
+  it('spawnClaudeCodeProcess の args に資格が現れず、stdin へ書かれた初期化要求に資格が載る', async () => {
     let captured: string[] | undefined;
-    let onSpawned: () => void = () => undefined;
-    const spawned = new Promise<void>((resolve) => {
-      onSpawned = resolve;
+    let stdinText = '';
+    let onStdinLine: () => void = () => undefined;
+    const stdinLine = new Promise<void>((resolve) => {
+      onStdinLine = resolve;
     });
     const q = query({
       prompt: 'x',
@@ -21,11 +28,14 @@ describe('実物の SDK: mcpServers は CLI の --mcp-config の引数として�
         },
         spawnClaudeCodeProcess: (spawnOptions) => {
           captured = spawnOptions.args;
-          onSpawned();
+          const stdin = new PassThrough();
+          stdin.on('data', (chunk: Buffer) => {
+            stdinText += chunk.toString('utf8');
+            if (stdinText.includes('\n')) onStdinLine();
+          });
           const stdout = new PassThrough();
-          queueMicrotask(() => stdout.end());
           return {
-            stdin: new PassThrough(),
+            stdin,
             stdout,
             killed: false,
             exitCode: null,
@@ -38,7 +48,7 @@ describe('実物の SDK: mcpServers は CLI の --mcp-config の引数として�
         },
       },
     });
-    // 偽の子は初期化に応えない: 読み切るのを待たず、起動時の引数が取れたところで閉じる
+    // 偽の子は初期化に応えない: 読み切るのを待たず、stdin へ最初の1行が書かれたところで閉じる
     const drained = (async () => {
       try {
         for await (const message of q) void message;
@@ -46,22 +56,15 @@ describe('実物の SDK: mcpServers は CLI の --mcp-config の引数として�
         // 閉じた後の失敗は見たいものではない
       }
     })();
-    // 実時間で回して待たない（`wallclock-waits-baseline.json`）: 起こされた瞬間に解ける約束で待つ
-    await spawned;
+    // 実時間で回して待たない（`wallclock-waits-baseline.json`）: 書かれた瞬間に解ける約束で待つ
+    await stdinLine;
     q.close();
     await drained;
     expect(captured).toBeDefined();
     const args = captured as string[];
-    expect(args.join('\n')).toContain('dummy-secret-sdk-tooth');
-
-    const written: string[] = [];
-    const relocated = relocateMcpConfigArgs(args, (json) => {
-      written.push(json);
-      return '/run/mcp.json';
-    });
-    expect(written).toHaveLength(1);
-    expect(written[0]).toContain('dummy-secret-sdk-tooth');
-    expect(relocated.join('\n')).not.toContain('dummy-secret-sdk-tooth');
+    expect(args.join('\n')).not.toContain('dummy-secret-sdk-tooth');
+    expect(stdinText).toContain('"initialize"');
+    expect(stdinText).toContain('dummy-secret-sdk-tooth');
   });
 });
 
