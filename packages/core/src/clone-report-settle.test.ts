@@ -274,16 +274,18 @@ describe('クローン — 暇なときの報告の束ね待ち（固定窓 30 �
 });
 
 describe('resolveReportSettleMs', () => {
-  it('未設定・空・空白のみは既定 30000ms（跡を出さない）', async () => {
+  // （元の題は「既定 30000ms」。2026-12-01 のオーナー判断で既定を 0 へ反転した。「空・空白は既定へ倒れ、跡を出さない」ことは元のまま）
+  it('未設定・空・空白のみは既定 0ms＝待たない（跡を出さない）', async () => {
     const lines = await captureStderr(() => {
-      expect(resolveReportSettleMs({})).toBe(30_000);
-      expect(resolveReportSettleMs({ [REPORT_SETTLE_MS_ENV_KEY]: '' })).toBe(30_000);
-      expect(resolveReportSettleMs({ [REPORT_SETTLE_MS_ENV_KEY]: '  ' })).toBe(30_000);
+      expect(resolveReportSettleMs({})).toBe(0);
+      expect(resolveReportSettleMs({ [REPORT_SETTLE_MS_ENV_KEY]: '' })).toBe(0);
+      expect(resolveReportSettleMs({ [REPORT_SETTLE_MS_ENV_KEY]: '  ' })).toBe(0);
     });
     expect(lines.filter((line) => line.includes('報告の束ね待ちの設定'))).toEqual([]);
   });
 
   it('正常値と 0（無効）と上限 120000 はそのまま読む。小数は切り捨てる', () => {
+    expect(resolveReportSettleMs({ [REPORT_SETTLE_MS_ENV_KEY]: '30000' })).toBe(30_000);
     expect(resolveReportSettleMs({ [REPORT_SETTLE_MS_ENV_KEY]: '60000' })).toBe(60_000);
     expect(resolveReportSettleMs({ [REPORT_SETTLE_MS_ENV_KEY]: '0' })).toBe(0);
     expect(resolveReportSettleMs({ [REPORT_SETTLE_MS_ENV_KEY]: '120000' })).toBe(120_000);
@@ -292,9 +294,9 @@ describe('resolveReportSettleMs', () => {
 
   it('数値でない・負数・上限超えは既定へ倒し、跡を残す（値そのものは載せない）', async () => {
     const lines = await captureStderr(() => {
-      expect(resolveReportSettleMs({ [REPORT_SETTLE_MS_ENV_KEY]: 'abc' })).toBe(30_000);
-      expect(resolveReportSettleMs({ [REPORT_SETTLE_MS_ENV_KEY]: '-5' })).toBe(30_000);
-      expect(resolveReportSettleMs({ [REPORT_SETTLE_MS_ENV_KEY]: '999999' })).toBe(30_000);
+      expect(resolveReportSettleMs({ [REPORT_SETTLE_MS_ENV_KEY]: 'abc' })).toBe(0);
+      expect(resolveReportSettleMs({ [REPORT_SETTLE_MS_ENV_KEY]: '-5' })).toBe(0);
+      expect(resolveReportSettleMs({ [REPORT_SETTLE_MS_ENV_KEY]: '999999' })).toBe(0);
     });
     const noted = lines.filter((line) => line.includes('報告の束ね待ちの設定'));
     expect(noted).toHaveLength(3);

@@ -201,9 +201,9 @@ export class RestoredWindows {
       ]
         .filter((line) => line !== '')
         .join('\n'),
-      // デーモン再起動の引き取り直し（`attached`）だけに付ける: 担当の状態が変わった印（移送・器の作り直し・resume）は畳まない。
-      // 日誌には上で全文を書いてあり、畳むかはクローンが配る時点の担当の状態で決める（live かつ running のときだけ）。
-      how === 'attached' && cause === 'daemon' ? { foldWhenBack: { attached: true as const } } : {},
+      // 畳んでよい印（`foldWhenBack: { attached }`）は付けない: デーモン再起動の引き取り直しの知らせも、クローンのターンへ届ける
+      // （2026-12-01 のオーナー判断: 費用を理由に知らせを畳まない。以前は #5383 が、担当が live かつ running のときだけ畳んでいた）。
+      // 本文は日誌にも全文で書く。印を読む側（`recoveredNoticeFoldOf`）は、既に積まれた印付きの知らせのために残してある。
     );
   }
 

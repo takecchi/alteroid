@@ -281,11 +281,12 @@ describe('鍵の回転の起こし直しは、待ちの上限を過ぎた背景�
     await s.pool.stop();
     const text = JSON.stringify(s.inbox);
     // 担当が戻っていればクローンが畳んでよい印が付く（ターンを起こさず日誌へ。戻りを確かめられなければ届く）
+    // ↑ 2026-12-01 のオーナー判断（費用を理由に知らせを畳まない）で反転した: 印は付けず、常にクローンの受信箱へ届ける。1件届くこと（下の toHaveLength）は元のまま
     const folded = s.inbox.filter(
       (e) => e.type === 'manager_message' && e.text.includes('背景処理 1 本を畳んで'),
     );
     expect(folded).toHaveLength(1);
-    expect((folded[0] as { foldWhenBack?: unknown }).foldWhenBack).toEqual({});
+    expect('foldWhenBack' in (folded[0] as object)).toBe(false);
     expect(text.match(/鍵の入れ替えのため、背景処理 1 本を畳んで/g)).toHaveLength(1);
     expect(text).toContain(
       '[mgr-fold] 鍵の入れ替えのため、背景処理 1 本を畳んで新しい鍵で起こし直し、結果は届かないので自分で確かめて続きを進めるよう促した',

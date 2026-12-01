@@ -275,7 +275,8 @@ describe('取り戻した知らせは、1本目はすぐ・同じ cause の残�
         'デーモンが再起動した。この委譲は runner の中で走り続けている。',
       );
       // 引き取り直しの知らせには、担当が live で running なら畳んでよい印が付く（世代は記録しないので attached の種別）
-      expect(message.foldWhenBack).toEqual({ attached: true });
+      // ↑ 2026-12-01 のオーナー判断（費用を理由に知らせを畳まない）で反転した: 印は付けず、クローンのターンへ届ける。本文の確認（上の toContain）は元のまま
+      expect('foldWhenBack' in message).toBe(false);
     }
     await sleep(POOL_WINDOW_MS + 500);
     expect(restoredLists(inbox)).toHaveLength(0);

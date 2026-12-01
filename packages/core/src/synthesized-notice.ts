@@ -29,12 +29,13 @@ const KNOWN_SYNTHESIZED_NOTICE_LABELS: Record<string, string> = {
  * 担当が戻っていればクローンが畳んでよい合成の知らせの族（#5048）。ここに無い族が1つでも混ざる束には印を付けない。
  * - `usage_rewoken`: 枠で落ちていた委譲を新しい鍵で起こし直した（後継が居ない回だけ。呼び手が確かめる）
  * - `closed_failed`: セッションが落ちた（担当が戻って走っていれば、手を打つことが無い）
- * - `usage_rewoken_folded`: 鍵の入れ替えで背景処理を畳んで起こし直した（結果を確かめて進めるのは担当自身。担当が現役の鍵で戻っていれば、クローンが止まったと見誤る余地も無い）
+ *
+ * `usage_rewoken_folded`（鍵の入れ替えで背景処理を畳んで起こし直した知らせ）は入れない: 以前は #5378 が入れていたが、
+ * 費用を理由に知らせを畳むことをやめた（2026-12-01 のオーナー判断）。担当が戻っていても、クローンのターンへ届ける。
  */
 export const FOLD_WHEN_BACK_SYNTHESIZED_LABELS: ReadonlySet<string> = new Set([
   'usage_rewoken',
   'closed_failed',
-  'usage_rewoken_folded',
 ]);
 
 /** 担当が戻っていればクローンが畳んでよい印（`manager_message.foldWhenBack`。#5048）。 */

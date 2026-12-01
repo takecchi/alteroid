@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { INBOX_SETTLE_MS_ENV_KEY, resolveInboxSettleMs } from './clone.js';
+import {
+  INBOX_SETTLE_MS_ENV_KEY,
+  REPORT_SETTLE_MS_ENV_KEY,
+  resolveInboxSettleMs,
+} from './clone.js';
 import { setup } from './clone-test-harness.js';
 import type { Setup } from './clone-test-harness.js';
 import type { InboxEvent } from './schema.js';
@@ -9,7 +13,7 @@ import { captureStderr, humanMessage } from './testing.js';
 // 偽の時計で進める（実時間の待ちを足さない: scripts/wallclock-waits-ratchet.test.ts）
 // `waitFor` は実時間の setTimeout を使うので、ここでは使わず `advance` で時計を進めて確かめる
 const SETTLE_MS = 2500;
-// 報告の窓も 2.5 秒に固定する: 既定は 30 秒（`clone-report-settle.test.ts`）で、ここは 2.5 秒の窓そのものの振る舞いを測る（期待は変えていない）
+// 報告の窓も 2.5 秒に固定する: 報告の窓の既定は 0（`clone-report-settle.test.ts`）で、ここは正の値を置いたときの 2.5 秒の窓そのものの振る舞いを測る（期待は変えていない。以前の既定は 2.5 秒で、2026-12-01 に 0 へ改めた）
 const ON = { inboxSettleMs: SETTLE_MS, reportSettleMs: SETTLE_MS };
 const OFF = { inboxSettleMs: 0, reportSettleMs: 0 };
 
@@ -149,6 +153,33 @@ describe('クローン — 暇なときの報告・外部の合図の束ね待�
     await s.clone.stop();
   });
 
+  // 窓の値をハーネスの上書き（0）ではなく、クローンが env から読む経路で渡す: 既定が 0 になったあとも「env に正の値を置けば待つ」が配線まで効いていることを測る
+  it('env に正の値を置けば、その間だけ待って1ターンに束ねる（既定は 0 で待たない）', async () => {
+    const viaEnv = { inboxSettleMs: undefined, reportSettleMs: undefined };
+    const waiting = setup(
+      undefined,
+      undefined,
+      {},
+      { [INBOX_SETTLE_MS_ENV_KEY]: String(SETTLE_MS), [REPORT_SETTLE_MS_ENV_KEY]: String(SETTLE_MS) },
+      viaEnv,
+    );
+    waiting.clone.post(report('r1', '報告1本目'));
+    await advance(300);
+    waiting.clone.post(report('r2', '報告2本目'));
+    await advance(1000);
+    expect(turnInputs(waiting)).toHaveLength(0);
+    await advance(SETTLE_MS);
+    await settleAsync();
+    expect(turnInputs(waiting)).toHaveLength(1);
+    await waiting.clone.stop();
+
+    const byDefault = setup(undefined, undefined, {}, {}, viaEnv);
+    byDefault.clone.post(report('r1', '報告1本目'));
+    await settleAsync();
+    expect(turnInputs(byDefault)).toHaveLength(1);
+    await byDefault.clone.stop();
+  });
+
   it('人間の発言は待たず即時にターンになる', async () => {
     const s = setup(undefined, undefined, {}, {}, ON);
     s.clone.post(humanMessage('こんにちは'));
@@ -253,16 +284,18 @@ describe('クローン — 暇なときの報告・外部の合図の束ね待�
 });
 
 describe('resolveInboxSettleMs', () => {
-  it('未設定・空・空白のみは既定 2500ms（跡を出さない）', async () => {
+  // （元の題は「既定 2500ms」。2026-12-01 のオーナー判断で既定を 0 へ反転した。「空・空白は既定へ倒れ、跡を出さない」ことは元のまま）
+  it('未設定・空・空白のみは既定 0ms＝待たない（跡を出さない）', async () => {
     const lines = await captureStderr(() => {
-      expect(resolveInboxSettleMs({})).toBe(2500);
-      expect(resolveInboxSettleMs({ [INBOX_SETTLE_MS_ENV_KEY]: '' })).toBe(2500);
-      expect(resolveInboxSettleMs({ [INBOX_SETTLE_MS_ENV_KEY]: '  ' })).toBe(2500);
+      expect(resolveInboxSettleMs({})).toBe(0);
+      expect(resolveInboxSettleMs({ [INBOX_SETTLE_MS_ENV_KEY]: '' })).toBe(0);
+      expect(resolveInboxSettleMs({ [INBOX_SETTLE_MS_ENV_KEY]: '  ' })).toBe(0);
     });
     expect(lines.filter((line) => line.includes('束ね待ちの設定'))).toEqual([]);
   });
 
-  it('正常値と 0（無効）はそのまま読む。小数は切り捨てる', () => {
+  it('正常値（正の値を置けば待つ）と 0（待たない）はそのまま読む。小数は切り捨てる', () => {
+    expect(resolveInboxSettleMs({ [INBOX_SETTLE_MS_ENV_KEY]: '2500' })).toBe(2500);
     expect(resolveInboxSettleMs({ [INBOX_SETTLE_MS_ENV_KEY]: '1000' })).toBe(1000);
     expect(resolveInboxSettleMs({ [INBOX_SETTLE_MS_ENV_KEY]: '0' })).toBe(0);
     expect(resolveInboxSettleMs({ [INBOX_SETTLE_MS_ENV_KEY]: '1500.9' })).toBe(1500);
@@ -270,9 +303,9 @@ describe('resolveInboxSettleMs', () => {
 
   it('数値でない・負数・上限超えは既定へ倒し、跡を残す（値そのものは載せない）', async () => {
     const lines = await captureStderr(() => {
-      expect(resolveInboxSettleMs({ [INBOX_SETTLE_MS_ENV_KEY]: 'abc' })).toBe(2500);
-      expect(resolveInboxSettleMs({ [INBOX_SETTLE_MS_ENV_KEY]: '-5' })).toBe(2500);
-      expect(resolveInboxSettleMs({ [INBOX_SETTLE_MS_ENV_KEY]: '999999' })).toBe(2500);
+      expect(resolveInboxSettleMs({ [INBOX_SETTLE_MS_ENV_KEY]: 'abc' })).toBe(0);
+      expect(resolveInboxSettleMs({ [INBOX_SETTLE_MS_ENV_KEY]: '-5' })).toBe(0);
+      expect(resolveInboxSettleMs({ [INBOX_SETTLE_MS_ENV_KEY]: '999999' })).toBe(0);
     });
     const noted = lines.filter((line) => line.includes('束ね待ちの設定'));
     expect(noted).toHaveLength(3);
