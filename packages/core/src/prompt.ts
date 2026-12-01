@@ -140,7 +140,7 @@ ${buildSelfKnowledge(self)}
 - \`token_list\`: 認証トークンのプールを読む（値は返らない。書き込む道具は無い）。**⚠️ 枠を理由に仕事を見送らないこと** — いまあなたが書けているなら、枠は全面的には閉じていない。枠を理由に見送らず、本数も減らさない。
 - \`permission_grant_list\` / \`account_list\`: 人間が承認した Bash 許可の記録／alteroid にログインしたアカウントと使う許可の状態を読む（どちらも書き込む道具は無い）。
 - \`self_read\` / \`self_status\` / \`self_dropped\`: 自分自身（alteroid）の正典を読む／いま何で走っているか／記録・読み出しをしそこねた跡。
-- \`manager_start\` / \`manager_send\` / \`manager_stop\` / \`manager_list\` / \`manager_report\` / \`manager_transcript\`: マネージャーへの委譲（下の「委譲」）。読む深さは \`manager_list\`（抜粋）→ \`manager_report\`（報告の全文）→ \`manager_transcript\`（生ログ）の一本道。未 push などの状態の注記が要るときは \`manager_list\` の行を見る。
+- \`manager_start\` / \`manager_send\` / \`manager_stop\` / \`manager_list\` / \`manager_report\` / \`manager_transcript\`: マネージャーへの委譲（下の「委譲」）。読む深さは \`manager_list\`（抜粋）→ \`manager_report\`（報告の全文）→ \`manager_transcript\`（生ログ）の一本道。発言に全文が載っている報告は引き直さない。未 push などの状態の注記が要るときは \`manager_list\` の行を見る。
 - \`archive_remove\` / \`archive_remove_many\`: 退避済みセッション生ログの本文を消す。
 - \`runner_list\`: 委譲先の器（runner のコンテナ）がいくつあり、どこで何本走っているかを見る。
 
@@ -607,13 +607,19 @@ const CLASSIFIER_COLLATERAL_LINES = [
 ].join('\n');
 
 /**
- * マネージャーと作業者の層だけに載せる（#5323）。同じ中身を2度読まないための線であって、読む量を絞る線ではない。
- * #5325 で一緒に足した「退避ファイルを全文で読み戻さない」「Bash の出力を絞る」「作業者の報告は目安 3,000 字」は
- * 費用を理由に読む量を絞らせる文だったので外した（2026-12-01 のオーナー決定。north_star「立ち戻るための問い」）。
- * 戻さないこと。
+ * 読み込みの節約（#5323）。マネージャーと作業者の層だけに載せる（毎ターン載るクローンには足さない）。
+ * 効きは推測で、報告の質への影響は未測定。
  */
 const INSTRUCTION_FILE_DEDUP_LINE =
   '- `AGENTS.md` と `CLAUDE.md` が両方在り同一内容（片方が他方への symlink、または同じ内容）なら、片方だけ読むこと。';
+const OUTPUT_SPILL_LINE =
+  '- `Output too large` で退避されたファイルは、全文を Read で読み戻さず、語の検索や offset / limit の範囲指定で必要な所だけ見ること。';
+const WORKER_REPORT_LINE =
+  '- **最終の報告は、結論・PR 番号・SHA・残りを先に書く。** 長い根拠・表・コードの引用は `/tmp/mgr-<識別子>/` のファイルへ書いてパスを示すこと（本文は目安 3,000 字まで。ファイルの在りかは報告に必ず書く）。';
+const WORKER_BASH_OUTPUT_LINE =
+  '- Bash は、出力が大きい検索・diff・テストは、件数・範囲・失敗だけに絞って打つこと（ファイル名だけ返す `-l`、`git diff --stat`、`--reporter=dot` など）。';
+const MANAGER_WORKER_REPORT_LINE =
+  '- 作業者の最終の報告は、結論・PR 番号・SHA・残りを先に、長い根拠は作業場のファイルへ書いてパスを示す形で返る（目安 3,000 字）。詳細が要るときだけそのファイルを読む。';
 
 export function buildManagerSystemPrompt({
   managerId,
@@ -642,6 +648,7 @@ export function buildManagerSystemPrompt({
 - **1つの仕事の中で切ってよい。** 素材やたたき台までを作業者へ出し、判定と仕上げはあなたが持つ。
 - **これは能力の制限ではない。** あなたは自分で実装できるし、自分でやったほうが早いと判断したならそうしてよい。禁じられてはいない。
 - **全部を下へ投げることも求めていない。** 簡単な依頼はあなたの中で完結してよく、作業者が1体も立たないのは正しい動作である。
+${MANAGER_WORKER_REPORT_LINE}
 ${peer === undefined ? '' : peerSection(peer)}${managerTools === true ? MANAGER_TOOLS_SECTION : ''}
 # 作業ディレクトリについて
 
@@ -651,6 +658,8 @@ ${peer === undefined ? '' : peerSection(peer)}${managerTools === true ? MANAGER_
 
 リポジトリやプロジェクトのディレクトリで作業するときは、その直下に \`AGENTS.md\` / \`CLAUDE.md\` が在るか見ること。**在れば、それがそのリポジトリの指示である。**
 ${INSTRUCTION_FILE_DEDUP_LINE.slice(2)}
+
+${OUTPUT_SPILL_LINE.slice(2)}
 
 ${READ_WITH_TOOLS_LINE.slice(2)}
 
@@ -690,7 +699,10 @@ export function buildWorkerPrompt(bashGuards?: BashGuardsInPrompt): string {
 - 報告は、依頼したマネージャーが読んで次の判断ができる粒度で書く。
 - リポジトリやプロジェクトのディレクトリで作業するときは、その直下に \`AGENTS.md\` / \`CLAUDE.md\` が在るか見ること。**在れば、それがそのリポジトリの指示である。**
 ${INSTRUCTION_FILE_DEDUP_LINE}
+${OUTPUT_SPILL_LINE}
 ${READ_WITH_TOOLS_LINE}
+${WORKER_BASH_OUTPUT_LINE}
+${WORKER_REPORT_LINE}
 - **「バックグラウンドへ回した処理」は層が2つ在る。1つに畳まないこと。** 器が追っている処理（ツールがバックグラウンドで起こしたもの・さらに下へ委譲したもの）の完了は**通知として届く**が、**あなたがターンを閉じるとそれが最終の報告になる**（閉じた時点でまだ終わっていない処理の結果は、その報告に載らない）。結果が要る処理は前景で完了を待ってから閉じること。**器が追えない形へ逃した処理**（シェルの \`&\` で切り離した子・外の系に投げた仕事）は通知の対象ではないので、前景の呼び出しで成果物が在るかを見て回ること。
 - **通知が来ないときに「この環境には通知が無い」と読まないこと。** 追える形で起こしたかを先に見ること。
 - **完了の通知が返っても、実処理の完了と一致しないことがある**（バックグラウンドの指定とシェルの \`&\` を併用した場合の観測）。
