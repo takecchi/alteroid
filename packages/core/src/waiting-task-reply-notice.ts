@@ -1,8 +1,6 @@
 import { excerptLine } from './excerpt.js';
-import { isAwaitingBackgroundHold } from './job-awaiting-background.js';
-import { isManagerInFlight } from './job-status-running.js';
 import type { Job, Task } from './schema.js';
-import { isWithinTaskFollowGrace } from './task-follow-grace.js';
+import { collectDelegatedTaskIds } from './task-waiting-counterpart.js';
 
 // 人間の発言が届いたターンの断り書きに足す、「その会話を起点にした返事待ち（waiting）の task」の行（器は task の状態を変えない: 閉じる・戻すはクローンが決める）。
 // 人間の発言は同じ会話の waiting の task を解かない（自動 done は queued だけ）ので、返事が来ても開いたまま残るのを、名乗って気づかせる。
@@ -23,17 +21,7 @@ export function selectWaitingReplyTasks(
   conversationIds: ReadonlySet<string>,
   nowMs: number,
 ): Task[] {
-  const delegated = new Set<string>();
-  for (const job of jobs) {
-    if (
-      (isManagerInFlight(job.status) ||
-        isAwaitingBackgroundHold(job, nowMs) ||
-        isWithinTaskFollowGrace(job, nowMs)) &&
-      job.taskId !== undefined
-    ) {
-      delegated.add(job.taskId);
-    }
-  }
+  const delegated = collectDelegatedTaskIds(jobs, nowMs);
   return tasks.filter(
     (task) =>
       task.status === 'waiting' &&
