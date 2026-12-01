@@ -200,24 +200,29 @@ async function run(synthetic: boolean): Promise<Captured> {
   const baseUrl = await startFakeApi(captured, firstMainSeen);
   const home = await makeTempDir('alteroid-real-cli-is-synthetic-');
 
-  let finish: () => void = () => undefined;
-  const finished = new Promise<void>((resolve) => (finish = resolve));
   const item = (body: string): AgentUserInput => ({
     text: body,
     ...(synthetic ? { synthetic } : {}),
   });
   async function* inputs(): AsyncGenerator<AgentUserInput> {
     yield item(FIRST);
-    // 1通目のターンが走っている間（主ループの返答待ち）に2通目を入れる
+    // 1通目のターンが走っている間（主ループの返答待ち）に2通目を入れる。
+    // 本物の CLI が stdin から取り込んだことを知らせる合図が無いので、実時間で待つ（firstMain の後の 300ms と、API 側の 2.5 秒の遅れ）
     await Promise.race([firstMain, sleep(20_000)]);
     await sleep(300);
     yield item(SECOND);
-    await finished;
+    // 入力はここで閉じる。CLI は走っているターンを終えて抜ける
   }
+
+  // ハングしたとき子の CLI を残さないための保険（待ちではない）
+  const abortController = new AbortController();
+  const guard = AbortSignal.timeout(40_000);
+  guard.addEventListener('abort', () => abortController.abort());
 
   const q = query({
     prompt: toSdkInput(inputs()),
     options: {
+      abortController,
       model: MODEL,
       permissionMode: 'auto',
       settingSources: [],
@@ -238,21 +243,13 @@ async function run(synthetic: boolean): Promise<Captured> {
       },
     },
   });
-  const hard = setTimeout(finish, 40_000);
-  let idle: NodeJS.Timeout | undefined;
-  try {
-    for await (const sdkMessage of q) {
-      if (sdkMessage.type === 'result') {
-        captured.results += 1;
-        // 入力ごとに result が増えないこと（1ターン1通）を見るため、少し待ってから畳む
-        if (idle) clearTimeout(idle);
-        idle = setTimeout(finish, 4_000);
-      }
-    }
-  } finally {
-    clearTimeout(hard);
-    if (idle) clearTimeout(idle);
+  for await (const sdkMessage of q) {
+    if (sdkMessage.type === 'result') captured.results += 1;
   }
+  // 2通目が同じターンに合流した（その結果の続きの要求が来た）ことを確かめてから result の数（1ターン1通）を見る
+  expect(JSON.stringify(captured.main.map((body) => body.messages))).toContain(
+    '"tool_use_id":"toolu_second"',
+  );
   return captured;
 }
 
