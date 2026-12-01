@@ -14,6 +14,9 @@ import { isWithinTaskFollowGrace } from './task-follow-grace.js';
  */
 export type WaitingCounterpart = 'manager' | 'approval' | 'none' | 'unknown';
 
+/** `none` の waiting の行に付ける印（クローンの `task_list` と CLI が同じ字を使う）。 */
+export const NAMELESS_WAITING_MARK = '⚠ 待つ相手が居ない';
+
 type DelegationJob = Pick<Job, 'status' | 'taskId' | 'awaitingBackgroundSince' | 'endedAt'>;
 
 /**

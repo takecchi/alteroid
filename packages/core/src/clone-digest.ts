@@ -11,7 +11,9 @@ import type { ManagerPool } from './manager.js';
 import { describeMemorySessionDelta, measureMemoryFloor } from './memory.js';
 import type { MemoryDocument } from './schema.js';
 import type { Stores } from './store.js';
+import { describeNamelessWaitingLines, readNamelessWaiting } from './task-nameless-waiting.js';
 import { describeTaskQueueHead, TASK_QUEUE_HEAD_LIMIT } from './task-tools.js';
+import { readWaitingCounterpartLedger } from './task-waiting-counterpart.js';
 
 const RECENT_DIGEST_WINDOW_MS = 24 * 60 * 60 * 1000;
 
@@ -117,12 +119,25 @@ export class CloneDigest {
    */
   async taskQueueHeadAfterFailure(): Promise<string> {
     try {
-      const taskList = await this.#ports.stores().tasks.list();
+      const stores = this.#ports.stores();
+      const taskList = await stores.tasks.list();
+      const nowMs = Date.now();
+      // 台帳が読めない回は `readWaitingCounterpartLedger` が「判定できなかった」側へ倒す（0 件とは書かない）
+      const namelessWaiting = await readWaitingCounterpartLedger(stores, nowMs)
+        .then((ledger) => readNamelessWaiting(stores.journal, taskList.entries, ledger))
+        .then(
+          (view) => describeNamelessWaitingLines(view),
+          () => describeNamelessWaitingLines('failed'),
+        );
       return [
         '',
         '',
         TASK_QUEUE_SECTION_HEADING_HEAD,
-        ...describeTaskQueueHead(taskList, { limit: TASK_QUEUE_HEAD_LIMIT, nowMs: Date.now() }),
+        ...describeTaskQueueHead(taskList, {
+          limit: TASK_QUEUE_HEAD_LIMIT,
+          nowMs,
+          namelessWaiting,
+        }),
       ].join('\n');
     } catch (error) {
       return `\n\n${TASK_QUEUE_SECTION_HEADING_HEAD}\n- 待ち行列を読めなかった（理由: ${reasonOf(error)}）。開いている仕事が 0 件だったのではない。読み直す手は \`task_list\` である。`;

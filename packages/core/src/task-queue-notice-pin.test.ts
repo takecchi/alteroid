@@ -150,6 +150,8 @@ describe('待ち行列の節の今の出力（pin。今の作りで通る）', (
       - q-1（状態: queued（待ち行列） / origin: self）title-q-1
       - w-1（状態: waiting（待ち（外の返事・時間待ち）） / origin: self）title-w-1
       - n-1（状態: needs_decision（決めてほしい） / origin: self）title-n-1
+      - 待つ相手の居ない waiting: 1 件
+        - w-1 title-w-1 / 理由の記録なし（日誌に waiting にした行が見つからない。最終更新 2026-11-01T07:40:00.000Z）
       （読み方は〈待ち行列〉）"
     `);
   });

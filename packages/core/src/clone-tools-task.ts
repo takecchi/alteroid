@@ -38,6 +38,12 @@ import {
 } from './task-tools.js';
 import { UnreadableTaskError, type JournalStore, type TaskStore } from './store.js';
 import {
+  judgeWaitingCounterpart,
+  NAMELESS_WAITING_MARK,
+  readWaitingCounterpartLedger,
+  type WaitingCounterpartLedger,
+} from './task-waiting-counterpart.js';
+import {
   describeBlankViolation,
   describeIntRangeViolation,
   describeStringLengthViolation,
@@ -175,7 +181,11 @@ function renderTaskListCursorRefusal(
   );
 }
 
-function renderTaskListItems(view: readonly Task[], firstPosition: number): string[] {
+function renderTaskListItems(
+  view: readonly Task[],
+  firstPosition: number,
+  ledger: WaitingCounterpartLedger | undefined,
+): string[] {
   return view.map((task, index) =>
     renderListingEntry({
       id: task.id,
@@ -184,7 +194,11 @@ function renderTaskListItems(view: readonly Task[], firstPosition: number): stri
       createdAt: task.createdAt,
       updatedAt: task.updatedAt,
       extra: [
-        `  ${firstPosition + index + 1}番目 / ${taskStatusLine(task)}`,
+        `  ${firstPosition + index + 1}番目 / ${taskStatusLine(task)}${
+          ledger !== undefined && judgeWaitingCounterpart(task, ledger) === 'none'
+            ? ` / ${NAMELESS_WAITING_MARK}`
+            : ''
+        }`,
         ...(task.originConversationId === undefined
           ? []
           : [`  起点の会話: ${task.originConversationId}`]),
@@ -291,6 +305,11 @@ function renderTaskSetStatusUnchanged(taskId: string, status: TaskStatus): strin
 function renderTaskSetStatusRejected(from: TaskStatus, to: TaskStatus): string {
   return `${from} から ${to} へは移せない（閉じた件から戻せるのは queued だけ）。何もしていない。`;
 }
+
+// 状態は変えない（戻す・押す・閉じるはクローンが決める）。unknown では出さない: 読めなかったことを「相手が居ない」と言い切らないため
+const NAMELESS_WAITING_SET_NOTE =
+  '⚠ この task には待つ相手（走っている委譲・答えの無い問い）が居ない。器は needs_decision へ戻さない（見回りも戻さない）。' +
+  '次の発意の刻みから「待つ相手の居ない waiting」として名指しする。戻す・委譲や問いで押す・閉じるはあなたが決める。';
 
 function renderTaskSetStatusMoved(
   taskId: string,
@@ -735,7 +754,11 @@ export function taskTools(context: ToolContext, shared: CloneToolsShared) {
         }
         const view = cursorOutcome.view;
         const firstPosition = entries.length - view.length;
-        const items = renderTaskListItems(view, firstPosition);
+        // waiting が無い頁では台帳を読まない（印を付ける先が無い）
+        const ledger = view.some((task) => task.status === 'waiting')
+          ? await readWaitingCounterpartLedger(stores, Date.now())
+          : undefined;
+        const items = renderTaskListItems(view, firstPosition, ledger);
         const lines = renderTaskListBody({
           entriesCount: entries.length,
           view,
@@ -877,7 +900,16 @@ export function taskTools(context: ToolContext, shared: CloneToolsShared) {
           reason,
           journaledFirst,
         );
-        return text(renderTaskSetStatusMoved(taskId, result.before, status, reopened));
+        const movedLine = renderTaskSetStatusMoved(taskId, result.before, status, reopened);
+        if (status !== 'waiting') return text(movedLine);
+        const ledger = await readWaitingCounterpartLedger(stores, Date.now());
+        const counterpart = judgeWaitingCounterpart(
+          { id: taskId, status, originConversationId: result.before.originConversationId },
+          ledger,
+        );
+        return text(
+          counterpart === 'none' ? `${movedLine}\n${NAMELESS_WAITING_SET_NOTE}` : movedLine,
+        );
       },
     ),
 

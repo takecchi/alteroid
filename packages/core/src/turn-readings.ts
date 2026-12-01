@@ -143,7 +143,13 @@ export const SILENT_TURN_READING =
 
 /** 待ち行列の先頭の行の読み方。 */
 export const TASK_QUEUE_HEAD_GUIDE =
-  '（先頭が先にやるもの。並べ替えは task_move、取りやめ・完了は task_set_status、全部は task_list）';
+  '（先頭が先にやるもの。並べ替えは task_move、取りやめ・完了は task_set_status、全部は task_list）' +
+  '\n「待つ相手の居ない waiting」の行は、waiting の task のうち、走っている委譲（背景処理待ちの保留・報告由来の done の猶予 30 分の内を含む）も、' +
+  '答えの無い問い（その task か起点の会話に結び付いたもの）も無いものである。waiting は委譲か人間の返事を待っている状態なので、待つ相手の居ない waiting は誰も動かさない。' +
+  '器は状態を動かさず、見回りも戻さない（クローンが置いた waiting は、委譲が終わった後でも戻らない）。日誌の文は、その task を最後に waiting にしたときの記録で、器は読み取らず逐語で出している。' +
+  '戻す（`task_set_status` で needs_decision / queued）・委譲や `ask_human` で相手を作る・閉じるのどれにするかはあなたが決める。' +
+  '古さでは絞っておらず、全件を数える（行は文字数の予算で先頭から出す）。' +
+  '「判定できなかった」は委譲か承認待ちを読み切れなかった回で、0 件という意味ではない。';
 
 /** 人間の発言を task として積んだときの、その後の扱い。 */
 export const TASK_INTAKE_GUIDE =

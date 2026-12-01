@@ -159,7 +159,8 @@ export function describeTaskQueueSummary(list: TaskList, nowMs: number): string[
  */
 export function describeTaskQueueHead(
   list: TaskList,
-  options: { limit: number; nowMs: number },
+  // `namelessWaiting`: 待つ相手の居ない waiting の名指しの行（`describeNamelessWaitingLines`）。台帳と日誌を読むので呼び手が作って渡す（この関数は純関数のまま）。省くと1字も足さない
+  options: { limit: number; nowMs: number; namelessWaiting?: readonly string[] },
 ): string[] {
   const open = list.entries.filter((task) => !isTaskClosed(task.status));
   const lines = describeTaskQueueSummary(list, options.nowMs);
@@ -186,6 +187,7 @@ export function describeTaskQueueHead(
   if (rest > 0) {
     lines.push(`- …ほか ${rest} 件（task_list で全部見える）`);
   }
+  lines.push(...(options.namelessWaiting ?? []));
   // 案内の全文はシステムプロンプトに1度だけ置く（turn-readings.ts）。ここは参照だけ
   lines.push(readingRef(READING.queue));
   return lines;
@@ -237,6 +239,11 @@ export function resolveTaskCursor(
   return { kind: 'ok', view: entries.slice(index + 1) };
 }
 
+/** 状態変更の日誌の `decision` の見出し。この行を書く側（`taskStatusChangeEntry`）と、読んで遷移の行を見分ける側が同じ字を使う。 */
+export function taskStatusChangeHead(taskId: string): string {
+  return `task の状態を変えた（${taskId}）: `;
+}
+
 /** 状態変更の日誌の行。閉じた行を戻すときは、行から外れる閉じた記録を逐語で含める（外れた後は日誌にしか残らない）。 */
 export function taskStatusChangeEntry(
   taskId: string,
@@ -249,7 +256,7 @@ export function taskStatusChangeEntry(
   return {
     type: 'decision',
     target: { kind: 'task', id: taskId },
-    decision: `task の状態を変えた（${taskId}）: ${before.status} → ${status}${
+    decision: `${taskStatusChangeHead(taskId)}${before.status} → ${status}${
       reason === undefined ? '' : `（${reason}）`
     }`,
     grounds:

@@ -822,7 +822,8 @@ describe('task_set_status の出力と呼んだあとの状態の固定（場面
     // 開いている状態どうし・閉じる
     expect(ops('open-moves#1')).toEqual(['tasks.setStatus', 'journal.append']);
     expect(ops('open-moves#3')).toEqual(['tasks.get', 'tasks.setStatus', 'journal.append']);
-    expect(text('open-moves#1')).toBe('task q-1 を queued から waiting へ移した。');
+    // この場面は委譲も問いも結び付けていない waiting なので、移した文の次の行に断りが付く（#6888）
+    expect(text('open-moves#1')).toMatch(/^task q-1 を queued から waiting へ移した。\n⚠ /);
     expect(task('close#1', 'q-1')?.status).toBe('done');
     expect(task('close#1', 'q-1')?.closedBy).toBe('clone');
     expect(ops('close#1')).toEqual(['tasks.setStatus', 'journal.append']);

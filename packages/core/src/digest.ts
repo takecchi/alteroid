@@ -15,7 +15,12 @@ import {
   describeUnreadableSchedules,
 } from './store.js';
 import type { Stores, TaskList } from './store.js';
+import { describeNamelessWaitingLines, readNamelessWaiting } from './task-nameless-waiting.js';
 import { TASK_QUEUE_HEAD_LIMIT, describeTaskQueueHead } from './task-tools.js';
+import {
+  buildWaitingCounterpartLedger,
+  type WaitingCounterpartLedger,
+} from './task-waiting-counterpart.js';
 import { READING, readingRef } from './turn-readings.js';
 import {
   describeUnmeteredUsage,
@@ -708,12 +713,38 @@ export function renderDigestOpening(input: DigestOpeningInput): string[] {
 }
 
 /** 待ち行列の先頭の節（#5469 P6b）。並びは `stores.tasks.list()` のまま。0件でも件数の行は出す（0 は「無かった」という情報）。`nowMs` は滞留の古さの基準時刻。 */
-export function renderTaskQueueSection(taskList: TaskList, nowMs: number): string[] {
+export function renderTaskQueueSection(
+  taskList: TaskList,
+  nowMs: number,
+  namelessWaiting?: readonly string[],
+): string[] {
   return [
     '',
     TASK_QUEUE_SECTION_HEADING_HEAD,
-    ...describeTaskQueueHead(taskList, { limit: TASK_QUEUE_HEAD_LIMIT, nowMs }),
+    ...describeTaskQueueHead(taskList, {
+      limit: TASK_QUEUE_HEAD_LIMIT,
+      nowMs,
+      ...(namelessWaiting === undefined ? {} : { namelessWaiting }),
+    }),
   ];
+}
+
+/**
+ * 待ち行列の先頭に足す、待つ相手の居ない waiting の行。委譲と承認待ちはこの digest が既に読んだ分を使う（台帳を2回読まない）。
+ * 日誌を引くのは先頭の数件だけで、読めなかった回は 0 件と書かず「判定できなかった」と断る。
+ */
+async function namelessWaitingLinesFor(
+  stores: Pick<Stores, 'journal'>,
+  taskList: TaskList,
+  ledger: WaitingCounterpartLedger,
+): Promise<string[]> {
+  try {
+    return describeNamelessWaitingLines(
+      await readNamelessWaiting(stores.journal, taskList.entries, ledger),
+    );
+  } catch {
+    return describeNamelessWaitingLines('failed');
+  }
 }
 
 /** エスカレーションの節の1行ぶんの材料: 束ねた問いと、その状態の文（状態は `describeEscalationState` が台帳を引いて作る）。 */
@@ -977,7 +1008,19 @@ export async function buildActivityDigest(
     },
   });
 
-  sections.push(...renderTaskQueueSection(taskList, Date.now()));
+  const nowMs = Date.now();
+  const namelessWaiting = await namelessWaitingLinesFor(
+    stores,
+    taskList,
+    buildWaitingCounterpartLedger({
+      jobs,
+      jobsUnreadable: unreadableJobs.length,
+      approvals: pending,
+      approvalsUnreadable: approvalList.unreadable.length,
+      nowMs,
+    }),
+  );
+  sections.push(...renderTaskQueueSection(taskList, nowMs, namelessWaiting));
 
   sections.push(...standingSection());
 
