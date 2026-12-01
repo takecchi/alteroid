@@ -16,7 +16,6 @@ import {
   CONVERSATION_KINDS,
   CONVERSATION_KIND_LABELS,
   DELIVERY_KINDS,
-  MANAGER_REPORT_BODY_LIMIT,
   REPORT_FAMILY_KINDS,
   REPORT_NOTE_LABELS,
   classifyExchangeText,
@@ -199,7 +198,6 @@ export interface MeasuredSection {
       count: number;
       /** 本文を持たない種類は束のとき 0 で書かれる（取れない）ので集計しない */
       chars: ConversationDist | null;
-      overLimit: number;
     }>;
     byManager: {
       limit: number;
@@ -213,7 +211,6 @@ export interface MeasuredSection {
     };
     omitted: { rows: number; total: number };
     missingChars: number;
-    overLimitTotal: number;
   };
   redelivery: { turns: number; withNotice: number; share: number | null; rows: Coverage };
   attachments: { sum: number | null; rows: Coverage };
@@ -315,13 +312,6 @@ export interface ContaminationSection {
       inconsistent: number;
     };
   };
-  overLimit: {
-    limit: number;
-    reportRows: number;
-    rowsOverLimit: number;
-    share: number | null;
-    reportChars: ConversationDist;
-  };
   patterns: { delivery: PatternStats; poolFull: PatternStats };
   attachments: {
     rowsWithAttachments: number;
@@ -417,8 +407,6 @@ export const BODYLESS_SIGNAL_KINDS = [
   'distill',
   'daily_report',
 ] as const;
-// `signals[].chars` が 8000 を超えると頭だけがモデルに入るのは、報告系の合図だけ（質問・許可確認には上限が掛からない）
-const SIGNAL_KINDS_WITH_BODY_LIMIT: readonly string[] = ['manager_report', 'denial_notice'];
 
 // ---- turn_input（実測） ----
 
@@ -510,7 +498,7 @@ function measuredSection(rows: TurnRow[], unreadable: number, topN: number): Mea
   const situation = shareRow(rows, (r) => noticeOf(r, 'situation'));
 
   // 合図の内訳
-  const signalAcc = new Map<string, { values: number[]; count: number; over: number }>();
+  const signalAcc = new Map<string, { values: number[]; count: number }>();
   const managerAcc = new Map<string, Map<string, { count: number; chars: number }>>();
   let missingChars = 0;
   let omittedRows = 0;
@@ -531,15 +519,12 @@ function measuredSection(rows: TurnRow[], unreadable: number, topN: number): Mea
       for (const s of signals) {
         const kind = safeKey(s.kind);
         const chars = num(s.chars);
-        const acc = signalAcc.get(kind) ?? { values: [], count: 0, over: 0 };
+        const acc = signalAcc.get(kind) ?? { values: [], count: 0 };
         acc.count += 1;
         if (chars === undefined) missingChars += 1;
         else {
           acc.values.push(chars);
           sum += chars;
-          if (SIGNAL_KINDS_WITH_BODY_LIMIT.includes(kind) && chars > MANAGER_REPORT_BODY_LIMIT) {
-            acc.over += 1;
-          }
         }
         signalAcc.set(kind, acc);
         if ((MANAGER_SIGNAL_KINDS as readonly string[]).includes(kind)) {
@@ -712,7 +697,6 @@ function measuredSection(rows: TurnRow[], unreadable: number, topN: number): Mea
           chars: (BODYLESS_SIGNAL_KINDS as readonly string[]).includes(kind)
             ? null
             : conversationDistOf(acc.values),
-          overLimit: acc.over,
         }))
         .sort((a, b) => a.kind.localeCompare(b.kind)),
       byManager: {
@@ -722,7 +706,6 @@ function measuredSection(rows: TurnRow[], unreadable: number, topN: number): Mea
       },
       omitted: { rows: omittedRows, total: omittedTotal },
       missingChars,
-      overLimitTotal: [...signalAcc.values()].reduce((a, s) => a + s.over, 0),
     },
     redelivery: {
       turns: rows.length,
@@ -1085,9 +1068,6 @@ function exchangesSections(
     const n = fullTextCharsOfNote(r.body);
     return n === null ? [] : [{ n, main: splitReportNotes(r.body).main.length }];
   });
-  const overLimitRows = reportFamily.filter(
-    (r) => codePointLength(splitReportNotes(r.body).main) > MANAGER_REPORT_BODY_LIMIT,
-  );
 
   // 依頼と報告の長さの比（委譲ごと）
   const requestChars = new Map<string, number>();
@@ -1122,13 +1102,6 @@ function exchangesSections(
         intermediateChars: conversationDistOf(withNote.map((x) => Math.max(0, x.n - x.main))),
         inconsistent: withNote.filter((x) => x.n < x.main).length,
       },
-    },
-    overLimit: {
-      limit: MANAGER_REPORT_BODY_LIMIT,
-      reportRows: reportFamily.length,
-      rowsOverLimit: overLimitRows.length,
-      share: ratio(overLimitRows.length, reportFamily.length),
-      reportChars: conversationDistOf(reportFamily.map((r) => r.chars)),
     },
     patterns: {
       delivery: patternStats(reportFamily.map((r) => indicatorsOf(reportMainText(r.body)))),
@@ -1252,7 +1225,7 @@ function estimateSection(
         ? delivered.reduce((a, r) => {
             const { main, notes } = splitReportNotes(r.body);
             const tail = notes.fullText + notes.withheld + notes.synthesized;
-            return a + Math.min(codePointLength(main), MANAGER_REPORT_BODY_LIMIT) + tail;
+            return a + codePointLength(main) + tail;
           }, 0)
         : null;
     const fixed = estNormal * perTurnFixed;

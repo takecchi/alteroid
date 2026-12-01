@@ -1,4 +1,4 @@
-import { clipWithEllipsis, countCodePoints, excerpt, renderListingFromEnd } from './excerpt.js';
+import { excerpt, renderListingFromEnd } from './excerpt.js';
 import { EXCHANGE_KIND_REPLY_PREFIX } from './exchange-kind.js';
 import {
   externalAttachmentSection,
@@ -260,7 +260,6 @@ export function managerPrompt(
   liveness: ConfirmationLiveness,
   now: Date = new Date(),
   attachmentLines: readonly string[] = [],
-  bodyLimit: number = MANAGER_REPORT_BODY_LIMIT,
 ): string {
   const head = `[system] マネージャー ${event.managerId} から届いた。`;
 
@@ -270,8 +269,8 @@ export function managerPrompt(
       `${head}（${reportLabel}）`,
       '',
       ...(attachmentLines.length === 0 ? [] : [...attachmentLines, '']),
-      // 本文に束と同じ予算を掛ける: 単発も新しいセッションの最初のターンで文脈窓を越えうる。
-      ...boundedReportBody({ ...event, kind: 'report' }, bodyLimit),
+      // 本文は切らない: 費用を理由に報告を絞らない（north_star）。束の合計の予算だけが `managerReportBatchRender` に掛かる
+      event.text,
       '',
       // 経過も印も本文の後ろに置く: 前に置くと「読まなくてよい」と読まれて本文を飛ばされる。
       describeReportAge(event.at, now),
@@ -359,53 +358,17 @@ function managerReportRetrievalHint(event: ManagerReportMessage): string {
  */
 const MANAGER_REPORT_BATCH_BODY_BUDGET = 47_500;
 
-/**
- * 報告 1 件の本文の上限（字）。これを超える報告は頭の側だけを出し、全文は日誌と `manager_report` から引く。
- * 質問・許可確認（`question` / `permission`）には掛けない: 返事を書くのに本文が要るため（`managerPrompt` の `report` 以外の枝は本文をそのまま出す）。
- * 頭を残す: 担当への規約が「最終の報告は結論・PR 番号・SHA・残りを先に書く」で、届く本文は担当のターンの最後の発言のため。
- * 値は 2026-10-29 のクローンの手元の観測（直近の報告の全文が 522〜3,517 字でほとんど 1〜4K 字）から 8,000 字。本番の分布を測ったら、ここだけ直す。
- */
-export const MANAGER_REPORT_BODY_LIMIT = 8_000;
+// 報告 1 件の本文は切らない（費用を理由に絞らない。north_star）。かつての上限 `MANAGER_REPORT_BODY_LIMIT`（8,000 字）は外した。
+// 束の合計の予算（`MANAGER_REPORT_BATCH_BODY_BUDGET`）は別の理由（プロンプトの長さ）で残す。
 
-// `reportDeliveryTextOf`（manager-notices.ts）が本文の末尾に足す「途中の発言を含む全文…」の段落。頭を切るとこの段落も消えるので、切るときは本文と分けて残す
-// `fullText` が無い報告には付かないが、`#emit`（manager.ts）が足す「畳んだ報告を配っていない」「重複の知らせを配っていない」の注記も、本文の後ろに付く。
-// どれも配っていない報告があったことをクローンへ伝える注記なので、頭を切っても残す。
-// 3つを個別に export する: `diagnostics analyze` が日誌の本文から注記の長さを測るのに、同じ字面を手で写さないため（字面の書き手は `reportDeliveryTextOf`・`WithheldReportsStore`・`synthesized-notice-windows.ts`）
+// 本文の末尾に付く注記の目印。`diagnostics analyze` が日誌の本文から注記の長さを測る（本文と注記を分ける）のに、同じ字面を手で写さないため個別に export する
+// （字面の書き手は `reportDeliveryTextOf`・`WithheldReportsStore`・`synthesized-notice-windows.ts`）。
+// `fullText` が無い報告には「途中の発言を含む全文…」は付かないが、`#emit`（manager.ts）が足す「畳んだ報告を配っていない」「重複の知らせを配っていない」の注記も、本文の後ろに付く。
 export const REPORT_FULL_TEXT_NOTE_MARK = '\n\n（途中の発言を含む全文 ';
 export const REPORT_WITHHELD_NOTE_MARK =
   '\n\n（この間に、背景処理の完了待ちで畳んだターンの報告を ';
 export const REPORT_SYNTHESIZED_NOTE_MARK =
   '\n\n（この間に、直前と同じ本文の「機構が合成した知らせ」を ';
-const REPORT_DELIVERY_TAIL_MARKS = [
-  REPORT_FULL_TEXT_NOTE_MARK,
-  REPORT_WITHHELD_NOTE_MARK,
-  REPORT_SYNTHESIZED_NOTE_MARK,
-] as const;
-
-/** 切ったのに全文の取り方を言わないと、読めるものを減らしたことになる（listing-and-detail の性質2）。 */
-function boundedReportBody(
-  event: ManagerReportMessage,
-  bodyLimit: number = MANAGER_REPORT_BODY_LIMIT,
-): string[] {
-  // 無限なら切らない（`ALTEROID_TOKEN_SAVING_EXCERPT` が無効のとき）。束の予算（`MANAGER_REPORT_BATCH_BODY_BUDGET`）は別の線で、そのまま掛かる
-  if (event.text.length <= bodyLimit) return [event.text];
-  // 注記は本文の後ろに並ぶので、いちばん手前の目印から後ろをすべて注記とみなす
-  const marks = REPORT_DELIVERY_TAIL_MARKS.map((mark) => event.text.lastIndexOf(mark)).filter(
-    (at) => at !== -1,
-  );
-  const tailAt = marks.length === 0 ? -1 : Math.min(...marks);
-  const main = tailAt === -1 ? event.text : event.text.slice(0, tailAt);
-  const tail = tailAt === -1 ? '' : event.text.slice(tailAt);
-  // 字数はコードポイントで数える（`excerpt` と同じ。UTF-16 だと補助面の文字が 2 字に数えられ、切り口で孤立サロゲートも出うる）
-  const mainChars = countCodePoints(main);
-  if (mainChars <= bodyLimit) return [event.text];
-  return [
-    `${clipWithEllipsis(main, bodyLimit)}${tail}`,
-    '',
-    `⚠ 本文が長いので、頭の ${bodyLimit.toLocaleString('en-US')} 字だけを出した（全体 ${mainChars.toLocaleString('en-US')} 字）。` +
-      `全文は、この担当の直近の報告なら \`manager_report\`（managerId: "${event.managerId}"）、それ以前の報告なら \`journal_read\` で引ける。 ${managerReportRetrievalHint(event)}`,
-  ];
-}
 
 /**
  * 1件ごとに経過を出す（1つへ潰さない）: 束ねられる報告はいちばん長く待った報告で、待った証拠が要る場所のため。
@@ -418,9 +381,8 @@ export function managerReportBatchPrompt(
   origin: ManagerOrigin,
   now: Date,
   attachmentLinesOf: ReadonlyMap<string, readonly string[]> = new Map(),
-  bodyLimit: number = MANAGER_REPORT_BODY_LIMIT,
 ): string {
-  return managerReportBatchRender(events, origin, now, attachmentLinesOf, bodyLimit).prompt;
+  return managerReportBatchRender(events, origin, now, attachmentLinesOf).prompt;
 }
 
 /**
@@ -432,7 +394,6 @@ export function managerReportBatchRender(
   origin: ManagerOrigin,
   now: Date,
   attachmentLinesOf: ReadonlyMap<string, readonly string[]> = new Map(),
-  bodyLimit: number = MANAGER_REPORT_BODY_LIMIT,
 ): { prompt: string; unrenderedIds: string[] } {
   const head = events[0];
   if (head === undefined) return { prompt: '', unrenderedIds: [] };
@@ -444,7 +405,7 @@ export function managerReportBatchRender(
       `**(${index + 1})** ${describeReportAge(event.at, now)}`,
       '',
       ...(attachmentLines.length === 0 ? [] : [...attachmentLines, '']),
-      ...boundedReportBody(event, bodyLimit),
+      event.text,
     ].join('\n');
   });
 

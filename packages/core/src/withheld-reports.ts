@@ -42,13 +42,10 @@ export const WITHHELD_REPORT_EXCERPT = 240;
 
 /**
  * 畳んだ報告の冒頭の一覧に使う字数の予算。件数では締めない（件数だけだと何件で溢れるかが運任せになる）。
- * 600 にしてある理由: この注記は直後に本報告が続く回に付き、冒頭の抜粋は本報告と重なることが多い。1500 では 240 字の行が 5〜6 本
- * （約 1,700 字）載っていた。240 字の行は 2 本（約 530 字）までで、新しい側が残り、古い側は「古い N 本」の 1 行へ回る。
- * 全文は日誌に在るので、落ちた分は `journal_read` で読める。
+ * 1500 にしてある理由: 費用を理由に抜粋を絞らない（north_star）。#5414 は 600 に縮めていたが、元へ戻した。
+ * 240 字の行が 5〜6 本載り、新しい側が残り、古い側は「古い N 本」の 1 行へ回る。全文は日誌に在るので、落ちた分は `journal_read` で読める。
  */
-export const WITHHELD_REPORT_LISTING_BUDGET = 600;
-/** #5414 の前の予算。`ALTEROID_TOKEN_SAVING_EXCERPT` が無効のときに戻す値。 */
-export const WITHHELD_REPORT_LISTING_BUDGET_BEFORE_SAVING = 1500;
+export const WITHHELD_REPORT_LISTING_BUDGET = 1500;
 
 function withheldExcerptItem(entry: { at: string; line: string }): string {
   return `- ${entry.at} ${entry.line}`;

@@ -35,14 +35,14 @@ interface DigestWindow {
 
 export const MAX_ITEMS = 15;
 
-// 履歴の性格の節は `MAX_ITEMS` より短くする: 次の判断の材料ではなく、毎回全文で出すと入力が嵩むため（省略の行から辿れる）
-// 使う節: 外部イベントの本文の形・聞かずに決めたこと・記憶の更新・届いた外部イベントの一覧（いずれも `trimHistory` が有効なときだけ）。
-// エスカレーションと人間の回答待ちには使わない: 前者は承認待ちキューに載らないマネージャー発の未回答がこの節にしか出ず、後者は次の行動の材料のため
-export const DIGEST_BODY_SHAPE_LIMIT = 5;
+// 履歴の節（外部イベントの本文の形・聞かずに決めたこと・記憶の更新・届いた外部イベントの一覧）も `MAX_ITEMS` 件まで出す。
+// 費用を理由に件数を縮めない（north_star）。5 件に縮めていた `DIGEST_BODY_SHAPE_LIMIT` は外した
 
-// マネージャー節の1本ごとの抜粋（依頼・直近の報告）の上限。`trimHistory` が有効なときだけ使い、無効なら従来の 200 字
-// 短くする: 毎回の tick で最大 15 本ぶんの全文が積もるため。全文は `manager_list` / `manager_report` で引ける
-export const DIGEST_MANAGER_EXCERPT_LIMIT = 80;
+// マネージャー節の1本ごとの抜粋（依頼・直近の報告）の上限。費用を理由に縮めない（north_star）。全文は `manager_list` / `manager_report` で引ける
+export const DIGEST_MANAGER_EXCERPT_LIMIT = 200;
+
+// 定型の判断（`routine: true`）の行の頭に付ける札: 器の機構が書いた行だと読み手に分からせるため。一覧からは外さない
+export const DIGEST_ROUTINE_DECISION_TAG = '〔定型〕';
 
 // `MAX_ITEMS` を保持の上限にしない: `omitted()` へ渡す「実際に保持できた件数」との差を確かめる余地が無くなるため
 export const DIGEST_RETAIN_LIMIT = 200;
@@ -157,7 +157,7 @@ function classifyManagerForDigest(
   if (awaitingBackground !== undefined) return 'listed';
   if (job.status !== 'done' && job.status !== 'stopped' && job.status !== 'failed') return 'listed';
   if (job.status !== 'failed' && job.lastFailure === undefined) return 'idle';
-  // 窓より前に終端した担当を畳むのは #5331 から。畳まない（`ALTEROID_TOKEN_SAVING_EXCERPT` が無効）なら、失敗の印が付いた担当は終端の時刻を問わず1本ずつ出す
+  // 窓より前に終端した担当を畳むのは #5331 から（別の PR で扱う。いまは常に畳む）。畳まないなら、失敗の印が付いた担当は終端の時刻を問わず1本ずつ出す
   if (!foldOldTerminated) return 'listed';
   const terminatedAt = managerTerminatedAtMs(job);
   if (terminatedAt === undefined || terminatedAt >= since.getTime()) return 'listed';
@@ -173,17 +173,6 @@ export type DigestShape = 'full' | 'counts';
 interface ActivityDigestOptions {
   /** 省略は `full`。 */
   shape?: DigestShape;
-  /**
-   * 履歴の節を抑える節約（#5331 の窓より前に終端した担当の畳み・#5332 の履歴系の節の上限）を掛けるか。省略は掛ける。
-   * `false` は節約の前の形: 本文の形を `MAX_ITEMS` 件まで、失敗の印が付いた担当は終端の時刻を問わず1本ずつ出す。
-   */
-  trimHistory?: boolean;
-  /**
-   * 「聞かずに決めたこと」「記憶の更新」「届いた外部イベント」の一覧を、`trimHistory` が有効でも `MAX_ITEMS` 件まで出すか。省略は出さない（5 件に縮める）。
-   * 日報が `true` を渡す: 日報は人間が普段読む唯一の層で、聞かずに決めたことを人間が後から読んで否定できることが最終承認の実体のため（2026-11-17 のレビューでの判断。オーナーには未確認）。
-   * 担当の節の抜粋（`DIGEST_MANAGER_EXCERPT_LIMIT`）はこの欄では戻さない（日報でも 80 字でよいと決めてある）。
-   */
-  keepOversightHistory?: boolean;
 }
 
 // 件数の形の要約の断り（`DIGEST_COUNTS_TOOLS_NOTE`）と、手が止まっている担当の行の読み方（`DIGEST_IDLE_MANAGERS_NOTE`）の全文は
@@ -574,7 +563,7 @@ export interface ManagersSectionInput {
   liveness: ManagerLiveness | undefined;
   awaitingBackground: ManagerAwaitingBackgroundMap | undefined;
   since: Date;
-  /** 窓より前に終端した担当を畳むか（`ActivityDigestOptions.trimHistory` が `false` でないとき）。 */
+  /** 窓より前に終端した担当を畳むか（#5331。別の PR で扱うので、いまの呼び出しは常に `true`）。 */
   foldOldTerminated: boolean;
   /** 1本ごとの依頼と直近の報告の抜粋の上限（字）。 */
   excerptLimit: number;
@@ -832,7 +821,6 @@ export async function buildActivityDigest(
 
   const decisionBucket =
     createRetainBucket<Extract<JournalEntry, { type: 'decision' }>>(DIGEST_RETAIN_LIMIT);
-  let routineDecisionsCount = 0;
   const escalationBucket =
     createRetainBucket<Extract<JournalEntry, { type: 'escalation' }>>(DIGEST_RETAIN_LIMIT);
   const memoryUpdateBucket =
@@ -868,9 +856,8 @@ export async function buildActivityDigest(
         if (!withinWindow(entry)) continue;
         switch (entry.type) {
           case 'decision':
-            // 定型の行は保持の枠（`DIGEST_RETAIN_LIMIT`）に入れず別に数える: 判断の材料の行を押し出さないため
-            if (entry.routine === true) routineDecisionsCount += 1;
-            else decisionBucket.push(entry);
+            // 定型の行も他の行と同じく入れる（札は `appendDecisionsSection` が付ける）
+            decisionBucket.push(entry);
             break;
           case 'escalation':
             escalationBucket.push(entry);
@@ -926,8 +913,8 @@ export async function buildActivityDigest(
       liveness,
       awaitingBackground,
       since: window.since,
-      foldOldTerminated: options.trimHistory !== false,
-      excerptLimit: options.trimHistory === false ? 200 : DIGEST_MANAGER_EXCERPT_LIMIT,
+      foldOldTerminated: true,
+      excerptLimit: DIGEST_MANAGER_EXCERPT_LIMIT,
     });
 
   // #4938 の案2: 定期の依頼の tick には、担当の節と継続中の依頼の節だけを中身ごと出し、他の節は件数の行にまとめる。
@@ -983,15 +970,7 @@ export async function buildActivityDigest(
 
   sections.push(...managersSection());
 
-  // 履歴の3節（決めたこと・記憶の更新・外部イベント）の件数は `trimHistory` が有効なときだけ縮める: 節約の入り切りに従わせるため。
-  // エスカレーションは縮めない: 承認待ちキューに載らないマネージャー発の未回答は、この節にしか出ないため。
-  // 日報（`keepOversightHistory`）も縮めない: 人間が後から読んで否定できる材料を減らさないため
-  const historyLimit =
-    options.trimHistory === false || options.keepOversightHistory === true
-      ? MAX_ITEMS
-      : DIGEST_BODY_SHAPE_LIMIT;
-
-  appendDecisionsSection(sections, decisions, decisionsCount, routineDecisionsCount, historyLimit);
+  appendDecisionsSection(sections, decisions, decisionsCount);
 
   // 切った後の分だけ `getApproval` を引く: 切る前の全件に行うと、呼び出し回数が問いの総数に比例するため
   const shownEscalations: EscalationRow[] = [];
@@ -1005,16 +984,9 @@ export async function buildActivityDigest(
 
   appendPendingSection(sections, pending, unreadableApprovalNote);
 
-  appendMemoryUpdatesSection(sections, memoryUpdates, memoryUpdatesCount, historyLimit);
+  appendMemoryUpdatesSection(sections, memoryUpdates, memoryUpdatesCount);
 
-  appendExternalsSection(
-    sections,
-    externals,
-    externalsCount,
-    externalSourceTally,
-    options,
-    historyLimit,
-  );
+  appendExternalsSection(sections, externals, externalsCount, externalSourceTally);
 
   sections.push('', ...(await usageSection(stores, window.since, until)));
 
@@ -1026,22 +998,18 @@ function appendDecisionsSection(
   sections: string[],
   decisions: readonly Extract<JournalEntry, { type: 'decision' }>[],
   decisionsCount: number,
-  routineDecisionsCount: number,
-  historyLimit: number,
 ): void {
-  if (decisionsCount > 0 || routineDecisionsCount > 0) {
+  if (decisionsCount > 0) {
     sections.push('', '## 聞かずに決めたこと');
-    const shownDecisions = decisions.slice(0, historyLimit);
+    const shownDecisions = decisions.slice(0, MAX_ITEMS);
     for (const entry of shownDecisions) {
-      sections.push(`- ${entry.at} ${brief(entry.decision)}（根拠: ${brief(entry.grounds, 80)}）`);
-    }
-    sections.push(...omitted(decisionsCount, shownDecisions.length, journalWhere('decision')));
-    if (routineDecisionsCount > 0) {
+      // 定型の行は札で見分けさせる: 器の機構が書いた行（人間・クローンの判断ではない）だと分かるように
+      const tag = entry.routine === true ? DIGEST_ROUTINE_DECISION_TAG : '';
       sections.push(
-        `（器の機構が定型で書いた記録 ${routineDecisionsCount} 件は一覧に入れていない。` +
-          '`journal_read` の types=["decision"] で見える）',
+        `- ${entry.at} ${tag}${brief(entry.decision)}（根拠: ${brief(entry.grounds, 80)}）`,
       );
     }
+    sections.push(...omitted(decisionsCount, shownDecisions.length, journalWhere('decision')));
   }
 }
 
@@ -1075,11 +1043,10 @@ function appendMemoryUpdatesSection(
   sections: string[],
   memoryUpdates: readonly Extract<JournalEntry, { type: 'memory_update' }>[],
   memoryUpdatesCount: number,
-  historyLimit: number,
 ): void {
   if (memoryUpdatesCount > 0) {
     sections.push('', '## 記憶の更新');
-    const shownMemoryUpdates = memoryUpdates.slice(0, historyLimit);
+    const shownMemoryUpdates = memoryUpdates.slice(0, MAX_ITEMS);
     for (const entry of shownMemoryUpdates) {
       // 無いバイト数を `0` として出さない: 「変化が無かった」と読めてしまうため
       const action = entry.action === undefined ? '' : `/${entry.action}`;
@@ -1101,14 +1068,11 @@ function appendExternalsSection(
   externals: readonly Extract<JournalEntry, { type: 'external_event' }>[],
   externalsCount: number,
   externalSourceTally: ReturnType<typeof createSourceTally>,
-  options: ActivityDigestOptions,
-  historyLimit: number,
 ): void {
   if (externalsCount > 0) {
     sections.push('', '## 届いた外部イベント');
     sections.push(EXTERNAL_EVENT_NOTE);
-    // 発行元別の件数の表（正確な総数）は縮めない: 一覧を縮めても総数は残すため
-    const shownExternals = externals.slice(0, historyLimit);
+    const shownExternals = externals.slice(0, MAX_ITEMS);
     for (const entry of shownExternals) {
       sections.push(`- ${entry.source}: ${brief(entry.summary, 120)}`);
     }
@@ -1142,10 +1106,7 @@ function appendExternalsSection(
         BODY_SHAPE_NOTE_TAIL,
     );
     const bodyShapeRows = summarizeExternalSources(externals);
-    const shownBodyShapeRows = bodyShapeRows.slice(
-      0,
-      options.trimHistory === false ? MAX_ITEMS : DIGEST_BODY_SHAPE_LIMIT,
-    );
+    const shownBodyShapeRows = bodyShapeRows.slice(0, MAX_ITEMS);
     for (const row of shownBodyShapeRows) {
       sections.push(
         `- ${row.source}: 同じ本文は ${row.distinctSummaries} 種。` +

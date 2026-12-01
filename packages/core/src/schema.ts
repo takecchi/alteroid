@@ -756,7 +756,7 @@ export const journalEntrySchema = z.discriminatedUnion('type', [
     notices: z.record(z.string(), z.number().int().nonnegative()),
     // `notices.situation` の中身の行ごとの長さ（和が `notices.situation` に一致する）。組めなかった回は持たない
     situationParts: z.record(z.string(), z.number().int().nonnegative()).optional(),
-    // このターンの入力になった合図ごとの、元の本文（`MANAGER_REPORT_BODY_LIMIT` で切る前）の長さ。先頭 `TURN_INPUT_SIGNALS_LIMIT` 件だけ
+    // このターンの入力になった合図ごとの、元の本文の長さ（かつて報告 1 件を 8,000 字で切っていた時期の行は、切る前の長さ）。先頭 `TURN_INPUT_SIGNALS_LIMIT` 件だけ
     // `chars` は本文に出た回数にかかわらず、その合図1件の切る前の長さ（束で同じ中身を1回しか出さなくても件数ぶん持つ）。
     // `rendered: false` は、束の本文にその合図の中身が出なかったことを表す（同じ中身の external の束の2件目以降・予算で本文を省いた古い報告）。出た合図は欄を持たない。
     // 欄を持たない古い行は「全件が本文に出た」と読む。`framingChars` は `rendered: false` の `chars` を引かない

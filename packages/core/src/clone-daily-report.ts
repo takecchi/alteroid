@@ -16,7 +16,7 @@ const DAILY_REPORT_LOOKUP = 30;
  * `Clone` が協力者へ渡す口。
  * 口の戻りは Promise を直に返す（`runInternal: (text) => this.#runInternal(text)`、`journal: (entry) => this.#journal(entry)`）:
  * 間に `async` の関数を挟むと `await` の段が増え、日報のターンと日誌の書き込みの時機が動く。`post` は同期のまま。
- * 構築の途中でこの協力者を作るので、`stores`・`tokenSavingExcerpt` は値ではなく読む関数にする。
+ * 構築の途中でこの協力者を作るので、`stores` は値ではなく読む関数にする。
  */
 export interface CloneDailyReportPorts {
   /** `Clone` の `#stores` */
@@ -27,8 +27,6 @@ export interface CloneDailyReportPorts {
   runInternal(text: string): Promise<TurnOutcome>;
   /** `Clone` の `post`（再試行の timer が追い合図を投函する） */
   post(event: InboxEvent): void;
-  /** `Clone` の `#tokenSavingExcerpt` */
-  tokenSavingExcerpt(): boolean;
 }
 
 /**
@@ -90,16 +88,12 @@ export class CloneDailyReport {
     const axes = range === null ? null : await this.#digest.axes();
     const digest =
       range === null || axes === null
-        ? await this.#digest.bare('full', { keepOversightHistory: true })
+        ? await this.#digest.bare('full')
         : await buildActivityDigest(
             this.#ports.stores(),
             range,
             axes.liveness,
             axes.awaitingBackground,
-            {
-              trimHistory: this.#ports.tokenSavingExcerpt(),
-              keepOversightHistory: true,
-            },
           ).catch(
             async (error: unknown) =>
               `（この日の記録をまとめられなかった: ${reasonOf(error)}）${await this.#digest.taskQueueHeadAfterFailure()}`,

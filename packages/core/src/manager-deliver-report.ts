@@ -1,5 +1,4 @@
 import { excerptLine } from './excerpt.js';
-import { reportDeliveryTextOf, reportFullTextOf } from './manager-notices.js';
 import { failedReportBodyOf, partialBeforeFailureOf } from './quota-stop-notice.js';
 import type { ManagerReportFiles } from './manager-outbox-fetch.js';
 import type { JournalEntryInput } from './schema.js';
@@ -99,12 +98,4 @@ export function quotaMarkArgsOf(text: string): {
       ...(said === undefined ? {} : { said }),
     },
   };
-}
-
-/** `#emit` へ渡す報告の本文。系統3の節約が無効なら、途中の発言を含む全文を配る（#5269 の前の形）。 */
-export function reportEmitTextOf(
-  tokenSavingExcerpt: boolean,
-  event: { managerId: string; text: string; fullText?: string },
-): string {
-  return tokenSavingExcerpt ? reportDeliveryTextOf(event) : reportFullTextOf(event);
 }

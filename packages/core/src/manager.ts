@@ -141,7 +141,6 @@ import {
   outwardReportDecisionOf,
   overtakenReportDecisionOf,
   quotaMarkArgsOf,
-  reportEmitTextOf,
 } from './manager-deliver-report.js';
 import {
   foldNoticeOf,
@@ -188,7 +187,6 @@ import type { ManagerRescueStash } from './manager-rescue-stash.js';
 import { withCgroupEventsNote } from './cgroup-events.js';
 import { withSystemErrorNote } from './system-error.js';
 import type { NoticeResetMatch } from './token-reset-match.js';
-import { resolveTokenSavingExcerpt } from './token-saving-switches.js';
 import { classifyUsageNotice, isRateLimitReason } from './usage-limits.js';
 import type { TokenRotatorObservation } from './token-rotator.js';
 import { UsageRecordOrder, type UsageRecordTicket } from './usage.js';
@@ -1334,8 +1332,6 @@ export interface ManagerPoolOptions {
   generateManagerId?: () => string;
   workspace?: WorkspacePolicy;
   withheldReportFlushMs?: number;
-  /** 系統3「抜粋・予算」の節約を掛けるか（既定は掛ける。省略は `process.env` の `ALTEROID_TOKEN_SAVING_EXCERPT`）。 */
-  tokenSavingExcerpt?: boolean;
   synthesizedNoticeWindowMs?: number;
   /** 枠だけの束をプール全体で1通にまとめる固定窓（既定 {@link QUOTA_STOP_WINDOW_MS}）。試験が短くするための口。 */
   quotaStopWindowMs?: number;
@@ -1650,8 +1646,6 @@ class Pool implements ManagerPool {
   readonly #taskLink: ManagerTaskLink;
   /** 構築時に一度だけ確定し、以後 `process.env` を読み直さない。 */
   readonly #withheldReportFlushMs: number;
-  /** 構築時に一度だけ確定する（`ALTEROID_TOKEN_SAVING_EXCERPT`）。偽なら報告を最後の発言だけにせず、畳んだ報告の抜粋の予算を #5414 の前に戻す。 */
-  readonly #tokenSavingExcerpt: boolean;
   /** 枠だけの束のプール全体の窓と、窓を外した後の flush の集合（`QuotaStopWindows`）。 */
   readonly #quotaWindows: QuotaStopWindows;
   /** 「取り戻した」知らせの窓と、resume が戻れたかの確認（`RestoredWindows`）。 */
@@ -1875,7 +1869,6 @@ class Pool implements ManagerPool {
     codexAuth,
     now,
     withheldReportFlushMs,
-    tokenSavingExcerpt,
     synthesizedNoticeWindowMs,
     quotaStopWindowMs,
     resumeConfirmTimeoutMs,
@@ -1919,7 +1912,6 @@ class Pool implements ManagerPool {
       persist: (record) => this.#persist(record),
       now: () => this.#now(),
       nowIso: () => this.#nowIso(),
-      tokenSavingExcerpt: () => this.#tokenSavingExcerpt,
       withheldReportFlushMs: () => this.#withheldReportFlushMs,
       emitFlush: (managerId, text) => {
         this.#emit(managerId, 'report', text, undefined, undefined, 'flush');
@@ -2082,7 +2074,6 @@ class Pool implements ManagerPool {
       if (unsubscribe !== undefined) this.#unsubscribeDirectPushes.push(unsubscribe);
     }
     this.#withheldReportFlushMs = withheldReportFlushMs ?? resolveWithheldReportFlushMs();
-    this.#tokenSavingExcerpt = tokenSavingExcerpt ?? resolveTokenSavingExcerpt();
     const w = createWindows({
       records: this.#records,
       tokenIdentities: this.#tokenIdentities,
@@ -5592,7 +5583,7 @@ class Pool implements ManagerPool {
         this.#emit(
           event.managerId,
           'report',
-          reportEmitTextOf(this.#tokenSavingExcerpt, event),
+          reportFullTextOf(event),
           undefined,
           undefined,
           'full',
@@ -5628,8 +5619,7 @@ class Pool implements ManagerPool {
       this.#emit(
         event.managerId,
         'report',
-        // 系統3の節約が無効なら、途中の発言を含む全文を配る（#5269 の前の形）
-        reportEmitTextOf(this.#tokenSavingExcerpt, event),
+        reportFullTextOf(event),
         undefined,
         undefined,
         'full',

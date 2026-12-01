@@ -10,7 +10,6 @@ import type { Job } from './schema.js';
 import {
   WITHHELD_REPORT_EXCERPT,
   WITHHELD_REPORT_LISTING_BUDGET,
-  WITHHELD_REPORT_LISTING_BUDGET_BEFORE_SAVING,
   describeBackgroundWaitElapsed,
   renderWithheldExcerpts,
   trimWithheldExcerpts,
@@ -37,8 +36,6 @@ interface WithheldReportsStoreDeps {
   persist: (record: ManagerRecord) => Promise<void>;
   now: () => number;
   nowIso: () => string;
-  /** `Pool` が組み立ての後ろで決める値なので、読むときに引く。 */
-  tokenSavingExcerpt: () => boolean;
   withheldReportFlushMs: () => number;
   /** 期限を過ぎた在庫を配る。`Pool#emit` の `'report'` ・`'flush'` の形。 */
   emitFlush: (managerId: string, text: string) => void;
@@ -64,7 +61,6 @@ export class WithheldReportsStore {
   readonly #persist: WithheldReportsStoreDeps['persist'];
   readonly #now: () => number;
   readonly #nowIso: () => string;
-  readonly #tokenSavingExcerpt: () => boolean;
   readonly #withheldReportFlushMs: () => number;
   readonly #emitFlush: WithheldReportsStoreDeps['emitFlush'];
 
@@ -73,7 +69,6 @@ export class WithheldReportsStore {
     this.#persist = deps.persist;
     this.#now = deps.now;
     this.#nowIso = deps.nowIso;
-    this.#tokenSavingExcerpt = deps.tokenSavingExcerpt;
     this.#withheldReportFlushMs = deps.withheldReportFlushMs;
     this.#emitFlush = deps.emitFlush;
   }
@@ -154,7 +149,7 @@ export class WithheldReportsStore {
           ...(existing?.excerpts ?? []),
           { at: now, line: excerptLine(text, WITHHELD_REPORT_EXCERPT) },
         ],
-        this.#listingBudget(),
+        WITHHELD_REPORT_LISTING_BUDGET,
       ),
       breakdown: awaitingBackground.breakdown,
       // 在り高は足さず上書きする: `awaitingBackground.count` は runner がその回に見た在り高で増分ではなく、足すと二重に数える。
@@ -162,12 +157,6 @@ export class WithheldReportsStore {
       // `flushedAt` は持ち越す: オブジェクトを作り直すので、落とすと `flush()` の「エピソードにつき1本だけ」が壊れる。
       ...(existing?.flushedAt === undefined ? {} : { flushedAt: existing.flushedAt }),
     });
-  }
-
-  #listingBudget(): number {
-    return this.#tokenSavingExcerpt()
-      ? WITHHELD_REPORT_LISTING_BUDGET
-      : WITHHELD_REPORT_LISTING_BUDGET_BEFORE_SAVING;
   }
 
   // 在庫を書き換えるのはここだけにする: 台帳の写し（`Job.withheldReports`）を書き忘れる経路を作らないため（#4626）
@@ -238,7 +227,7 @@ export class WithheldReportsStore {
         `${String(withheld.count)} 本配っていない（最初 ${withheld.firstAt} / ` +
         `最後 ${withheld.lastAt}）。全文は日誌に在る（\`journal_read q=${managerId}\` ` +
         `since=最初の少し前 until=最後の少し後）。\n` +
-        `畳んだ報告の冒頭（古い順）:\n${renderWithheldExcerpts(withheld.excerpts, withheld.count, this.#listingBudget())}\n）`,
+        `畳んだ報告の冒頭（古い順）:\n${renderWithheldExcerpts(withheld.excerpts, withheld.count)}\n）`,
       appended: true,
     };
   }

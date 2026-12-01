@@ -149,7 +149,7 @@ function renderMeasured(
   }
 
   const s = m.signals;
-  out.push('', '### A5. 合図（signals。先頭 20 件まで。chars は 8000 字で切る前の長さ）');
+  out.push('', '### A5. 合図（signals。先頭 20 件まで。chars は本文の長さ。報告の本文は切らない）');
   for (const k of s.byKind) {
     const bodyless = (BODYLESS_SIGNAL_KINDS as readonly string[]).includes(k.kind);
     out.push(
@@ -157,12 +157,10 @@ function renderMeasured(
         k.chars === null
           ? `字数は集計しない（${bodyless ? '本文を持たない種類は束のとき 0 で書かれ、取れない' : '取れない'}）`
           : distTail(k.chars)
-      }${k.overLimit > 0 ? ` / 8000 字超（頭だけがモデルに入る）${k.overLimit}件` : ''}`,
+      }`,
     );
   }
-  out.push(
-    `  8000 字を超えた報告系の合図（切られた分）: ${s.overLimitTotal} 件 / chars が取れない合図 ${s.missingChars}`,
-  );
+  out.push(`  chars が取れない合図 ${s.missingChars}`);
   out.push(
     `  取れなかった分（先頭 20 件より後。signalsOmitted）: ${s.omitted.total} 件（${s.omitted.rows} ターン）。その kind・chars は分からない`,
   );
@@ -285,12 +283,6 @@ function renderContamination(c: ConversationAnalysis['contamination']): string[]
     `  配達行の注記「途中の発言を含む全文 N 字」: 報告系の配達行 ${f.reportRows} のうち注記あり ${f.rowsWithNote}（${pct(f.noteShare)}）`,
     `    全文 N: ${dist(f.fullChars)}`,
     `    途中の発言の量の目安（N − 主文の字数）: ${dist(f.intermediateChars)}${f.inconsistent > 0 ? ` / N が主文より小さい行 ${f.inconsistent}（読み取りが合わない）` : ''}`,
-  );
-  const ol = c.overLimit;
-  out.push(
-    `  8000 字超の報告: 報告系の配達行 ${ol.reportRows} のうち主文が ${n(ol.limit)} 字（コードポイント）を超える行 ${ol.rowsOverLimit}（${pct(ol.share)}）。` +
-      '「⚠ 本文が長いので頭の…」の注記はプロンプト組み立て時に付き、日誌には書かれないので、その注記の件数は文面から数えられない（上の条件を満たす行数が、付くはずの数）',
-    `    報告1件の字数の分布: ${dist(ol.reportChars)}`,
   );
   out.push('  本文の中身の目安（報告の主文。注記と拒否の答え方の定型を除いた）:');
   out.push(patternLine('配達行（クローンへ渡った方）', c.patterns.delivery));

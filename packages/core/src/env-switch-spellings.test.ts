@@ -5,10 +5,9 @@ import { resolveRefusalAutoReopen } from './clone-refusal.js';
 import { CLONE_HUMAN_PRIORITY_ENV_KEY, resolveCloneHumanPriority } from './clone.js';
 import { clearRecentTracesForTesting, recentDroppedTraces } from './dropped-record.js';
 import { clearEnvSwitchNotesForTesting } from './env-switch.js';
-import { resolveTokenSavingExcerpt } from './token-saving-switches.js';
 import { resolveMemoryGuard } from './tools.js';
 
-// 環境変数の on/off の読み方（5か所）の、受け付ける綴りと、知らない綴り・空・空白だけの扱いを縛る。
+// 環境変数の on/off の読み方の、受け付ける綴りと、知らない綴り・空・空白だけの扱いを縛る。
 // 「揃えて変わる所」は新しい形で縛る（寄せる前のコードでは落ちる）。
 
 afterEach(() => {
@@ -73,36 +72,6 @@ describe('拒否の自動の開き直し（ALTEROID_REFUSAL_AUTO_REOPEN。既定
 
   it('知らない綴りは有効のまま、小文字にした綴りを返す（投げない）', () => {
     expect(resolve(' Maybe ')).toEqual({ enabled: true, unrecognized: 'maybe' });
-  });
-});
-
-describe('トークン節約（ALTEROID_TOKEN_SAVING_EXCERPT。既定は有効）', () => {
-  const resolve = (raw: string | undefined): boolean =>
-    resolveTokenSavingExcerpt({ ALTEROID_TOKEN_SAVING_EXCERPT: raw });
-
-  it.each(['on', '1', 'true', 'ON', ' True '])('有効の綴り %j（今のまま）', (raw) => {
-    expect(resolve(raw)).toBe(true);
-  });
-
-  it.each(['off', '0', 'false', 'OFF', ' False '])('無効の綴り %j（今のまま）', (raw) => {
-    expect(resolve(raw)).toBe(false);
-  });
-
-  it('知らない綴りは既定へ倒し、痕跡を1回だけ残す（今のまま）', () => {
-    expect(resolve('maybe')).toBe(true);
-    expect(resolve('maybe')).toBe(true);
-    expect(recentDroppedTraces()).toHaveLength(1);
-  });
-
-  // 揃って変わる所
-  it.each(['yes', 'enabled'])('有効の綴り %j が増える（前は知らない綴りで既定）', (raw) => {
-    expect(resolve(raw)).toBe(true);
-    expect(recentDroppedTraces()).toHaveLength(0);
-  });
-
-  it.each(['no', 'disabled'])('無効の綴り %j が増える（前は知らない綴りで既定の有効）', (raw) => {
-    expect(resolve(raw)).toBe(false);
-    expect(recentDroppedTraces()).toHaveLength(0);
   });
 });
 

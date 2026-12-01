@@ -47,7 +47,6 @@ import {
   restoredInboxEventVerdict,
   type RestoredInboxEventVerdict,
 } from './inbox-staleness.js';
-import { resolveTokenSavingExcerpt } from './token-saving-switches.js';
 import {
   describeAnthropicRoute,
   describeToolSearch,
@@ -77,7 +76,6 @@ import {
   externalBatchPrompt,
   externalBatchUnrenderedIds,
   mixedSignalBatchPrompt,
-  MANAGER_REPORT_BODY_LIMIT,
   payloadText,
   renderPayload,
   type ConfirmationLiveness,
@@ -704,8 +702,6 @@ class Clone implements CloneHost {
   #lastPluginsDigest = '';
   /** 前回日誌へ書いた、init の plugin の読み込み結果の指紋（`#apply` の `session_started`）。 */
   #lastPluginLoadDigest: string | null = null;
-  // 節約スイッチ（`token-saving-switches.ts`）。構築時に1回だけ読み、以後 env を読み直さない（`#inboxSettleMs` と同じ形）
-  readonly #tokenSavingExcerpt: boolean;
   readonly #sessionStore: SessionStore | undefined;
   /** 直前に人間の発言のターンを回した会話。会話が切り替わったことを次のターンの入力で名乗るため。 */
   // 永続化しない: 再起動の後はセッションの文脈も作り直されるので、そこで「切り替わった」と言える相手が無いため
@@ -977,14 +973,13 @@ class Clone implements CloneHost {
   readonly #promptSnapshot = new ClonePromptSnapshotState();
   /**
    * 直近の状況の要約（digest）を組み立てる協力者（`clone-digest.ts`）。日誌は書かない。
-   * 口は呼ばれるまで読まない関数で組む（`#stores`・`#managers`・`#tokenSavingExcerpt` は constructor の中で入る）。
+   * 口は呼ばれるまで読まない関数で組む（`#stores`・`#managers` は constructor の中で入る）。
    * `Clone` 側の呼びは `await this.#digest.x()` の 1 段のまま: `await` の段を増やさないため。
    */
   readonly #digest = new CloneDigest(
     {
       stores: () => this.#stores,
       managers: () => this.#managers,
-      tokenSavingExcerpt: () => this.#tokenSavingExcerpt,
     },
     this.#distillMemory,
   );
@@ -1132,7 +1127,6 @@ class Clone implements CloneHost {
     this.#mergedBatchLimit = mergedBatchLimit ?? MERGED_BATCH_SIZE_LIMIT;
     this.#inboxSettleMs = inboxSettleMs ?? resolveInboxSettleMs(envSource);
     this.#reportSettleMs = reportSettleMs ?? resolveReportSettleMs(envSource);
-    this.#tokenSavingExcerpt = resolveTokenSavingExcerpt(envSource);
     this.#daily = new CloneDailyReport(
       {
         stores: () => this.#stores,
@@ -1141,7 +1135,6 @@ class Clone implements CloneHost {
         post: (event) => {
           this.post(event);
         },
-        tokenSavingExcerpt: () => this.#tokenSavingExcerpt,
       },
       this.#digest,
       dailyReportRetryDelaysMs ?? DAILY_REPORT_RETRY_DELAYS_MS,
@@ -1198,7 +1191,6 @@ class Clone implements CloneHost {
         ...(syncRunnerToken === undefined ? {} : { syncRunnerToken }),
         ...(agentTokenPushes === undefined ? {} : { agentTokenPushes }),
         ...(attachmentLimits === undefined ? {} : { attachmentLimits }),
-        tokenSavingExcerpt: this.#tokenSavingExcerpt,
       });
     // 握り潰さない: 生き残ると HTTP は答え続け、受信箱は積まれ続けたまま誰も気づかない（落ちて再起動すれば `#restoreUnread` が配り直す）
     // `.catch(...)` まで含めた Promise を保持する: 素の `#pump()` だと、`stop()` が待つより前に投げた分が unhandled rejection になるため
@@ -2208,7 +2200,6 @@ class Clone implements CloneHost {
       origin,
       new Date(),
       attached?.linesOf,
-      this.#reportBodyLimit(),
     );
     this.#noteUnrenderedSignals(unrenderedIds);
     await this.#runInternal(prompt, 'normal', attached?.images, origin.conversationId);
@@ -2257,7 +2248,7 @@ class Clone implements CloneHost {
       const liveness = await this.#confirmationLivenessOf(event);
       const origin = await this.#managerOrigin(event.managerId);
       origins.add(origin.conversationId);
-      items.push(managerPrompt(event, origin, liveness, now, [], this.#reportBodyLimit()));
+      items.push(managerPrompt(event, origin, liveness, now, []));
     }
     // 同じ担当の報告が隣り合って2件以上続く所は塊にする（見出しと「補足・訂正がある可能性」の注意を保つ）。質問・確認・external・別の担当を挟んだ報告は塊にしない: 順序を入れ替えないため
     const grouped: MixedBatchItem[] = [];
@@ -2795,11 +2786,6 @@ class Clone implements CloneHost {
   // 1本のメソッドにする: 式 `this.#delivery.inbox.size + this.#delivery.deferredCount` を毎ターンの状況の節と `manager_list` の2箇所に書き写すと、どちらかだけ直して2つの数字が食い違いうるため
   #queuedInMemoryCount(): number {
     return this.#delivery.inbox.size + this.#delivery.deferredCount;
-  }
-
-  // 系統3のスイッチが無効なら報告の本文を切らない（#5466 の前の形）
-  #reportBodyLimit(): number {
-    return this.#tokenSavingExcerpt ? MANAGER_REPORT_BODY_LIMIT : Number.POSITIVE_INFINITY;
   }
 
   // 書き込みの完了を待ってから消す: 待たないと短いターンでは消し込みが書き込みを追い越し、消したはずの合図が後から書かれて起動のたびに永久に配り直されるため
@@ -3656,7 +3642,6 @@ class Clone implements CloneHost {
       liveness,
       new Date(),
       attached?.linesOf.get(event.id),
-      this.#reportBodyLimit(),
     );
     await this.#runInternal(prompt, 'normal', attached?.images ?? [], origin.conversationId);
     return;

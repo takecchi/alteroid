@@ -2,7 +2,6 @@
 // 読み取りのみ・通信なし。接頭辞と注記の字面は書き手の定数を import して使い、ここへ書き写さない（書き写すと書き手だけが直されて静かに外れる）。
 // 日誌の行には `direction` / `kind` の欄が無い。種類は `text` の接頭辞（`exchange-kind.ts`）と `[managerId/kind]` の形で表されている。
 import {
-  MANAGER_REPORT_BODY_LIMIT,
   REPORT_FULL_TEXT_NOTE_MARK,
   REPORT_SYNTHESIZED_NOTE_MARK,
   REPORT_WITHHELD_NOTE_MARK,
@@ -10,8 +9,6 @@ import {
 import { DENIAL_REPLY_ROUTE } from './denial-key.js';
 import { EXCHANGE_KIND_PREFIXES } from './exchange-kind.js';
 import type { InboxEvent } from './schema.js';
-
-export { MANAGER_REPORT_BODY_LIMIT };
 
 type ManagerMessageKind = Extract<InboxEvent, { type: 'manager_message' }>['kind'];
 

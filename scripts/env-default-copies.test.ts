@@ -8,7 +8,6 @@ import { readScheduleConfig } from '../apps/daemon/src/schedule.js';
 import { APP_ENV_VAR_DEFAULTS } from '../packages/core/src/app-env-var-defaults.js';
 import { resolveInboxSettleMs, resolveReportSettleMs } from '../packages/core/src/clone.js';
 import { parseTimeOfDay } from '../packages/core/src/schedule.js';
-import { resolveTokenSavingExcerpt } from '../packages/core/src/token-saving-switches.js';
 import { resolveWithheldReportFlushMs } from '../packages/core/src/withheld-reports.js';
 
 // 既定値は、各読み手（コード）・`APP_ENV_VAR_DEFAULTS`（画面の「既定」と播種）・`compose.yaml` の `${VAR:-既定}` に写されている。
@@ -34,7 +33,6 @@ const READER_DEFAULTS: Record<string, (() => string) | null> = {
   ALTEROID_INBOX_SETTLE_MS: () => String(resolveInboxSettleMs(NO_ENV)),
   ALTEROID_REPORT_SETTLE_MS: () => String(resolveReportSettleMs(NO_ENV)),
   ALTEROID_WITHHELD_REPORT_FLUSH_MS: () => String(resolveWithheldReportFlushMs(NO_ENV)),
-  ALTEROID_TOKEN_SAVING_EXCERPT: () => (resolveTokenSavingExcerpt(NO_ENV) ? '1' : '0'),
 };
 
 // 時刻は `TimeOfDay` の形で比べる（文字列の綴りの違いで割れないように）
