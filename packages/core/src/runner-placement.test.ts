@@ -1030,3 +1030,113 @@ describe('配置の resources を配置の外へ渡す（RunnerRegistryOptions.o
     await registry.stop();
   });
 });
+
+describe('pids が逼迫した器は、点数で勝っても後回しにする（段 1: pids 逼迫）', () => {
+  const MEMORY = {
+    limitBytes: 32_000_000_000,
+    usedBytes: 8_000_000_000,
+    source: 'cgroup',
+  } as const;
+
+  // 点数が大きいほうの器: CPU が多く委譲が無い。pids の割合だけを引数にして、点数の差は固定する。
+  function strong(runnerId: string, current: number): FakeRunner {
+    return new FakeRunner(runnerId, {
+      memory: MEMORY,
+      cpu: { cores: 32, source: 'cgroup' },
+      managers: 0,
+      pids: { current, max: 1000 },
+    });
+  }
+  // 点数が小さいほうの器: CPU が少なく委譲を抱えている。
+  function weak(runnerId: string, current: number): FakeRunner {
+    return new FakeRunner(runnerId, {
+      memory: MEMORY,
+      cpu: { cores: 4, source: 'cgroup' },
+      managers: 4,
+      pids: { current, max: 1000 },
+    });
+  }
+
+  async function decide(
+    runners: FakeRunner[],
+    prepare?: (registry: ReturnType<typeof createRunnerRegistry>) => void,
+  ): Promise<{ chosen: string; decision: PlacementDecision }> {
+    const decisions: PlacementDecision[] = [];
+    const registry = createRunnerRegistry(runners, {
+      onPlacementDecision: (decision) => {
+        decisions.push(decision);
+      },
+    });
+    prepare?.(registry);
+    const chosen = await registry.select({});
+    await registry.stop();
+    expect(decisions).toHaveLength(1);
+    return { chosen: chosen.runnerId, decision: decisions[0]! };
+  }
+
+  function tiersOf(decision: PlacementDecision): Record<string, string> {
+    return Object.fromEntries(decision.candidates.map((c) => [c.runnerId, c.tier]));
+  }
+
+  it('点数では勝つ 85% の器より、点数で負ける 50% の器が選ばれる', async () => {
+    const { chosen, decision } = await decide([strong('runner-85', 850), weak('runner-50', 500)]);
+
+    const score = new Map(decision.candidates.map((c) => [c.runnerId, c.score]));
+    expect(score.get('runner-85')!).toBeGreaterThan(score.get('runner-50')!);
+    expect(chosen).toBe('runner-50');
+  });
+
+  it('境目: 79.9%（799/1000）は健全の段、80%（800/1000）は逼迫の段', async () => {
+    const { decision } = await decide([strong('runner-799', 799), strong('runner-800', 800)]);
+
+    expect(tiersOf(decision)).toEqual({ 'runner-799': 'healthy', 'runner-800': 'pids-pressure' });
+  });
+
+  it('全台が逼迫なら、点数の高いほうが選ばれる（断らない）', async () => {
+    const { chosen, decision } = await decide([weak('runner-weak', 850), strong('runner-strong', 900)]);
+
+    expect(tiersOf(decision)).toEqual({
+      'runner-weak': 'pids-pressure',
+      'runner-strong': 'pids-pressure',
+    });
+    expect(chosen).toBe('runner-strong');
+  });
+
+  it('逼迫は、聞けなかった器と飽和の器より前に来る', async () => {
+    const unreachable = new FakeRunner('runner-unreachable', { managers: 0 });
+    unreachable.fails = true;
+    const { chosen, decision } = await decide(
+      [
+        strong('runner-saturated', 400),
+        unreachable,
+        weak('runner-pressured', 990),
+      ],
+      (registry) => registry.notePidsSaturationSign('runner-saturated', 'fork-denied'),
+    );
+
+    expect(tiersOf(decision)).toEqual({
+      'runner-saturated': 'pids-saturated',
+      'runner-unreachable': 'unreachable',
+      'runner-pressured': 'pids-pressure',
+    });
+    expect(chosen).toBe('runner-pressured');
+  });
+
+  it('pids を報告しない器は、逼迫の段に入らない', async () => {
+    const silent = new FakeRunner('runner-silent', { memory: MEMORY, managers: 0 });
+    const { decision } = await decide([silent, strong('runner-pressured', 850)]);
+
+    expect(tiersOf(decision)).toEqual({
+      'runner-silent': 'healthy',
+      'runner-pressured': 'pids-pressure',
+    });
+  });
+
+  it('describePlacementDecision は逼迫の段を名前で出す', async () => {
+    const { decision } = await decide([strong('runner-85', 850), weak('runner-50', 500)]);
+
+    const line = describePlacementDecision(decision);
+    expect(line).toContain('runner-85（pids 逼迫');
+    expect(line).toContain('runner-50（健全');
+  });
+});
