@@ -199,6 +199,12 @@ export const runnerResumeCommandSchema = z.object({
   cwd: z.string().min(1),
   request: z.string().min(1),
   message: z.string().optional(),
+  /**
+   * `message` が alteroid だけで組んだ1通なら `true`（SDK へ `isSynthetic` で渡す）。`true` のときだけ載せる。
+   * 版のずれ: `z.object` は未知の欄を捨てるので、古い runner はこの欄を読まず今までどおり利用者の発言として渡す。
+   * 新しい runner に古いデーモンが送れば欄が無いだけで、同じく利用者の発言になる。
+   */
+  messageSynthetic: z.boolean().optional(),
   entries: z.array(z.unknown()).optional(),
   /**
    * 作業者（サブエージェント）の会話の記録。`subpath` は `subagents/` で始まるもの（`agent_metadata` の行も含む）。
@@ -289,6 +295,12 @@ export interface RunnerResumeResult {
 export const runnerMessageCommandSchema = z.object({
   text: z.string().min(1),
   attachments: z.array(runnerAttachmentSchema).optional(),
+  /**
+   * `text` が alteroid だけで組んだ1通なら `true`（SDK へ `isSynthetic` で渡す）。`true` のときだけ載せる。
+   * 版のずれ: `z.object` は未知の欄を捨てるので、古い runner はこの欄を読まず今までどおり利用者の発言として渡す。
+   * 新しい runner に古いデーモンが送れば欄が無いだけで、同じく利用者の発言になる。
+   */
+  synthetic: z.boolean().optional(),
 });
 
 /** 鍵を環境変数で配らず命令として降ろす: 環境変数は起動時に凍り、鍵を直すのに走行中の仕事を失うことになるため。 */
@@ -1556,6 +1568,8 @@ export interface RunnerClient {
     managerId: string,
     text: string,
     attachments?: readonly RunnerAttachment[],
+    /** 真なら alteroid だけで組んだ1通（{@link AgentUserInput.synthetic}）。偽・省略は依頼者の言葉を含む。 */
+    synthetic?: boolean,
   ): Promise<boolean>;
   /** `decision` は `delivered` が true でも欠けうる。欠けた回を allow/deny の既定値へ倒さない（journal は「不明」として扱う）。 */
   answer(managerId: string, answer: RunnerAnswerCommand): Promise<RunnerAnswerOutcome>;

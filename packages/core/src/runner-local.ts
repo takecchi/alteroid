@@ -185,8 +185,9 @@ class LocalRunner implements RunnerClient {
     managerId: string,
     text: string,
     attachments?: readonly RunnerAttachment[],
+    synthetic?: boolean,
   ): Promise<boolean> {
-    return this.#host.send(managerId, text, attachments);
+    return this.#host.send(managerId, text, attachments, synthetic);
   }
 
   async answer(managerId: string, answer: RunnerAnswerCommand): Promise<RunnerAnswerOutcome> {

@@ -963,9 +963,12 @@ class HttpRunner implements RunnerClient {
     managerId: string,
     text: string,
     attachments?: readonly RunnerAttachment[],
+    synthetic?: boolean,
   ): Promise<boolean> {
     await this.#call('POST', `/managers/${encodeURIComponent(managerId)}/messages`, {
       text,
+      // 真のときだけ載せる: 欄を知らない古い runner は黙って捨て、今までどおり利用者の発言として扱う
+      ...(synthetic === true ? { synthetic: true } : {}),
       // 添付が無ければ欄ごと省く: 欄を知らない古い runner は黙って捨てるので、添付を送る前に `ManagerPool` が名乗りを確かめているため
       ...(attachments === undefined || attachments.length === 0 ? {} : { attachments }),
     });

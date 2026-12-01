@@ -3834,6 +3834,8 @@ class Clone implements CloneHost {
     readSignalIds: readonly string[] = [],
     /** 回答のターンが答えた承認の `taskIds`（自動 done が、回答の返答で閉じる task を絞るため）。 */
     answeredTaskIds: readonly string[] = [],
+    /** 真なら入力を `synthetic` で積む（{@link AgentUserInput.synthetic}）。人間の発言・承認への人間の回答のターンだけが偽。 */
+    synthetic = false,
   ): Promise<TurnOutcome> {
     if (kind !== 'distill') this.#distillMemory.markActivity();
 
@@ -3905,7 +3907,7 @@ class Clone implements CloneHost {
       const input = await this.#turnInput.withFreshMemory(withHumanActions);
       timer?.add('composeInput', Date.now() - composeStartedAt);
       timer?.modelStarted();
-      this.#pushInput(input, images);
+      this.#pushInput(input, images, synthetic);
       // `#ensureQuery` より後で送る: セッションの起動そのものはまだ考え始めておらず、先に送ると手が動いていないのに考えていると言うことになるため
       this.#emit(conversationId, { type: 'thinking' });
       // 送った後に書く: 入力を投げるまでの時間と順序を観測で動かさないため。書けなくてもターンは止めない
@@ -3951,7 +3953,8 @@ class Clone implements CloneHost {
     /** 仕事が属する会話（{@link Turn.originConversationId}）。マネージャーからの一件のターンだけが渡す。 */
     originConversationId: string | null = null,
   ): Promise<TurnOutcome> {
-    return this.#runTurn(null, text, kind, null, images, originConversationId);
+    // 合図は alteroid が組んだものなので synthetic。人間の言葉を運ぶ `#runHumanTurn` と `human_answer` は `#runTurn` を直接呼んで偽のままにする
+    return this.#runTurn(null, text, kind, null, images, originConversationId, [], [], true);
   }
 
   // 「消された」と「読めなかった」を区別する: 前者は本文なしのターンが正しく、後者は器の瞬断で本文なしで動かす理由にならないため
@@ -4104,10 +4107,14 @@ class Clone implements CloneHost {
     };
   }
 
-  #pushInput(text: string, images: readonly AgentInputImage[] = []): void {
+  #pushInput(text: string, images: readonly AgentInputImage[] = [], synthetic = false): void {
     // `#usageBlockedAccumulatedChars` を積む場所はここ1か所だけ: `#runTurn` 側で数え直すと、並び順（`composeTurnInputText`）が変わったときに二重管理になるため。
     this.#usageBlockedAccumulatedChars += text.length;
-    this.#sdkSession.enqueueInput(images.length === 0 ? { text } : { text, images });
+    this.#sdkSession.enqueueInput({
+      text,
+      ...(images.length === 0 ? {} : { images }),
+      ...(synthetic ? { synthetic: true } : {}),
+    });
     this.#sdkSession.wakeInput();
   }
 

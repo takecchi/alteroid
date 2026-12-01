@@ -422,6 +422,8 @@ export class ManagerReattach {
           message,
           undefined,
           relocating ? markMissing : markResumeFailed,
+          // 再起動の知らせ（`message`）は alteroid だけで組んだ1通なので synthetic
+          true,
         );
         // 関門より前に「開き直せない」と分かる回（session_id が無い・cwd が分からない）は、断ったのではなく入り直せないことが事実なので、従来どおり印を立てる。
         if (!relocating && (outcome === 'no-session' || outcome === 'workspace-path-unknown')) {
@@ -524,7 +526,7 @@ export class ManagerReattach {
     await this.#persist(record);
     // `runner.send()` の失敗は無視する: 本体の resume は成功しており、この一言が届かなくても致命ではない。
     if (swapNotice !== undefined) {
-      await runner.send(job.id, swapNotice).catch(() => undefined);
+      await runner.send(job.id, swapNotice, undefined, true).catch(() => undefined);
     }
     await this.#journalExchange(
       'outbound',

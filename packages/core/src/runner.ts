@@ -1926,7 +1926,7 @@ class Host implements RunnerHost {
             const input = placing instanceof Promise ? await placing : placing;
             // 置いている間に畳まれたら積まずに畳み待ちへ落ちる: `push()` は畳み済みなら黙って捨てるので、成功と答えると追加の一言が誰にも届かないため
             if (!current.stopping && this.#sessions.get(command.managerId) === current) {
-              current.push(input.text, input.images);
+              current.push(input.text, input.images, command.messageSynthetic === true);
               return { cwd: current.cwd, reusedLiveSession: true, ...this.#generationOf(current) };
             }
           }
@@ -1984,6 +1984,7 @@ class Host implements RunnerHost {
           resumeInput?.images,
           command.subagents,
           command.peers,
+          command.messageSynthetic === true,
         );
         if (parked !== undefined) session.releaseAdoptedPeers();
       } catch (error) {
@@ -2011,6 +2012,7 @@ class Host implements RunnerHost {
     managerId: string,
     text: string,
     attachments?: readonly RunnerAttachment[],
+    synthetic?: boolean,
   ): Promise<boolean> {
     const session = this.#sessions.get(managerId);
     // 畳み中は積まず `false` を返す: `push()` は黙って捨てるので、`true` を返すと誰にも読まれない本文が 200 で返るため
@@ -2018,7 +2020,7 @@ class Host implements RunnerHost {
     const placing = this.#attachmentInput(managerId, text, attachments);
     const input = placing instanceof Promise ? await placing : placing;
     if (session.stopping || this.#sessions.get(managerId) !== session) return false;
-    session.push(input.text, input.images);
+    session.push(input.text, input.images, synthetic === true);
     return true;
   }
 
@@ -3030,6 +3032,7 @@ class RunnerSession {
     images?: readonly AgentInputImage[],
     subagents?: readonly SubagentTranscriptSeed[],
     peers?: readonly (PeerRolloutSeed & { provider: string })[],
+    messageSynthetic = false,
   ): void {
     this.#resumeState.beginResume(sessionId, entries, subagents);
     // peer の分は `#resumeState` に入れない: 主の `load()` で使い切る材料ではなく、`peer_reply` が来た回に戻す（置き場が資格の状態に依るため）
@@ -3037,7 +3040,7 @@ class RunnerSession {
       if (peer.provider !== 'codex') continue;
       this.#peerSeeds.set(peer.peerId, peer);
     }
-    if (message !== undefined) this.push(message, images);
+    if (message !== undefined) this.push(message, images, messageSynthetic);
     this.#open(sessionId);
   }
 
@@ -3088,11 +3091,14 @@ class RunnerSession {
   }
 
   // 作業者の完了を契機に呼ばない: 同一の query ストリームで完了が現れるので、呼ぶと SDK の自己継続と二重にターンが回るため
-  push(text: string, images?: readonly AgentInputImage[]): void {
+  // `synthetic` は alteroid だけで組んだ1通のときだけ真（{@link AgentUserInput.synthetic}）。既定を偽にする: 依頼者の言葉を synthetic に数えると、auto mode の分類器がその依頼を利用者の発言として扱わなくなるため
+  push(text: string, images?: readonly AgentInputImage[], synthetic = false): void {
     if (this.#sdkSession.stopped) return;
-    this.#sdkSession.enqueueInput(
-      images === undefined || images.length === 0 ? { text } : { text, images },
-    );
+    this.#sdkSession.enqueueInput({
+      text,
+      ...(images === undefined || images.length === 0 ? {} : { images }),
+      ...(synthetic ? { synthetic: true } : {}),
+    });
     this.#sdkSession.setStatus('running');
     this.#sdkSession.wakeInput();
     // 手が空いて CLI を畳んでいた担当は、ここで開き直す（背景処理の完了・peer の知らせもこの口を通る）
@@ -4567,7 +4573,7 @@ class RunnerSession {
       ...(nudge ? [WORKER_LIMIT_REOPENED_NUDGE] : []),
       ...(owed.length === 0 ? [] : [owedWakeReopenedNudge(owed)]),
     ];
-    if (nudges.length > 0) this.push(nudges.join('\n\n'));
+    if (nudges.length > 0) this.push(nudges.join('\n\n'), undefined, true);
   }
 
   #markProgressed(): void {
@@ -4606,11 +4612,11 @@ class RunnerSession {
       // 前の器へ向けた入力を捨てない: 人間やクローンがちょうど送った指示だけが消えるため
       return this.#sdkSession
         .drainInput()
-        .map((message) => message.text)
-        .filter((text) => text.length > 0);
+        .filter((message) => message.text.length > 0);
     },
     pushHandoff: (input) => {
-      this.push(handoffPrompt(input));
+      // 画像は引き継がない（今までも本文だけ）。印だけ持ち越す
+      this.push(handoffPrompt(input), undefined, input.synthetic);
     },
     openSession: () => {
       this.#open();
@@ -5151,6 +5157,8 @@ class RunnerSession {
       'alteroid が自動で送った知らせである（#4123）。背景へ回した peer（Codex）が止まりどころに来た。' +
         '続けるなら peer_reply、確認待ちなら peer_approve で答えること。\n\n' +
         bodies.join('\n\n---\n\n'),
+      undefined,
+      true,
     );
   }
 
@@ -5166,6 +5174,8 @@ class RunnerSession {
       this.push(
         'alteroid が自動で送った知らせである（#1554）。作業者は打ち切られていて、' +
           `自分では再開しない。\n\n${body}`,
+        undefined,
+        true,
       );
       return;
     }
@@ -5174,6 +5184,8 @@ class RunnerSession {
       this.push(
         'alteroid が自動で送った知らせである。この背景処理を起こした作業者は既に終わっていて、' +
           `完了の知らせを受け取る者が居ない。\n\n${body}`,
+        undefined,
+        true,
       );
       return;
     }
@@ -5184,6 +5196,8 @@ class RunnerSession {
       'alteroid が自動で送った知らせである（#1554）。背景処理が終わった。打ち切られた作業者の分は、' +
         '作業者が自分では再開しない。終わった作業者の分は、この背景処理を起こした作業者が既に終わっていて、' +
         `完了の知らせを受け取る者が居ない。\n\n${body}`,
+      undefined,
+      true,
     );
   }
 

@@ -895,7 +895,7 @@ export function createRunnerApp(deps: RunnerAppDeps) {
       async (c) => {
         const command = c.req.valid('json');
         const sent = await rejectingAttachment(() =>
-          host.send(c.req.param('id'), command.text, command.attachments),
+          host.send(c.req.param('id'), command.text, command.attachments, command.synthetic),
         );
         if (!sent.ok) return c.json(sent, 422);
         if (!sent.value) return c.json({ error: 'not found' as const }, 404);

@@ -156,13 +156,15 @@ export class ManagerResume {
     message: string | undefined,
     attachments?: RunnerAttachment[],
     onClaimed?: () => void,
+    /** `message` が alteroid だけで組んだ1通なら真（{@link AgentUserInput.synthetic}）。依頼者の言葉を含む1通は偽・省略。 */
+    messageSynthetic = false,
   ): Promise<ResumeOutcome> {
     const id = record.job.id;
     // 理由は真偽値ではなく返り値（`ResumeOutcome`）で運ぶ: 呼び手が残っていた断りから推測して「待てば通る」と誤って言うため。
     if (this.resuming.has(id)) return 'busy';
     this.resuming.add(id);
     try {
-      return await this.#resume(record, runner, message, attachments, onClaimed);
+      return await this.#resume(record, runner, message, attachments, onClaimed, messageSynthetic);
     } finally {
       this.resuming.delete(id);
     }
@@ -383,6 +385,7 @@ export class ManagerResume {
     message: string | undefined,
     attachments?: RunnerAttachment[],
     onClaimed?: () => void,
+    messageSynthetic = false,
   ): Promise<ResumeOutcome> {
     const { sessionId, cwd, request, projectKey } = record.job;
     if (sessionId === undefined) return 'no-session';
@@ -416,6 +419,7 @@ export class ManagerResume {
       requestedCwd,
       request,
       message,
+      messageSynthetic,
       attachments,
       material,
       subagents,
@@ -459,14 +463,24 @@ export class ManagerResume {
       requestedCwd: string;
       request: string | undefined;
       message: string | undefined;
+      messageSynthetic: boolean;
       attachments: RunnerAttachment[] | undefined;
       material: Awaited<ReturnType<SessionLoaders['loadSession']>>;
       subagents: Awaited<ReturnType<SessionLoaders['loadSubagents']>>;
       peers: Awaited<ReturnType<SessionLoaders['loadPeers']>>;
     },
   ): Promise<Partial<Awaited<ReturnType<RunnerClient['resume']>>>> {
-    const { sessionId, requestedCwd, request, message, attachments, material, subagents, peers } =
-      args;
+    const {
+      sessionId,
+      requestedCwd,
+      request,
+      message,
+      messageSynthetic,
+      attachments,
+      material,
+      subagents,
+      peers,
+    } = args;
     // 出す直前に追っている世代を下ろす: 応答が返るまで（失敗して返らなければその後も）世代の判定はしない。
     delete record.sessionGeneration;
     // 応答より前に立てる: 新しいセッションの出来事は resume の応答より先に届きうる（`manager-report-before-resume-response.test.ts`）。
@@ -487,6 +501,8 @@ export class ManagerResume {
         cwd: requestedCwd,
         request: request ?? record.job.summary,
         ...(message === undefined ? {} : { message }),
+        // 真のときだけ載せる（欄を知らない古い runner は捨てて、今までどおり利用者の発言として扱う）
+        ...(message === undefined || !messageSynthetic ? {} : { messageSynthetic: true }),
         ...(message === undefined || attachments === undefined || attachments.length === 0
           ? {}
           : { attachments }),

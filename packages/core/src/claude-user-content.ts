@@ -24,6 +24,8 @@ export async function* toSdkInput(
       type: 'user',
       message: { role: 'user', content: toSdkContent(next) },
       parent_tool_use_id: null,
+      // 偽のときは欄ごと出さない: 欄があること自体を「alteroid が組んだ」の印にするため、`false` を明示で送らない
+      ...(next.synthetic === true ? { isSynthetic: true } : {}),
     };
   }
 }
