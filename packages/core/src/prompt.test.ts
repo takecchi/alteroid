@@ -595,7 +595,9 @@ describe('発意 tick の結び — 「何もしないという結論でよい�
     expect(SELF_INITIATIVE_INSTRUCTIONS).not.toContain('は引かない');
     expect(SELF_INITIATIVE_INSTRUCTIONS).not.toContain('内訳が要るときだけ引く');
     // 様子を見る口の案内は残っている
-    expect(SELF_INITIATIVE_INSTRUCTIONS).toContain('走っている仕事の様子が気になるなら `manager_list` で見て');
+    expect(SELF_INITIATIVE_INSTRUCTIONS).toContain(
+      '走っている仕事の様子が気になるなら `manager_list` で見て',
+    );
   });
 });
 
