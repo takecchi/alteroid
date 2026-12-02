@@ -609,6 +609,8 @@ export interface RunnerHostOptions {
   idleCliReleaseAfterMs?: number;
   // 上の判定の周期。既定は `IDLE_CLI_RELEASE_CHECK_INTERVAL_MS`。試験が短くするための口
   idleCliReleaseCheckIntervalMs?: number;
+  // 背景処理の完了で CLI が起こすはずのターンを待って、畳むのを控える長さ。既定は `IDLE_CLI_RELEASE_OWED_WAKE_GRACE_MS`。試験が短くするための口
+  idleCliReleaseOwedWakeGraceMs?: number;
   handOverResumeConfigDirFn?: HandOverResumeConfigDir;
   handOverMcpConfigDirFn?: HandOverResumeConfigDir;
   // 委譲の CLI の MCP 設定を置く親と、その掃き（`scratchSweep` の周期）の親。既定は `tmpdir()`。試験が本物の /tmp に触れないための口
@@ -750,6 +752,10 @@ const PID_OWNER_MANAGER_ID_CAP = 4096;
 
 // 回収の掃除（`RECLAIM_SWEEP_INTERVAL_MS`）より粗くてよい: 畳む判定は分の単位の期限で、毎回 pids を読み直すため
 const IDLE_CLI_RELEASE_CHECK_INTERVAL_MS = 60_000;
+
+// 背景処理が終わってから CLI が完了の知らせでターンを起こすまでを待つ長さ（`RunnerOwedWake#blocksIdleRelease`）。
+// 起こすのは本体の中ですぐ（秒の単位）なので、判定の周期と同じ1分あれば足りる。長くしても畳むのが遅れるだけで、知らせは失わない
+const IDLE_CLI_RELEASE_OWED_WAKE_GRACE_MS = 60_000;
 // 畳んだ CLI の生ログの写しの置き場の頭（`RunnerSession#copyTranscriptInResumeConfigDir`）
 const RELEASED_TRANSCRIPT_DIR_PREFIX = 'alteroid-released-transcript-';
 
@@ -1084,8 +1090,10 @@ class Host implements RunnerHost {
     }
     const idleCliReleaseAfterMs = options.idleCliReleaseAfterMs;
     if (idleCliReleaseAfterMs !== undefined) {
+      const owedWakeGraceMs =
+        options.idleCliReleaseOwedWakeGraceMs ?? IDLE_CLI_RELEASE_OWED_WAKE_GRACE_MS;
       const timer = setInterval(
-        () => void this.#releaseIdleClis(idleCliReleaseAfterMs),
+        () => void this.#releaseIdleClis(idleCliReleaseAfterMs, owedWakeGraceMs),
         options.idleCliReleaseCheckIntervalMs ?? IDLE_CLI_RELEASE_CHECK_INTERVAL_MS,
       );
       timer.unref?.();
@@ -1165,7 +1173,7 @@ class Host implements RunnerHost {
   }
 
   // 投げない: タイマーから `void` で呼ぶので、投げると unhandled rejection で runner ごと落ちるため
-  async #releaseIdleClis(afterMs: number): Promise<void> {
+  async #releaseIdleClis(afterMs: number, owedWakeGraceMs: number): Promise<void> {
     // 重ねない: pids の読みが遅い器では前の回が終わる前に次が来るため
     if (this.#idleCliReleaseRunning || this.#shuttingDown) return;
     this.#idleCliReleaseRunning = true;
@@ -1175,7 +1183,7 @@ class Host implements RunnerHost {
       const effectiveAfterMs = pids !== undefined && isPidsUnderPressure(pids) ? 0 : afterMs;
       const now = Date.now();
       for (const session of [...this.#sessions.values()]) {
-        session.releaseCliIfIdle(now, effectiveAfterMs);
+        session.releaseCliIfIdle(now, effectiveAfterMs, owedWakeGraceMs);
       }
     } catch {
       // 次の周期で取り戻す
@@ -2801,6 +2809,8 @@ class RunnerSession {
   #idleRelease: 'none' | 'closing' | 'released' | 'reopening' = 'none';
   /** 生ログを写せずに畳むのを見送った担当。以後は畳まない: 毎周期試して同じ note を出し続けないため。 */
   #idleReleaseRefused = false;
+  /** 畳む判定で、背景処理の完了で CLI が起こすはずのターンを待つ長さ（`releaseCliIfIdle` が host から受け取る）。 */
+  #idleReleaseOwedWakeGraceMs = IDLE_CLI_RELEASE_OWED_WAKE_GRACE_MS;
   /** provider がターンの中断で取り消した呼び出しの記録と、担当への言い直し。 */
   readonly #cancelledCalls = new ProviderCancelledCalls();
   /**
@@ -3553,12 +3563,14 @@ class RunnerSession {
    * 手の空いた担当の CLI は次の入力を待って生き続け、その木（CLI 本体・MCP サーバー・時間切れで背景に回った Bash・切り離した試験やサーバー）は
    * 回収から生きた委譲として守られる。担当が名簿に居る限り器の pids を占め続け、#5157 の期限（CLI が終わってから数える）も始まらないため。
    * 背景処理・peer・確認待ちの在る担当は畳まない: 完了の知らせを受け取る CLI が居なくなるため。
+   * 背景処理の完了で CLI が自分で起こしたターン（とその直前）も畳まない（`RunnerOwedWake#blocksIdleRelease`）。
    */
-  releaseCliIfIdle(now: number, afterMs: number): boolean {
+  releaseCliIfIdle(now: number, afterMs: number, owedWakeGraceMs: number): boolean {
     if (this.#idleRelease !== 'none' || this.#idleReleaseRefused) return false;
     if (this.#sdkSession.query === null) return false;
     const since = this.#sdkSession.doneSince;
     if (since === undefined || now - since < afterMs) return false;
+    this.#idleReleaseOwedWakeGraceMs = owedWakeGraceMs;
     if (!this.#atIdleReleaseBoundary()) return false;
     this.#idleRelease = 'closing';
     this.#sdkSession.wakeInput();
@@ -3571,6 +3583,9 @@ class RunnerSession {
       !this.#sdkSession.stopped &&
       !this.#sdkSession.wantsTokenRecycle &&
       this.#sdkSession.status === 'done' &&
+      // `done` だけで判じない: CLI が完了の知らせで自分から起こしたターンの間も `done` のままで、途中で入力を閉じると
+      // 確認を待っていた呼び出しが本体に取り消される（"The user doesn't want to take this action right now…"）か、知らせが失われるため
+      !this.#owedWake.blocksIdleRelease(this.#idleReleaseOwedWakeGraceMs) &&
       this.#atTokenRecycleBoundary() &&
       (this.#peerBroker?.backgroundTasks().length ?? 0) === 0 &&
       (this.#peerBroker?.pendingApprovals().length ?? 0) === 0 &&

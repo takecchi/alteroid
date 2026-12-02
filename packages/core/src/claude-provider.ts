@@ -1260,6 +1260,7 @@ function textDeltaOf(event: unknown): string | null {
  * Claude Code がターンの中断信号（turn の AbortController）で道具の呼び出しを取り消したときに、結果へ入れる文（2.1.318 の逐語）。
  * 許可の拒否（`canUseTool` の deny・分類器・規則）ではこの文は出ない。中断の理由が何であっても（`shutdown`・応答の差し替え・`interrupt` など）同じ文になる。
  * SDK の型には載っていない文字列なので、版が上がって文言が変わったら一致しなくなる（そのときは記録と言い直しが出なくなるだけで、何も壊れない）。
+ * 後ろに付け足しが続くことがあるので、照らすのは頭だけ（`isTurnAbortCancelledResult`）。
  */
 export const CLAUDE_TURN_ABORT_TOOL_RESULT_TEXT =
   "The user doesn't want to take this action right now. STOP what you are doing and wait for the user to tell you how to proceed.";
@@ -1279,7 +1280,9 @@ function isTurnAbortCancelledResult(block: unknown): boolean {
             )
             .join('')
         : '';
-  return text.trim() === CLAUDE_TURN_ABORT_TOOL_RESULT_TEXT;
+  // 完全一致にしない: 本体は記憶の機能が開いていると、この文の後ろに「Note: The user's next message may contain a correction…」を
+  // 足して返す（2.1.318 の結果を作る所は `content` をその付け足しの関数に通す）。本体自身もこの文を前方一致で見分けている
+  return text.trimStart().startsWith(CLAUDE_TURN_ABORT_TOOL_RESULT_TEXT);
 }
 
 function contentBlocksRaw(message: unknown): unknown[] {
