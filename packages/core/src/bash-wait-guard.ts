@@ -171,9 +171,27 @@ function isRealPipeBoundary(command: string, i: number): boolean {
   return command[i] === '|' && command[i + 1] !== '|';
 }
 
+// 引用の始まりと終わりの引用符か。`$'` の `'` は走査が読み飛ばすので outside が入らず、閉じる引用符は引用の中として数えられる
+// 閉じる引用符を空白にしない: 開く引用符だけが残り、写しの上では後ろの命令（`echo "a" && tail -f x` の tail）が全部引用の中に見えて、待ちの判定から消えるため
+// コメントの中の引用符は残さない: 写しの上で引用を開き、次の行の命令を引用の中に隠すため
+function isQuoteDelimiter(
+  command: string,
+  scan: { outside: readonly boolean[]; comment: readonly boolean[] },
+  i: number,
+): boolean {
+  const ch = command[i];
+  if (ch !== '"' && ch !== "'") return false;
+  if (scan.comment[i] === true) return false;
+  if (ch === "'" && scan.outside[i] === undefined && command[i - 1] === '$') {
+    return scan.outside[i - 1] === true;
+  }
+  return scan.outside[i] === false && scan.outside[i + 1] === true;
+}
+
 // 本物のパイプの左側では引用符の中身を消さない: 許可リストのコマンドでも、出力を実行する側へ渡さないことまでは確認できないため
 function blankQuotedInteriorForNonExecutingCommands(command: string): string {
-  const mask = computeOutsideQuoteMask(command);
+  const scan = computeQuoteScan(command);
+  const mask = scan.outside;
   const spans = splitOutsideQuoteSimpleCommands(command, mask);
   let out = '';
   let cursor = 0;
@@ -183,7 +201,7 @@ function blankQuotedInteriorForNonExecutingCommands(command: string): string {
     if (!feedsIntoPipe && isNonExecutingArgsSimpleCommand(command, span)) {
       for (let i = span.start; i < span.end; i += 1) {
         const ch = command[i] as string;
-        out += mask[i] || ch === '\n' ? ch : ' ';
+        out += mask[i] || ch === '\n' || isQuoteDelimiter(command, scan, i) ? ch : ' ';
       }
     } else {
       out += command.slice(span.start, span.end);
