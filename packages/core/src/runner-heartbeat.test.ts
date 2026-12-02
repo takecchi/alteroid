@@ -16,6 +16,7 @@ class FakeRunner extends FakeRunnerClientBase {
   fingerprintToReturn: Record<string, string> = {};
   denialsToReturn: Record<string, NonNullable<RunnerManagerState['classifierDenials']>> = {};
   peerApprovalsToReturn: Record<string, { count: number; oldestSince: string }> = {};
+  cliTurnOpenToReturn: Record<string, boolean> = {};
   identity?: RunnerClient['identity'];
   listCalls = 0;
   lastListSignal: AbortSignal | undefined;
@@ -58,6 +59,9 @@ class FakeRunner extends FakeRunnerClientBase {
         : {}),
       ...(Object.hasOwn(this.peerApprovalsToReturn, managerId)
         ? { pendingPeerApprovals: this.peerApprovalsToReturn[managerId] }
+        : {}),
+      ...(Object.hasOwn(this.cliTurnOpenToReturn, managerId)
+        ? { cliTurnOpen: this.cliTurnOpenToReturn[managerId] }
         : {}),
     }));
   }
@@ -500,6 +504,23 @@ describe('runner が抱えているセッションの観測（#579）', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(registry.entries()[0]).not.toHaveProperty('sessions');
     expect(registry.entries()[0]).not.toHaveProperty('sessionsObservedAt');
+
+    await registry.stop();
+  });
+
+  it('CLI のターンの開きは、欄を名乗った委譲だけ sessionCliTurnOpen に載る（キーが無いのは「分からない」。無音の見張りが読む。#6919）', async () => {
+    vi.setSystemTime(new Date('2026-10-05T00:00:00.000Z'));
+    const runner = new FakeRunner('runner-a');
+    runner.sessionsToReturn = ['mgr-woken', 'mgr-idle', 'mgr-old'];
+    runner.cliTurnOpenToReturn = { 'mgr-woken': true, 'mgr-idle': false };
+    const registry = createRunnerRegistry([]);
+    await registry.register({ label: 'http://runner:4518', open: async () => runner });
+
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    const [entry] = registry.entries();
+    expect(entry?.sessionCliTurnOpen).toEqual({ 'mgr-woken': true, 'mgr-idle': false });
+    expect(entry?.sessionCliTurnOpen).not.toHaveProperty('mgr-old');
 
     await registry.stop();
   });

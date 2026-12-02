@@ -86,6 +86,8 @@ interface Env {
   advance: (ms: number) => void;
   setClock: (iso: string) => void;
   setLost: (lost: boolean) => void;
+  /** runner の観測が名乗る CLI のターンの開き（`sessionCliTurnOpen`）。`undefined` は欄を載せない（古い runner）。 */
+  setCliTurnOpen: (open: Readonly<Record<string, boolean>> | undefined) => void;
   /** 真の間、この正規表現に当たる本文の受信箱への配達が投げる。 */
   throwPostWhen: (pattern: RegExp | null) => void;
   close: () => Promise<void>;
@@ -108,6 +110,7 @@ async function setup(ids: readonly string[] = ['mgr-silent']): Promise<Env> {
   }
   const base = createRunnerRegistry([runner]);
   let lost = false;
+  let cliTurnOpen: Readonly<Record<string, boolean>> | undefined;
   // 名簿は実物を使い、`entries()` だけ「lost と読まれている」ように見せられる形にする（メソッドはクラスの prototype にあるので、束ねて渡す）
   const registry = new Proxy(base, {
     get(target, property) {
@@ -117,6 +120,9 @@ async function setup(ids: readonly string[] = ['mgr-silent']): Promise<Env> {
             .entries()
             .map((entry) =>
               lost ? { ...entry, state: 'lost', since: '2026-10-23T13:41:00.000Z' } : entry,
+            )
+            .map((entry) =>
+              cliTurnOpen === undefined ? entry : { ...entry, sessionCliTurnOpen: cliTurnOpen },
             );
       }
       const value: unknown = Reflect.get(target, property);
@@ -152,6 +158,9 @@ async function setup(ids: readonly string[] = ['mgr-silent']): Promise<Env> {
     },
     setLost: (value) => {
       lost = value;
+    },
+    setCliTurnOpen: (value) => {
+      cliTurnOpen = value;
     },
     throwPostWhen: (pattern) => {
       postThrows = pattern;
@@ -526,6 +535,98 @@ describe('running の担当が 30 分間無音なら、クローンの受信箱�
     env.throwPostWhen(null);
     await sweep(env);
     expect(silenceNotices(env)).toHaveLength(1);
+    await env.close();
+  });
+});
+
+// 背景処理の完了で CLI が自分から起こしたターンは `status` を `running` へ戻さない（`done` のまま）。`running` だけを見ると、
+// そのターンが生きたまま `result` を出さずに止まっても誰も気づかない。#6919 の案B（上限の時間で開きを外す）を決める前に、
+// この場面が実際に起きるかを無音の知らせで観測する。
+describe('done のまま CLI のターンが開いている担当も、30 分無音なら知らせる（#6926。#6919）', () => {
+  it('CLI のターンが開いている done の担当は、閾値に達するとちょうど 1 通（本文で CLI が起こしたターンと分かる）', async () => {
+    const env = await setup();
+    await env.runner.push(report('mgr-silent', 'done'));
+    env.setCliTurnOpen({ 'mgr-silent': true });
+    await sweep(env);
+
+    env.advance(THRESHOLD_MS - 1);
+    await sweep(env);
+    expect(silenceNotices(env)).toEqual([]);
+
+    env.advance(1);
+    await sweep(env);
+    const notices = silenceNotices(env);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain('done のまま、CLI が背景処理の完了で自分から起こしたターンが開いて');
+    expect(await failureLines(env.stores)).toHaveLength(1);
+
+    env.advance(THRESHOLD_MS);
+    await sweep(env);
+    expect(silenceNotices(env)).toHaveLength(1);
+    await env.close();
+  });
+
+  it('CLI のターンの出来事が届き続ける間は出ない', async () => {
+    const env = await setup();
+    await env.runner.push(report('mgr-silent', 'done'));
+    env.setCliTurnOpen({ 'mgr-silent': true });
+    await sweep(env);
+    for (let i = 0; i < 4; i += 1) {
+      env.advance(THRESHOLD_MS - MINUTE);
+      await env.runner.push(toolUse('mgr-silent'));
+      await sweep(env);
+    }
+    expect(silenceNotices(env)).toEqual([]);
+    await env.close();
+  });
+
+  const quietCases: [string, Readonly<Record<string, boolean>> | undefined][] = [
+    ['CLI のターンが開いていない done', { 'mgr-silent': false }],
+    ['欄を名乗らない古い runner の done（分からないは開いていないと読む）', undefined],
+  ];
+  for (const [label, open] of quietCases) {
+    it(`${label} では出ない（2 時間進めても 0 通）`, async () => {
+      const env = await setup();
+      await env.runner.push(report('mgr-silent', 'done'));
+      env.setCliTurnOpen(open);
+      await sweep(env);
+      env.advance(2 * 60 * MINUTE);
+      await sweep(env);
+      expect(silenceNotices(env)).toEqual([]);
+      await env.close();
+    });
+  }
+
+  it('閾値の前に CLI のターンが閉じれば出ず、開き直した所から数え直す', async () => {
+    const env = await setup();
+    await env.runner.push(report('mgr-silent', 'done'));
+    env.setCliTurnOpen({ 'mgr-silent': true });
+    await sweep(env);
+    env.advance(THRESHOLD_MS - MINUTE);
+    await sweep(env);
+
+    env.setCliTurnOpen({ 'mgr-silent': false });
+    await sweep(env);
+    env.advance(2 * MINUTE);
+    env.setCliTurnOpen({ 'mgr-silent': true });
+    await sweep(env);
+    env.advance(THRESHOLD_MS - MINUTE);
+    await sweep(env);
+    expect(silenceNotices(env)).toEqual([]);
+
+    env.advance(MINUTE);
+    await sweep(env);
+    expect(silenceNotices(env)).toHaveLength(1);
+    await env.close();
+  });
+
+  it('running の担当の本文は今までどおり（running のまま）', async () => {
+    const env = await setup();
+    await sweep(env);
+    env.advance(THRESHOLD_MS);
+    await sweep(env);
+    const [notice] = silenceNotices(env);
+    expect(notice).toContain('は running のまま 30分、');
     await env.close();
   });
 });

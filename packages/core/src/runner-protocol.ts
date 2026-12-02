@@ -1860,6 +1860,11 @@ export interface RunnerEntry {
   sessionPeerApprovals?: Readonly<Record<string, PendingPeerApprovals>>;
   /** 鍵の指紋で、値は持たない。キーが無いのは「分からない」。 */
   sessionTokenFingerprints?: Readonly<Record<string, string>>;
+  /**
+   * CLI のターンが開いている（借りの猶予の内を含む）かを、欄を名乗った委譲だけ載せる（`runnerManagerStateSchema.cliTurnOpen`）。
+   * キーが無いのは「分からない」（古い runner）。無音の見張りが、`done` のまま CLI が自分で起こしたターンを見るのに使う（#6919）。
+   */
+  sessionCliTurnOpen?: Readonly<Record<string, boolean>>;
   /** `entries()` のたびに `entry.client.legState` を読み直す。観測の時刻の対は持たない。無いことは `'never-connected'` とは別の事実。 */
   legState?: RunnerLegState;
 }
@@ -2184,6 +2189,8 @@ interface RegistrySessionState {
   /** 待っている peer が無い委譲は無い（欄が無い = 0 本）。 */
   readonly peerApprovals?: PendingPeerApprovals;
   readonly tokenFingerprint?: string;
+  /** 欄を名乗った委譲だけに在る（`runnerManagerStateSchema.cliTurnOpen`）: 無いのは「分からない」（false ではない）。 */
+  readonly cliTurnOpen?: boolean;
 }
 
 /** 公開の形（`RunnerEntry` の観測の欄）へ書き出す。欄ごとに「名乗った委譲だけ」を載せる。 */
@@ -2199,6 +2206,7 @@ function sessionObservationFieldsOf(
   | 'sessionClassifierDenials'
   | 'sessionPeerApprovals'
   | 'sessionTokenFingerprints'
+  | 'sessionCliTurnOpen'
 > {
   if (observation === undefined) return {};
   const states = [...observation.sessions];
@@ -2218,6 +2226,7 @@ function sessionObservationFieldsOf(
     sessionClassifierDenials: pick((state) => state.classifierDenials),
     sessionPeerApprovals: pick((state) => state.peerApprovals),
     sessionTokenFingerprints: pick((state) => state.tokenFingerprint),
+    sessionCliTurnOpen: pick((state) => state.cliTurnOpen),
   };
 }
 
@@ -2878,6 +2887,7 @@ class Registry implements RunnerRegistry {
               ...(state.tokenFingerprint === undefined
                 ? {}
                 : { tokenFingerprint: state.tokenFingerprint }),
+              ...(state.cliTurnOpen === undefined ? {} : { cliTurnOpen: state.cliTurnOpen }),
             },
           ]),
         ),

@@ -2023,6 +2023,9 @@ class Pool implements ManagerPool {
       now: () => this.#now(),
       stopped: () => this.#stopped,
       heldElsewhere: (record) => this.#heldElsewhereOfSilence(record),
+      cliTurnOpen: (record) =>
+        this.#observedSessionField('sessionCliTurnOpen', record.job.runnerId, record.job.id) ===
+        true,
       emitReport: (managerId, text) => {
         this.#emit(managerId, 'report', text);
       },
@@ -3217,7 +3220,8 @@ class Pool implements ManagerPool {
       | 'sessionTreeTasks'
       | 'sessionClassifierDenials'
       | 'sessionPeerApprovals'
-      | 'sessionTokenFingerprints',
+      | 'sessionTokenFingerprints'
+      | 'sessionCliTurnOpen',
   >(
     field: K,
     runnerId: string | undefined,

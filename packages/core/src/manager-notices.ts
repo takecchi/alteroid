@@ -779,6 +779,8 @@ export function resumeFallbackBody(
  */
 export function describeSilenceNotice(input: {
   managerId: string;
+  /** `done` のまま、CLI が背景処理の完了で自分から起こしたターンが開いている担当か（#6919）。省略は `running` の担当。 */
+  cliWokenTurn?: boolean;
   elapsedMs: number;
   lastEventType: string | undefined;
   lastEventAt: string | undefined;
@@ -791,7 +793,8 @@ export function describeSilenceNotice(input: {
       : `最後に届いた出来事: ${input.lastEventType}（${input.lastEventAt}）`;
   const tool = input.runningTool === undefined ? '' : `実行中の道具: ${input.runningTool}。`;
   return (
-    `[${input.managerId}] は running のまま ${formatDurationMinutes(input.elapsedMs)}、runner から進捗の出来事が無い（無音）。` +
+    `[${input.managerId}] は ${input.cliWokenTurn === true ? 'done のまま、CLI が背景処理の完了で自分から起こしたターンが開いて' : 'running のまま'} ` +
+    `${formatDurationMinutes(input.elapsedMs)}、runner から進捗の出来事が無い（無音）。` +
     `${last}。${tool}` +
     '止まっていると断定はできない: 長いビルド・道具を呼ばない長い推論・出力の少ない長い道具・外部サービスの待ちなど、正常な長い無音もある。' +
     '`manager_transcript` で生ログの末尾を読んで確かめ、必要なら `manager_send` で状況を聞くか、止めること。デーモンは何も止めていない。'
