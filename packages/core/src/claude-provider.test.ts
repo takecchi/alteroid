@@ -660,7 +660,41 @@ describe('foldClaudeMessage — rate_limit_event / stream_event / user', () => {
     });
   });
 
-  it('許可の拒否（別の文）や is_error の無い同じ文は、取り消しとして運ばない', () => {
+  it('記憶の機能が足す付け足し（Note: …）が後ろに付いた取り消しも、取り消しとして運ぶ', () => {
+    const withMemoryNote =
+      `${CLAUDE_TURN_ABORT_TOOL_RESULT_TEXT}\n\nNote: The user's next message may contain a correction or preference. ` +
+      "Pay close attention — if they explain what went wrong or how they'd prefer you to work, consider saving that to memory for future sessions.";
+    expect(
+      only(
+        sdk({
+          type: 'user',
+          message: {
+            content: [
+              {
+                type: 'tool_result',
+                tool_use_id: 'toolu_a',
+                is_error: true,
+                content: withMemoryNote,
+              },
+              {
+                type: 'tool_result',
+                tool_use_id: 'toolu_b',
+                is_error: true,
+                content: [{ type: 'text', text: withMemoryNote }],
+              },
+            ],
+          },
+        }),
+      ),
+    ).toEqual({
+      type: 'tool_result',
+      toolUseIds: ['toolu_a', 'toolu_b'],
+      providerCancelledToolUseIds: ['toolu_a', 'toolu_b'],
+      parentToolUseId: null,
+    });
+  });
+
+  it('許可の拒否（別の文）・is_error の無い同じ文・途中に同じ文を含む失敗は、取り消しとして運ばない', () => {
     expect(
       only(
         sdk({
@@ -679,13 +713,26 @@ describe('foldClaudeMessage — rate_limit_event / stream_event / user', () => {
                 tool_use_id: 'toolu_quoted',
                 content: CLAUDE_TURN_ABORT_TOOL_RESULT_TEXT,
               },
+              {
+                type: 'tool_result',
+                tool_use_id: 'toolu_rejected',
+                is_error: true,
+                content:
+                  "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.",
+              },
+              {
+                type: 'tool_result',
+                tool_use_id: 'toolu_quoted_inside',
+                is_error: true,
+                content: `Exit code 1\n${CLAUDE_TURN_ABORT_TOOL_RESULT_TEXT}`,
+              },
             ],
           },
         }),
       ),
     ).toEqual({
       type: 'tool_result',
-      toolUseIds: ['toolu_denied', 'toolu_quoted'],
+      toolUseIds: ['toolu_denied', 'toolu_quoted', 'toolu_rejected', 'toolu_quoted_inside'],
       parentToolUseId: null,
     });
   });

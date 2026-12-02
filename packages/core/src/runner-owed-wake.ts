@@ -7,20 +7,48 @@
  * 次のターンを始めようとしている瞬間そのもので、知らせは閉じた古いプロセスに残ったまま、resume した新しいセッションには
  * 二度と届かない。新しいセッションは入力を待って黙り、担当は `manager_send` が来るまで止まる。
  * 畳み直しの側がこの借りを読み、残っていれば新しいセッションへ一言入れて起こす。
+ * 手の空いた CLI の畳み（`RunnerSession#releaseCliIfIdle`）は開き直しが次の入力まで来ないので、一言では間に合わない。
+ * だから畳みの側は、借りとターンの開きを読んで、その間は畳まない（`blocksIdleRelease`）。
  *
  * 状態（`status`）で判定しない: `running` へ戻すのは `push()` と確認への答えだけで、CLI が自分で始めたターンの間も `done` のまま
  * だから。代わりに「借りが生じた後に始まったターンが終わったか」を、出来事の順番（`#seq`）で比べる。
  */
 export class RunnerOwedWake {
+  readonly #now: () => number;
   #seq = 0;
   #turnOpen = false;
   #turnStartedAt = 0;
   /** 借りが最初に生じた順番。借りが無ければ `undefined`。 */
   #owedSince: number | undefined;
+  /** 借りが最初に生じた時刻（ms）。 */
+  #owedAt = 0;
+  /** 直前のターンが終わった時刻（ms）。 */
+  #turnEndedAt = 0;
   /** 借りの元になった背景処理（id → 種類）。挿入順を保つ。 */
   readonly #owed = new Map<string, string>();
   /** 直前の `background_tasks_changed` で載っていた背景処理（id → 種類）。 */
   #lastLive = new Map<string, string>();
+
+  constructor(now: () => number = Date.now) {
+    this.#now = now;
+  }
+
+  /**
+   * 手の空いた CLI を畳む（`RunnerSession#releaseCliIfIdle`）のを今は控えるべきか。
+   * `status` は CLI が自分で始めたターンの間も `done` のままなので、`done` だけで畳むと、背景処理の完了で CLI が起こしたターンの
+   * 途中（確認の待ちがあれば本体はターンを `shutdown` で中断し、走りかけの呼び出しが取り消される）か、起こす直前（知らせが閉じた
+   * プロセスに残ったまま、開き直すのは次の入力が来たときだけ）で入力を閉じてしまう。
+   *
+   * 借りは `graceMs` の間だけ控える: 走っている途中に届いた知らせはそのターンの中で読まれて次のターンが来ないことがあり、
+   * 借りが返らないまま残るため（控え続けると、その担当の CLI は二度と畳めない）。数え始めは借りが生じた時刻と直前のターンの
+   * 終わりの遅い方: ターンの途中で生じた借りは、そのターンが終わってから CLI が次のターンを起こすため。
+   * `graceMs` の間 CLI がターンを起こさなかったなら、その知らせはもう読まれている（CLI は生きていたので、閉じて失った知らせではない）。
+   */
+  blocksIdleRelease(graceMs: number): boolean {
+    if (this.#turnOpen) return true;
+    if (this.#owedSince === undefined) return false;
+    return this.#now() - Math.max(this.#owedAt, this.#turnEndedAt) < graceMs;
+  }
 
   /**
    * ターンが動いている合図（ターンの頭の `init`・本体の発言）。閉じていたターンを開く。
@@ -41,6 +69,7 @@ export class RunnerOwedWake {
     const startedAfterOwed =
       this.#turnOpen && this.#owedSince !== undefined && this.#turnStartedAt > this.#owedSince;
     this.#turnOpen = false;
+    this.#turnEndedAt = this.#now();
     if (startedAfterOwed) this.#clear();
   }
 
@@ -79,7 +108,10 @@ export class RunnerOwedWake {
   }
 
   #owe(id: string, taskType: string): void {
-    this.#owedSince ??= ++this.#seq;
+    if (this.#owedSince === undefined) {
+      this.#owedSince = ++this.#seq;
+      this.#owedAt = this.#now();
+    }
     this.#owed.set(id, taskType);
   }
 

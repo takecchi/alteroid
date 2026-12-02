@@ -145,8 +145,11 @@ afterEach(async () => {
 });
 
 function setup(
-  sdk: ReturnType<typeof fakeSdk>,
-  extra: Pick<RunnerHostOptions, 'idleCliReleaseAfterMs' | 'readPidsFn'> = {},
+  sdk: Pick<ReturnType<typeof fakeSdk>, 'fn'>,
+  extra: Pick<
+    RunnerHostOptions,
+    'idleCliReleaseAfterMs' | 'readPidsFn' | 'idleCliReleaseOwedWakeGraceMs'
+  > = {},
 ) {
   const events: RunnerEvent[] = [];
   const host = createRunnerHost({
@@ -303,6 +306,227 @@ describe('done のまま手が空いた担当の CLI を畳み、次の入力で
     expect(host.list()).toHaveLength(0);
     await settle(30);
     expect(sdk.started).toHaveLength(1);
+  });
+});
+
+interface Gate {
+  promise: Promise<void>;
+  open: () => void;
+}
+
+function gate(): Gate {
+  let open!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { promise, open };
+}
+
+interface WakeStarted {
+  options: Options;
+  inputs: string[];
+  /** runner が入力を閉じた（畳む・止める）。CLI のターンの途中でも立つ */
+  inputClosed: boolean;
+}
+
+/**
+ * 背景処理の完了で、CLI が alteroid の入力なしに自分でターンを起こす形の偽の SDK。
+ * 本物の CLI と同じく、ターンの途中でも入力の終わりを見る（読む口を出力と別に回す）。
+ * 1本目の CLI の1ターン目は背景処理を1本残して閉じ、以後は試験が門を開けるたびに次へ進む:
+ * `bgDone` で背景処理が終わり（ターンの外）、`cliTurnStart` で CLI が知らせでターンを起こし、`cliTurnEnd` でそのターンが終わる。
+ */
+function cliWakeSdk() {
+  const started: WakeStarted[] = [];
+  const gates = { bgDone: gate(), cliTurnStart: gate(), cliTurnEnd: gate() };
+  let seq = 0;
+
+  const fn = ((params: { prompt: unknown; options?: Options }) => {
+    const options = params.options ?? {};
+    const index = started.length;
+    const label = options.resume ?? `sess-${String(index + 1)}`;
+    const record: WakeStarted = { options, inputs: [], inputClosed: false };
+    started.push(record);
+
+    const iterator = (params.prompt as AsyncIterable<{ message: { content: unknown } }>)[
+      Symbol.asyncIterator
+    ]();
+    const queue: string[] = [];
+    let wake: (() => void) | undefined;
+    void (async () => {
+      for (;;) {
+        const next = await iterator.next();
+        if (next.done === true) {
+          record.inputClosed = true;
+          wake?.();
+          return;
+        }
+        const text = String(next.value.message.content);
+        record.inputs.push(text);
+        queue.push(text);
+        wake?.();
+      }
+    })();
+    async function nextInput(): Promise<string | undefined> {
+      while (queue.length === 0) {
+        if (record.inputClosed) return undefined;
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+        });
+      }
+      return queue.shift();
+    }
+
+    const init = (): SDKMessage =>
+      ({
+        type: 'system',
+        subtype: 'init',
+        session_id: label,
+        uuid: `uuid-init-${String(++seq)}`,
+      }) as unknown as SDKMessage;
+    const backgroundTasks = (ids: string[]): SDKMessage =>
+      ({
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        tasks: ids.map((id) => ({ task_id: id, task_type: 'local_bash', description: '' })),
+        session_id: label,
+        uuid: `uuid-bg-${String(++seq)}`,
+      }) as unknown as SDKMessage;
+    function* say(text: string): Generator<SDKMessage> {
+      yield {
+        type: 'assistant',
+        message: { role: 'assistant', content: [{ type: 'text', text }] },
+        parent_tool_use_id: null,
+        session_id: label,
+        uuid: `uuid-say-${String(++seq)}`,
+      } as unknown as SDKMessage;
+      yield {
+        type: 'result',
+        subtype: 'success',
+        result: text,
+        session_id: label,
+        uuid: `uuid-result-${String(++seq)}`,
+      } as unknown as SDKMessage;
+    }
+
+    async function* generate(): AsyncGenerator<SDKMessage, void> {
+      yield init();
+      if ((await nextInput()) === undefined) return;
+      if (index === 0) {
+        yield backgroundTasks(['bg-1']);
+        yield* say('門を背景で回した。終わったら見る');
+        await gates.bgDone.promise;
+        // ターンの外で背景処理が終わる。続きのターンは CLI が自分で起こす
+        yield backgroundTasks([]);
+        await gates.cliTurnStart.promise;
+        yield init();
+        await gates.cliTurnEnd.promise;
+        yield* say('門の出力を読んだ。通っていた');
+      } else {
+        yield* say('済んだ');
+      }
+      for (;;) {
+        if ((await nextInput()) === undefined) return;
+        yield* say('済んだ');
+      }
+    }
+
+    return Object.assign(generate(), {
+      close: () => undefined,
+      interrupt: async () => undefined,
+    }) as unknown as Query;
+  }) as unknown as typeof sdkQuery;
+
+  return { fn, started, gates };
+}
+
+describe('背景処理の完了で CLI が自分から起こすターンの前後では、done のままでも CLI を畳まない', () => {
+  let opened: ReturnType<typeof cliWakeSdk>[] = [];
+
+  afterEach(() => {
+    // 門を開けて偽の CLI を終わらせる: 開けないと、止めるときに読み手が終わらないため
+    for (const sdk of opened) {
+      sdk.gates.bgDone.open();
+      sdk.gates.cliTurnStart.open();
+      sdk.gates.cliTurnEnd.open();
+    }
+    opened = [];
+  });
+
+  function wakeSetup(
+    extra: Pick<RunnerHostOptions, 'idleCliReleaseOwedWakeGraceMs'> = {},
+  ): ReturnType<typeof cliWakeSdk> & ReturnType<typeof setup> {
+    const sdk = cliWakeSdk();
+    opened.push(sdk);
+    const { host, events } = setup(sdk, extra);
+    return { ...sdk, host, events };
+  }
+
+  it('背景処理が終わってから、CLI が起こしたターンが終わるまでは入力を閉じず、終わってから畳む', async () => {
+    const { host, events, started, gates } = wakeSetup();
+    await host.start({ managerId: 'mgr-1', request: '門を回して', cwd: '/work/project' });
+    await firstReport(events);
+    await settle();
+    expect(started[0]?.inputClosed).toBe(false);
+    expect(host.list()[0]?.status).toBe('done');
+
+    // 完了の知らせを CLI がまだ読んでいない間: 閉じると知らせが閉じたプロセスに残り、開き直すのは次の入力が来たときだけになる
+    gates.bgDone.open();
+    await settle();
+    expect(host.list()[0]?.liveBackgroundTasks).toBe(0);
+    expect(host.list()[0]?.status).toBe('done');
+    expect(started[0]?.inputClosed).toBe(false);
+
+    // CLI が自分で起こしたターンの途中: 閉じると、確認を待っていた呼び出しが本体に取り消される
+    gates.cliTurnStart.open();
+    await settle();
+    expect(host.list()[0]?.status).toBe('done');
+    expect(started[0]?.inputClosed).toBe(false);
+    expect(releaseNotes(events)).toHaveLength(0);
+
+    gates.cliTurnEnd.open();
+    await vi.waitFor(() => {
+      if (started[0]?.inputClosed !== true) throw new Error('CLI がまだ畳まれていない');
+    });
+    await vi.waitFor(() => {
+      if (releaseNotes(events).length !== 1) throw new Error('畳んだ note 待ち');
+    });
+    // 畳んだのは、知らせで起きたターンの報告が出た後
+    const wokenReport = events.findIndex(
+      (event) => event.type === 'report' && JSON.stringify(event).includes('門の出力を読んだ'),
+    );
+    expect(wokenReport).toBeGreaterThanOrEqual(0);
+    expect(events.indexOf(releaseNotes(events)[0] as RunnerEvent)).toBeGreaterThan(wokenReport);
+  });
+
+  it('CLI が起こしたターンは、猶予より長く続いても、終わるまで入力を閉じない', async () => {
+    const { host, events, started, gates } = wakeSetup({ idleCliReleaseOwedWakeGraceMs: 30 });
+    await host.start({ managerId: 'mgr-1', request: '門を回して', cwd: '/work/project' });
+    await firstReport(events);
+
+    gates.bgDone.open();
+    gates.cliTurnStart.open();
+    await settle(150);
+    expect(host.list()[0]?.status).toBe('done');
+    expect(started[0]?.inputClosed).toBe(false);
+
+    gates.cliTurnEnd.open();
+    await vi.waitFor(() => {
+      if (started[0]?.inputClosed !== true) throw new Error('CLI がまだ畳まれていない');
+    });
+  });
+
+  it('背景処理が終わっても CLI がターンを起こさないまま猶予が過ぎれば、畳む（控え続けて二度と畳めない形にしない）', async () => {
+    const { host, events, started, gates } = wakeSetup({ idleCliReleaseOwedWakeGraceMs: 150 });
+    await host.start({ managerId: 'mgr-1', request: '門を回して', cwd: '/work/project' });
+    await firstReport(events);
+
+    gates.bgDone.open();
+    await settle(50);
+    expect(started[0]?.inputClosed).toBe(false);
+
+    await vi.waitFor(() => {
+      if (started[0]?.inputClosed !== true) throw new Error('猶予の後も畳まれていない');
+    });
   });
 });
 
