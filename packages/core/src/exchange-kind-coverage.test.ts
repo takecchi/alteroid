@@ -366,10 +366,14 @@ const KINDS_BY_ENCLOSING: Record<string, Record<string, string>> = {
     '#noteRedeliveryPredicateHitB': 'gauge',
     '#noteRefusal': 'decision',
     '#noteRefusalToHuman': 'human',
+    // 鍵の付け替えを背景処理のために控えた1行（#6929）
+    '#noteTokenRecycleHeldByBackground': 'decision',
     '#noteUnproductiveUsageBlockFold': 'decision',
     '#noteUsageNotice': 'gauge',
     '#onPreCompact': 'failure,recovery',
     '#plugins': 'decision,failure',
+    // 待ちの上限で背景処理を打ち切って畳んだ1行（#6929）
+    '#postReopenedNudge': 'decision',
     '#pump': 'thinning',
     '#record': 'human',
     '#recordWorkerLimit': 'decision',

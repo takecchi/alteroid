@@ -93,6 +93,8 @@ exports[`clone.ts の、日誌へ with: self の1行を書く箇所の role と 
   "#handleTimer 'outbound' \`\${EXCHANGE_KIND_DECISION_PREFIX}定期の依頼 \${event.kind} は、この発火では動かない: \${claimed.reason}\`",
   "#settleTimerRun 'outbound' \`\${EXCHANGE_KIND_FAILURE_PREFIX}定期の依頼 \${event.kind}（\${event.at}）のターンが失敗で終わった\` + \`ので「終わった」とは記録しない（引き受けた印は残る。\${retryClause}）: \` + outcome.reason",
   "#completeScheduledRun 'outbound' \`\${EXCHANGE_KIND_FAILURE_PREFIX}定期の依頼 \${kind} の「終わった」を記録できなかった\` + \`（引き受けた印が残るので、次の起動で配り直される）: \${last}\`",
+  "#noteTokenRecycleHeldByBackground 'outbound' \`\${EXCHANGE_KIND_DECISION_PREFIX}鍵の付け替えのセッションの畳み直しを、生きている背景処理（\${live}）が終わるまで控える。\` + \`待ちの上限（\${String(Math.round(this.#tokenRecycleBackgroundWaitMs / 60_000))} 分、\${dueAt}）を過ぎたら打ち切って畳む（#6929）。\` + '控えている間、新しい鍵での起こしは届かない。'",
+  "#postReopenedNudge 'outbound' \`\${EXCHANGE_KIND_DECISION_PREFIX}\${why}、生きていた背景処理を打ち切ってセッションを畳んだ（\` + \`\${cut.map((task) => \`\${task.id}（\${task.taskType}）\`).join('、')}。#6929）。開き直した先へ名指す。\`",
   "#resumeCandidateWithinBudget 'outbound' \`\${EXCHANGE_KIND_DECISION_PREFIX}resume 素材が大きすぎるので resume せず新しいセッションで始める: \${sessionId}\` + \`（\${bytes} バイト ＞ 予算 \${RESUME_SIZE_BUDGET_BYTES} バイト）\`",
   "#externalMcpServers 'outbound' \`\${EXCHANGE_KIND_FAILURE_PREFIX}MCP サーバの登録が読めなかったので、人間の MCP 連携なしで\` + \`このセッションを起こした（理由: \${reasonOf(error)}）。\` + '登録を直すには人間に PUT /mcp-servers で置き直してもらう。'",
   "#plugins 'outbound' \`\${EXCHANGE_KIND_FAILURE_PREFIX}plugin を展開できなかったので、\` + \`\${failure.name === null ? 'plugin の一覧が読めず、plugin' : \`plugin「\${failure.name}」\`}なしで\` + \`このセッションを起こした（段: \${failure.stage}）。\`",

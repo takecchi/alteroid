@@ -120,6 +120,7 @@ import {
 } from './exchange-kind.js';
 import {
   DAEMON_ATTACHMENT_USAGE_SOURCE,
+  DAEMON_CLONE_SESSION_SOURCE,
   DAEMON_RUNNER_REGISTRY_SOURCE,
   DAEMON_TOKEN_POOL_REOPENED_SOURCE,
   isDaemonSelfNotice,
@@ -159,7 +160,8 @@ import type {
   ReopenSessionResult,
   SessionRefusalWindow,
 } from './host.js';
-import { RunnerOwedWake } from './runner-owed-wake.js';
+import { HELD_FORCE_FOLD_AFTER_MS } from './held-messages.js';
+import { cloneSessionReopenedNudge, type NudgeTask, RunnerOwedWake } from './runner-owed-wake.js';
 import { createRunnerRegistry, type RunnerClient } from './runner-protocol.js';
 import {
   createManagerPool,
@@ -518,6 +520,9 @@ function usageBlockAlwaysRearms(event: InboxEvent): boolean {
  */
 const CLONE_INPUT_CLOSE_OWED_WAKE_GRACE_MS = 60_000;
 
+/** 作業者（サブエージェント）の背景処理の種類。runner の `BACKGROUND_AGENT_TASK_TYPE` と同じ値。 */
+const CLONE_BACKGROUND_AGENT_TASK_TYPE = 'local_agent';
+
 export interface CloneOptions {
   stores: Stores;
   provider?: Pick<AgentProvider, 'id' | 'capabilities'>;
@@ -577,6 +582,11 @@ export interface CloneOptions {
    * （既定 {@link CLONE_INPUT_CLOSE_OWED_WAKE_GRACE_MS}。#6917）。試験が短くするための口。
    */
   inputCloseOwedWakeGraceMs?: number;
+  /**
+   * 鍵の付け替えを、生きている背景処理のために控える上限（既定 {@link HELD_FORCE_FOLD_AFTER_MS}＝15 分。担当の鍵の回転の待ちと同じ。#6929）。
+   * 過ぎたら背景処理を打ち切って閉じる。試験が短くするための口。人間の開き直しと文脈窓の詰め直しには掛けない。
+   */
+  tokenRecycleBackgroundWaitMs?: number;
   profile?: ProfileApplier;
   // デーモンが作った同じインスタンスを渡す: 別のインスタンスを持つと直列化の意味が消え、層ごとに違う本文が残るため
   profileService?: ProfileService;
@@ -770,6 +780,14 @@ class Clone implements CloneHost {
   readonly #inputCloseOwedWakeGraceMs: number;
   /** 借りの猶予が過ぎたら入力の読み手を起こし直すタイマー（`#wakeAfterOwedGrace`）。重ねて張らない。 */
   #owedGraceWakeTimer: ReturnType<typeof setTimeout> | undefined;
+  /** 鍵の付け替えを背景処理のために控える上限（`CloneOptions#tokenRecycleBackgroundWaitMs`）。 */
+  readonly #tokenRecycleBackgroundWaitMs: number;
+  /** 上限に届いたら入力の読み手を起こし直すタイマー（`#wakeAtTokenRecycleBackgroundDeadline`）。重ねて張らない。 */
+  #tokenRecycleBackgroundWaitTimer: ReturnType<typeof setTimeout> | undefined;
+  /** 「背景処理のために鍵の付け替えを控えている」を日誌へ書いた依頼（最初に頼まれた時刻）。同じ依頼で二度書かない。 */
+  #tokenRecycleHoldNotedFor: number | undefined;
+  /** 完了の知らせが運んだ出力の置き場所（task id → output_file）。畳んだ先への一言に載せる。セッションを閉じたら捨てる。 */
+  readonly #taskOutputFiles = new Map<string, string>();
   /**
    * 日報（`clone-daily-report.ts`）。作り直しの間隔が constructor のオプションで決まるので、constructor の中で作る。
    * 口は呼ばれるまで読まない関数で組む。口は Promise を直に返す（`async` で包まない）: `await` の段を増やさないため。
@@ -1113,6 +1131,7 @@ class Clone implements CloneHost {
       onFirstTurnToolSearch,
       interruptTimeoutMs,
       inputCloseOwedWakeGraceMs,
+      tokenRecycleBackgroundWaitMs,
       profile,
       profileService,
       credentialService,
@@ -1174,6 +1193,7 @@ class Clone implements CloneHost {
     this.#interruptTimeoutMs = interruptTimeoutMs ?? CLONE_INTERRUPT_TIMEOUT_MS;
     this.#inputCloseOwedWakeGraceMs =
       inputCloseOwedWakeGraceMs ?? CLONE_INPUT_CLOSE_OWED_WAKE_GRACE_MS;
+    this.#tokenRecycleBackgroundWaitMs = tokenRecycleBackgroundWaitMs ?? HELD_FORCE_FOLD_AFTER_MS;
     this.#env = envSource;
     this.#childEnvBase = childEnvBase ?? envSource;
     this.#credentials = credentials;
@@ -4159,21 +4179,34 @@ class Clone implements CloneHost {
       // だから CLI のターンの開きと借りの猶予を `RunnerOwedWake#blocksInputClose` から読む（runner の `#atInputCloseBoundary` と同じ判定）。
       // 背景処理が生きている間も閉じない（#6924。runner の `liveBackgroundTasks.length === 0` と同じ）: 閉じるとその完了の知らせは
       // 閉じたプロセスに残ったまま、開き直したセッションへは届かない（借りもまだ生じていないので一言も入らない）。
+      // ただし鍵の付け替えは背景処理を上限なしには待たない（#6929。担当の `StaleTokenFold` の鍵の回転と同じ形）: 鍵が枠に当たった回は、
+      // 閉じるまで新しい鍵での起こし（`onTokenSessionRecycled`）が届かず、クローンは枠で止まったまま何も書けないため。
+      // `#tokenRecycleBackgroundWaitOver` が真なら、生きている背景処理を打ち切って閉じ、開き直した先へ名指す（`#postReopenedNudge`）。
       const wantsClose =
         this.#sdkSession.wantsTokenRecycle ||
         this.#sdkSession.wantsContextWindowRecycle ||
         this.#sdkSession.wantsReopen;
+      const heldByBackground =
+        this.#owedWake.liveCount > 0 && !this.#tokenRecycleBackgroundWaitOver();
       if (
         wantsClose &&
         this.#sdkSession.turn === null &&
         !this.#owedWake.blocksInputClose(this.#inputCloseOwedWakeGraceMs) &&
-        this.#owedWake.liveCount === 0
+        !heldByBackground
       ) {
         // 入力を閉じる（SDK のプロセスが終わる）前に、走っている文脈占有の観測の完了を待つ（取り消さない）。待つ間に状態が変わりうるので、待ったら境界の判定からやり直す
         if (this.#contextUsagePending > 0) {
           await this.#whenContextUsageIdle();
           continue;
         }
+        // 一言の材料は閉じる前に読む: 閉じた後は次のセッションの出来事が借りの帳面と一覧を動かすため（runner の `#reopenForTokenRotation` と同じ順）
+        const why = this.#sdkSession.wantsTokenRecycle
+          ? '鍵の付け替えのため'
+          : this.#sdkSession.wantsReopen
+            ? '開き直しの依頼のため'
+            : '文脈窓を詰め直すため';
+        const cut = this.#owedWake.liveTasks();
+        const owed = this.#owedWake.takeOwed();
         // 文脈窓のほう（`#recycleForContextWindow`）では知らせない: 鍵と無関係で、鳴らすと「トークンが戻った」という嘘の合図が入るため。知らせの失敗は握る: セッションの作り直しを巻き添えにしないため。
         const recycledForToken = this.#sdkSession.takeTokenRecycle();
         // 閉じたことを残す: 鍵の印はここで下ろすので、残さないと古いセッションが終わりきるまでの間、次のターンが閉じたセッションへ積まれる
@@ -4185,11 +4218,122 @@ class Clone implements CloneHost {
             noteDroppedRecord('認証トークンのセッション作り直しの知らせ', 'clone', error);
           }
         }
+        this.#postReopenedNudge(why, owed, cut);
+        this.#taskOutputFiles.clear();
         return;
       }
       // 閉じるのを借りの猶予だけが止めているなら、猶予が過ぎた所で判定し直す: 過ぎたこと自体は出来事にならず、誰も起こさないため
       if (wantsClose) this.#wakeAfterOwedGrace();
+      // 鍵の付け替えを背景処理が止めているなら、待ちの上限で判定し直し、控えていることを日誌へ1行残す（#6929）
+      if (heldByBackground && this.#sdkSession.wantsTokenRecycle) {
+        this.#wakeAtTokenRecycleBackgroundDeadline();
+        this.#noteTokenRecycleHeldByBackground();
+      }
       await this.#sdkSession.waitForInput();
+    }
+  }
+
+  /**
+   * 鍵の付け替えで、生きている背景処理をもう待たないか（#6929）。担当の側（`StaleTokenFold` の鍵の回転。#5044・#5109）と同じ2つ:
+   * - 最初に頼まれてから待ちの上限（`HELD_FORCE_FOLD_AFTER_MS`）を過ぎた。終わらない背景処理（見張り・長い Bash）とみなす。
+   * - クローンが枠で止まっていて、生きている背景処理が全部作業者（`local_agent`）。作業者は同じ使えない鍵で走るので、待っても進まない。
+   *   鍵を使わない子プロセス（テスト・ビルド）が混ざっていれば待つ。セッションの鍵と枠に当たった鍵が両方分かって食い違うなら待つ。
+   * 人間の開き直しと文脈窓の詰め直しには掛けない（偽）: 急がないので、背景処理を失わない側に倒す。
+   */
+  #tokenRecycleBackgroundWaitOver(): boolean {
+    const requestedAt = this.#sdkSession.tokenRecycleRequestedAt;
+    if (!this.#sdkSession.wantsTokenRecycle || requestedAt === undefined) return false;
+    if (Date.now() - requestedAt >= this.#tokenRecycleBackgroundWaitMs) return true;
+    if (this.#usageBlocked === null) return false;
+    const sessionTokenId = this.#sdkSession.sessionTokenIdentity?.tokenId;
+    if (
+      sessionTokenId !== undefined &&
+      this.#usageBlockedAtTokenId !== undefined &&
+      sessionTokenId !== this.#usageBlockedAtTokenId
+    ) {
+      return false;
+    }
+    const live = this.#owedWake.liveTasks();
+    return (
+      live.length > 0 && live.every((task) => task.taskType === CLONE_BACKGROUND_AGENT_TASK_TYPE)
+    );
+  }
+
+  #wakeAtTokenRecycleBackgroundDeadline(): void {
+    if (this.#tokenRecycleBackgroundWaitTimer !== undefined) return;
+    const requestedAt = this.#sdkSession.tokenRecycleRequestedAt;
+    if (requestedAt === undefined) return;
+    const left = requestedAt + this.#tokenRecycleBackgroundWaitMs - Date.now();
+    const timer = setTimeout(
+      () => {
+        this.#tokenRecycleBackgroundWaitTimer = undefined;
+        this.#sdkSession.wakeInput();
+      },
+      Math.max(0, left),
+    );
+    timer.unref?.();
+    this.#tokenRecycleBackgroundWaitTimer = timer;
+  }
+
+  // 依頼ごとに1行だけ: 読み手は一覧が変わるたびに起きるので、起きるたびに書くと同じ行が積まれるため
+  #noteTokenRecycleHeldByBackground(): void {
+    const requestedAt = this.#sdkSession.tokenRecycleRequestedAt;
+    if (requestedAt === undefined || this.#tokenRecycleHoldNotedFor === requestedAt) return;
+    this.#tokenRecycleHoldNotedFor = requestedAt;
+    const live = this.#owedWake
+      .liveTasks()
+      .map((task) => `${task.id}（${task.taskType}）`)
+      .join('、');
+    const dueAt = new Date(requestedAt + this.#tokenRecycleBackgroundWaitMs).toISOString();
+    void this.#journalSelf(
+      'outbound',
+      `${EXCHANGE_KIND_DECISION_PREFIX}鍵の付け替えのセッションの畳み直しを、生きている背景処理（${live}）が終わるまで控える。` +
+        `待ちの上限（${String(Math.round(this.#tokenRecycleBackgroundWaitMs / 60_000))} 分、${dueAt}）を過ぎたら打ち切って畳む（#6929）。` +
+        '控えている間、新しい鍵での起こしは届かない。',
+    ).catch((error: unknown) => {
+      noteDroppedRecord('鍵の付け替えを控えた日誌', 'clone', error);
+    });
+  }
+
+  /**
+   * 畳んで開き直した先の最初のターンへ一言入れる（#6928・#6929）。借り（猶予の間に CLI が起こさなかった完了）と、打ち切った背景処理を名指す。
+   * 受信箱へ合図として積む: クローンの開き直しは次の入力まで遅れるので、入力に積むだけでは誰もターンを起こさないため。
+   * 枠で止まっている間は合図ごと保持され、新しい鍵での起こしと一緒に配られる。
+   */
+  #postReopenedNudge(
+    why: string,
+    owed: readonly { id: string; taskType: string }[],
+    cut: readonly { id: string; taskType: string }[],
+  ): void {
+    if (owed.length === 0 && cut.length === 0) return;
+    const withOutput = (task: { id: string; taskType: string }): NudgeTask => ({
+      ...task,
+      outputFile: this.#taskOutputFiles.get(task.id) ?? null,
+    });
+    const text = cloneSessionReopenedNudge({
+      why,
+      owed: owed.map(withOutput),
+      cut: cut.map(withOutput),
+    });
+    if (cut.length > 0) {
+      void this.#journalSelf(
+        'outbound',
+        `${EXCHANGE_KIND_DECISION_PREFIX}${why}、生きていた背景処理を打ち切ってセッションを畳んだ（` +
+          `${cut.map((task) => `${task.id}（${task.taskType}）`).join('、')}。#6929）。開き直した先へ名指す。`,
+      ).catch((error: unknown) => {
+        noteDroppedRecord('背景処理を打ち切った日誌', 'clone', error);
+      });
+    }
+    try {
+      this.post({
+        type: 'external',
+        id: randomUUID(),
+        at: new Date().toISOString(),
+        source: DAEMON_CLONE_SESSION_SOURCE,
+        payload: { text },
+      });
+    } catch (error) {
+      noteDroppedRecord('畳み直しの後の一言', 'clone', error);
     }
   }
 
@@ -5369,6 +5513,9 @@ class Clone implements CloneHost {
     event: Extract<AgentEvent, { type: 'delegation_notified' }>,
   ): Promise<void> {
     if (event.taskId !== undefined) this.#owedWake.noteTaskFinished(event.taskId);
+    if (event.taskId !== undefined && event.outputFile !== undefined) {
+      this.#taskOutputFiles.set(event.taskId, event.outputFile);
+    }
     // 失敗の通知で、文言が「上限に当たった」と読めるものに限る。completed の報告の引用では立てない（#4903 と同じ）
     if (
       event.status === 'failed' &&
