@@ -60,6 +60,7 @@ description: 自分（クローン・マネージャー・作業者）がいま�
 - **シェルの cwd は `/workspace` へ戻る。** `cd` を1度きりにしない（「静かに失敗する道具」参照）
 - **`python3` と Pillow（`python3-pil`）は入っている（版は image の Debian trixie のもの）。`pkill` / `pgrep` は実体が無い。** 画像の大きさの確認などは `python3` で足りる。それ以外の作業用スクリプトは node でも書ける。**⚠️ この変更より前の image には `python3` が無かった**（2026-11-16T17:51Z に担い手が 127 で失敗し続けた観測。入れたのは `Dockerfile` の `runtime` ステージの `apt-get install`）。**古い image の器では今も無い** — 使う前に `command -v python3` で確かめ、無ければ node で書く
   - **`python` の名前でも呼べる（`python-is-python3`）。** python3 を入れた後も peer（Codex）が `python - <<'PY'` の形で打って 127 で落ちていた（2026-12-01 の日誌で1日28回）ので足した。**これより前の image では `python` は無く `python3` だけが在る**
+  - **`file` も入っている（#6921）。** peer（Codex）が `file …` を打って 127 を繰り返していた（2026-12-02）ので足した。**これより前の image では `file` は無い** — 無ければ Pillow（`Image.open(p).format`）で見分ける
 
   - **「渡したら読むだけ」は、素の git では守れない。** `git status --porcelain` は `.git/index` を書く（実測: git 2.47.3。mtime を 2020-01-01 へ落として打つと現在時刻になる。差分の有無に関係なく毎回書く。`--no-optional-locks` を付けると書かない）。⟹ **他人のツリーを覗くときは `GIT_OPTIONAL_LOCKS=0` を環境に置く**（または `git --no-optional-locks …`）。`grep -Fn -- '作業ツリーの所有権は、常にちょうど1人が持つ' AGENTS.md` の規約は、この形でだけ成立する
   - **退避（停止に備えて成果を出す）が要るときに、持ち主でない側が撃ってよい git / 撃ってはいけない git を分ける。**

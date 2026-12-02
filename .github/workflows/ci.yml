@@ -718,7 +718,7 @@ jobs:
       - name: マネージャーの道具が揃っているか
         run: |
           docker run --rm -u 1001 alteroid:ci sh -eu -c '
-            for t in git gh jq rg curl node pnpm alteroid python3 python; do
+            for t in git gh jq rg curl node pnpm alteroid python3 python file; do
               command -v "$t" >/dev/null || { echo "道具が無い: $t" >&2; exit 1; }
             done
             gh --version
@@ -727,6 +727,10 @@ jobs:
             python3 -c "import PIL; print(PIL.__version__)"
             # `python` の名前（python-is-python3）。peer が `python - <<PY` の形で打つ。
             python -c "import PIL; print(PIL.__version__)"
+            # `file`（#6921）。magic の DB まで読めて、PNG を見分けられること。
+            python3 -c "from PIL import Image; Image.new(\"RGB\", (2, 2)).save(\"/tmp/probe.png\")"
+            file -b /tmp/probe.png | grep -q "^PNG image data" \
+              || { echo "file が PNG を見分けない: $(file -b /tmp/probe.png)" >&2; exit 1; }
 
             # git が資格情報を gh から借りる配線。鍵は焼かないが、経路は焼く。
             helper=$(git config --get-urlmatch credential.helper https://github.com/x/y)

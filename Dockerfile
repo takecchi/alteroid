@@ -185,6 +185,12 @@ FROM public.ecr.aws/docker/library/node:22-trixie-slim@sha256:8eb619e402eaede174
 # man の別名だけで、依存は既に入っている python3 だけである（trixie の 3.13.3-1 で .deb が
 # 3,204 バイト。Pillow は上で入っているので、大きさの判断はこの行に掛からない）。
 # 下の `python -c` が存在確認を兼ねる。
+#
+# **`file` も足す（#6921）。** peer（Codex）が画像の確かめで `file …` を打ち、`file: command not found`（127）を
+# 約1分おきに繰り返していた（2026-12-02 の観測）。`node:22-trixie-slim` には無く、ここでも足していなかった。
+# 依存は `libmagic1t64` と magic の DB（`libmagic-mgc`）で、trixie の 1:5.46-5 で展開後 約 10.5 MB
+# （packages.debian.org の Installed-Size: file 79 kB・libmagic1t64 244 kB・libmagic-mgc 10,154 kB）。
+# どれも Debian trixie の main に在り、別の出所は足していない。下の `file --version` が存在確認を兼ねる。
 RUN set -eux; \
   apt-get update; \
   apt-get install -y --no-install-recommends ca-certificates curl; \
@@ -203,13 +209,15 @@ RUN set -eux; \
     libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 \
     libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 \
     libxkbcommon0 libxrandr2 \
-    python3 python3-pil python-is-python3; \
+    python3 python3-pil python-is-python3 \
+    file; \
   rm -rf /etc/postgresql /var/lib/postgresql/17/main; \
   rm -rf /var/lib/apt/lists/*; \
   gh --version; \
   tini --version; \
   python3 -c 'import PIL; print(PIL.__version__)'; \
   python -c 'import PIL; print(PIL.__version__)'; \
+  file --version; \
   /usr/lib/postgresql/17/bin/postgres --version; \
   test -f /etc/fonts/fonts.conf; \
   fc-match sans-serif; \
