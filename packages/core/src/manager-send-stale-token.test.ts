@@ -39,12 +39,15 @@ function staleRunner() {
     background: number | 'unreadable';
     stopIgnored: boolean;
     waiting: RunnerManagerState['waiting'];
+    /** `undefined` は欄の無い古い runner（#6918） */
+    cliTurnOpen?: boolean;
   } = { background: 0, stopIgnored: false, waiting: [] };
 
   const stateOf = (base: RunnerManagerState): RunnerManagerState => ({
     ...base,
     waiting: behavior.waiting,
     liveBackgroundTasks: behavior.background === 'unreadable' ? 0 : behavior.background,
+    ...(behavior.cliTurnOpen === undefined ? {} : { cliTurnOpen: behavior.cliTurnOpen }),
   });
 
   const runner = fakeRunnerClient({
@@ -326,6 +329,76 @@ describe('done の委譲へ send するとき、世代が食い違っていた�
     const summary = await summaryOf(s.pool);
     expect(summary.liveBackgroundTasks).toBeUndefined();
     await s.pool.stop();
+  });
+});
+
+describe('CLI が背景処理の完了で自分から起こしたターンの間は、done でも畳まない（#6918）', () => {
+  it('⭐ runner が cliTurnOpen を返していれば、畳まず・流さず、伝言を預かる（そのターンか完了の知らせを失わない）', async () => {
+    const s = await setup();
+    s.rotate();
+    s.fake.behavior.cliTurnOpen = true;
+
+    const result = await s.pool.send('mgr-stale', '続きを');
+
+    expect(result.outcome).toBe('held');
+    expect(result.detail).toContain('CLI が背景処理の完了で自分から起こしたターンが走っている');
+    expect(s.fake.stops).toHaveLength(0);
+    expect(s.fake.sends).toHaveLength(0);
+    expect(s.fake.resumes).toHaveLength(0);
+    await s.pool.stop();
+  });
+
+  it('⭐ 背景処理と重なっていれば、理由は2つになり、「背景処理だけ」の畳み（待ちの上限・鍵の回転）の対象から外れる', async () => {
+    const s = await setup();
+    s.rotate();
+    s.fake.behavior.background = 1;
+    s.fake.behavior.cliTurnOpen = true;
+
+    const result = await s.pool.send('mgr-stale', '続きを');
+
+    expect(result.outcome).toBe('held');
+    expect(result.detail).toContain('背景処理');
+    expect(result.detail).toContain('CLI が背景処理の完了で自分から起こしたターンが走っている');
+    expect(s.fake.stops).toHaveLength(0);
+    await s.pool.stop();
+  });
+
+  it('cliTurnOpen が false なら今までどおり畳んで新しい鍵で起こし直す', async () => {
+    const s = await setup();
+    s.rotate();
+    s.fake.behavior.cliTurnOpen = false;
+
+    const result = await s.pool.send('mgr-stale', '続きを');
+
+    expect(result.outcome).toBe('delivered');
+    expect(s.fake.stops).toEqual(['mgr-stale']);
+    expect(s.fake.resumes).toHaveLength(1);
+    await s.pool.stop();
+  });
+
+  it('欄の無い古い runner（cliTurnOpen が undefined）は今までどおり畳む（断る側へ倒すと古い runner の委譲へ送れなくなる）', async () => {
+    const s = await setup();
+    s.rotate();
+
+    const result = await s.pool.send('mgr-stale', '続きを');
+
+    expect(result.outcome).toBe('delivered');
+    expect(s.fake.stops).toEqual(['mgr-stale']);
+    await s.pool.stop();
+  });
+
+  it('cliTurnOpen は真偽値だけを受ける（欄の無い応答も読める）', () => {
+    const base = {
+      managerId: 'mgr-x',
+      status: 'done',
+      cwd: '/w',
+      request: 'r',
+      waiting: [],
+      liveBackgroundTasks: 0,
+    };
+    expect(runnerManagerStateSchema.safeParse({ ...base, cliTurnOpen: true }).success).toBe(true);
+    expect(runnerManagerStateSchema.safeParse(base).success).toBe(true);
+    expect(runnerManagerStateSchema.safeParse({ ...base, cliTurnOpen: 'yes' }).success).toBe(false);
   });
 });
 
