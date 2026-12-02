@@ -4157,6 +4157,8 @@ class Clone implements CloneHost {
       // そのターンには `turn` が無い。途中で閉じると、以後の道具の呼び出しは PreToolUse のフックを問い合わせられず、ターンを止めないまま
       // 1件ずつ "The user doesn't want to take this action right now…" で取り消される。起こす直前に閉じると知らせが失われる。
       // だから CLI のターンの開きと借りの猶予を `RunnerOwedWake#blocksInputClose` から読む（runner の `#atInputCloseBoundary` と同じ判定）。
+      // 背景処理が生きている間も閉じない（#6924。runner の `liveBackgroundTasks.length === 0` と同じ）: 閉じるとその完了の知らせは
+      // 閉じたプロセスに残ったまま、開き直したセッションへは届かない（借りもまだ生じていないので一言も入らない）。
       const wantsClose =
         this.#sdkSession.wantsTokenRecycle ||
         this.#sdkSession.wantsContextWindowRecycle ||
@@ -4164,7 +4166,8 @@ class Clone implements CloneHost {
       if (
         wantsClose &&
         this.#sdkSession.turn === null &&
-        !this.#owedWake.blocksInputClose(this.#inputCloseOwedWakeGraceMs)
+        !this.#owedWake.blocksInputClose(this.#inputCloseOwedWakeGraceMs) &&
+        this.#owedWake.liveCount === 0
       ) {
         // 入力を閉じる（SDK のプロセスが終わる）前に、走っている文脈占有の観測の完了を待つ（取り消さない）。待つ間に状態が変わりうるので、待ったら境界の判定からやり直す
         if (this.#contextUsagePending > 0) {
@@ -5309,6 +5312,14 @@ class Clone implements CloneHost {
 
       case 'background_tasks': {
         this.#owedWake.noteLiveSet(event.tasks);
+        // 閉じるのを背景処理が止めているなら、一覧が変わった所で読み手に判定し直させる: 一覧の変化は入力を伴わず、誰も起こさないため（#6924）
+        if (
+          this.#sdkSession.wantsTokenRecycle ||
+          this.#sdkSession.wantsContextWindowRecycle ||
+          this.#sdkSession.wantsReopen
+        ) {
+          this.#sdkSession.wakeInput();
+        }
         return;
       }
 

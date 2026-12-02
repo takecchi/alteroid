@@ -116,6 +116,14 @@ export class RunnerOwedWake {
     this.#turnOpen = false;
   }
 
+  /**
+   * 直前の一覧に載っていた背景処理の数。クローンが入力を閉じる判定に使う（runner は `RunnerSdkSession#liveBackgroundTasks` を見る）。
+   * 生きている間に閉じると、その完了の知らせは閉じたプロセスに残ったまま開き直したセッションへは届かず、借りもまだ生じていないので一言も入らない。
+   */
+  get liveCount(): number {
+    return this.#lastLive.size;
+  }
+
   /** CLI のプロセスが（再）起動した: 一覧は空から数え直す（`SDKBackgroundTasksChangedMessage` の doc）。借りは消さない。 */
   resetLiveSet(): void {
     this.#lastLive = new Map();

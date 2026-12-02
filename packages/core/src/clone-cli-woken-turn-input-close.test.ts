@@ -267,3 +267,55 @@ describe('クローンも、CLI が背景処理の完了で自分から起こす
     );
   });
 });
+
+// 背景処理が生きている間も閉じない（#6924）。runner の `#atInputCloseBoundary` は `liveBackgroundTasks.length === 0` を見るが、
+// クローンは見ていなかった: クローンのターンが終わり、背景処理がまだ走っている間に鍵の付け替え・開き直しが来ると、その場で入力を閉じる。
+// 閉じたプロセスの背景処理の完了の知らせは、開き直したセッションへは届かない（借りもまだ生じていないので、一言も入らない）。
+describe('クローンも、背景処理が生きている間は入力を閉じない（runner の #atInputCloseBoundary と同じ判定。#6924）', () => {
+  it('鍵の付け替え: 背景処理が走っている間は閉じず、終わって CLI が起こしたターンが終わってから閉じる', async () => {
+    const { sdk, clone } = await build();
+
+    expect(clone.recycleSessionForToken()).toBe('deferred');
+    await settle();
+    // ここで閉じると、bg-1 の完了の知らせは閉じたプロセスに残ったまま、開き直したセッションには届かない
+    expect(sessions(sdk.calls)[0]?.inputClosed).toBe(false);
+
+    sdk.gates.bgDone.open();
+    await settle();
+    expect(sessions(sdk.calls)[0]?.inputClosed).toBe(false);
+
+    sdk.gates.cliTurnStart.open();
+    await settle();
+    expect(sessions(sdk.calls)[0]?.inputClosed).toBe(false);
+
+    sdk.gates.cliTurnEnd.open();
+    await waitFor(
+      () => sessions(sdk.calls)[0]?.inputClosed === true,
+      'CLI のターンが終わってから入力を閉じること',
+    );
+  });
+
+  it('開き直し: 背景処理が走っている間は閉じない', async () => {
+    const { sdk, clone } = await build();
+
+    const result = await clone.reopenSession({
+      reason: '試験',
+      distill: false,
+      actor: 'アカウント alice',
+    });
+    expect(result.outcome).toBe('deferred');
+    await settle();
+    expect(sessions(sdk.calls)[0]?.inputClosed).toBe(false);
+  });
+
+  it('背景処理が終わった後、CLI がターンを起こさないまま猶予が過ぎれば閉じる（一覧が空いたことで読み手を起こし直す）', async () => {
+    const { sdk, clone } = await build({ inputCloseOwedWakeGraceMs: 100 });
+
+    clone.recycleSessionForToken();
+    await settle();
+    expect(sessions(sdk.calls)[0]?.inputClosed).toBe(false);
+
+    sdk.gates.bgDone.open();
+    await waitFor(() => sessions(sdk.calls)[0]?.inputClosed === true, '猶予の後に入力を閉じること');
+  });
+});

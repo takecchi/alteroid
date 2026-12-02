@@ -183,6 +183,20 @@ describe('RunnerOwedWake#blocksInputClose: CLI の入力を閉じる（手の空
     advance(GRACE);
     expect(owed.owedGraceLeftMs(GRACE)).toBe(0);
   });
+
+  it('生きている背景処理の数は直前の一覧の数で、プロセスの起動で 0 へ戻る（クローンが入力を閉じる判定に使う）', () => {
+    const owed = new RunnerOwedWake();
+    expect(owed.liveCount).toBe(0);
+    owed.noteLiveSet([
+      { id: 'bash-1', taskType: 'local_bash' },
+      { id: 'agent-1', taskType: 'local_agent' },
+    ]);
+    expect(owed.liveCount).toBe(2);
+    owed.noteLiveSet([{ id: 'agent-1', taskType: 'local_agent' }]);
+    expect(owed.liveCount).toBe(1);
+    owed.resetLiveSet();
+    expect(owed.liveCount).toBe(0);
+  });
 });
 
 describe('owedWakeReopenedNudge', () => {
