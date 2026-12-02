@@ -124,6 +124,11 @@ export class RunnerOwedWake {
     return this.#lastLive.size;
   }
 
+  /** 直前の一覧に載っていた背景処理（挿入順）。待ちの上限で畳むとき、打ち切る分を開き直した先へ名指すのに使う。 */
+  liveTasks(): { id: string; taskType: string }[] {
+    return [...this.#lastLive].map(([id, taskType]) => ({ id, taskType }));
+  }
+
   /** CLI のプロセスが（再）起動した: 一覧は空から数え直す（`SDKBackgroundTasksChangedMessage` の doc）。借りは消さない。 */
   resetLiveSet(): void {
     this.#lastLive = new Map();
@@ -155,15 +160,8 @@ export class RunnerOwedWake {
  * 畳み直しで消えた完了の知らせの代わりに、新しいセッションへ入れる一言。
  * 「要るなら確かめよ」と任意の言い方にしない: 担当は完了の知らせを待ってターンを閉じており、任意に読むと「待つだけ」へ戻るため（#4902 と同じ形）。
  */
-export function owedWakeReopenedNudge(
-  owed: readonly { id: string; taskType: string; command?: string; outputFile: string | null }[],
-): string {
-  const lines = owed.map(
-    (task) =>
-      `- id=${task.id} 種類=${task.taskType}` +
-      (task.command === undefined ? '' : ` command=${task.command}`) +
-      ` 出力: ${task.outputFile ?? '取れなかった（完了の知らせを受け取っていないか、output_file が無い）'}`,
-  );
+export function owedWakeReopenedNudge(owed: readonly NudgeTask[]): string {
+  const lines = owed.map(nudgeTaskLine);
   return [
     '（alteroid より: 背景処理が終わった直後に、鍵・環境変数の差し替えのためセッションを畳んで開き直した（会話は続いている）。' +
       '完了の知らせは畳んだ前のプロセスに届いたまま、このセッションには届かない。待っていても来ない。',
@@ -171,5 +169,47 @@ export function owedWakeReopenedNudge(
     ...lines,
     '待たずに、いま結果（作業者の報告・出力のファイル・CI などの状態）を自分で確かめ、続きを進めよ。' +
       'もう終わっていたなら、そう報告して終えること）',
+  ].join('\n');
+}
+
+/** 一言に名指す背景処理の1件。`outputFile` は完了の知らせから取れたときだけ文字列。 */
+export interface NudgeTask {
+  id: string;
+  taskType: string;
+  command?: string;
+  outputFile: string | null;
+}
+
+function nudgeTaskLine(task: NudgeTask): string {
+  return (
+    `- id=${task.id} 種類=${task.taskType}` +
+    (task.command === undefined ? '' : ` command=${task.command}`) +
+    ` 出力: ${task.outputFile ?? '取れなかった（完了の知らせを受け取っていないか、output_file が無い）'}`
+  );
+}
+
+/**
+ * クローンがセッションを畳んで開き直した後、最初のターンへ入れる一言（#6928・#6929）。言い回しは {@link owedWakeReopenedNudge} に揃える。
+ * - `owed`: 終わったが、知らせで CLI が起こすはずのターンが借りの猶予の間に来なかった背景処理（知らせは畳んだ前のプロセスに残る）。
+ * - `cut`: 鍵の付け替えの待ちの上限を過ぎて、走ったまま畳みで打ち切った背景処理（終わっていない。知らせも来ない）。
+ * `why` は畳んだ理由（「鍵の付け替えのため」など）。任意の言い方にしないのは {@link owedWakeReopenedNudge} と同じ理由。
+ */
+export function cloneSessionReopenedNudge(input: {
+  why: string;
+  owed: readonly NudgeTask[];
+  cut: readonly NudgeTask[];
+}): string {
+  return [
+    `（alteroid より: ${input.why}、セッションを畳んで開き直した。` +
+      '背景処理の完了の知らせは畳んだ前のプロセスに残るか、来ないまま終わった。このセッションには届かない。待っていても来ない。',
+    ...(input.owed.length === 0 ? [] : ['終わった背景処理:', ...input.owed.map(nudgeTaskLine)]),
+    ...(input.cut.length === 0
+      ? []
+      : [
+          '畳みで打ち切った背景処理（走っている途中で止めた。終わっていない）:',
+          ...input.cut.map(nudgeTaskLine),
+        ]),
+    '待たずに、いま結果（作業者の報告・出力のファイル・CI などの状態）を自分で確かめ、続きを進めよ。' +
+      '打ち切ったものが要るなら走らせ直すこと。もう終わっていたなら、そう報告して終えること）',
   ].join('\n');
 }

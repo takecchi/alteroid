@@ -120,17 +120,27 @@ export class CloneSdkSession<Q extends { close(): void } = Query, I = SDKUserMes
   #recycleForToken = false;
   #recycleForContextWindow = false;
 
-  requestTokenRecycle(): void {
+  /** 鍵の付け替えを最初に頼まれた時刻（ms）。頼まれていなければ `undefined`。 */
+  #tokenRecycleRequestedAt: number | undefined;
+
+  // 頼まれ直しで時刻を動かさない: 待ちの上限（`Clone#inputStream`）は最初に頼まれた時から数える。続けて回ると永久に延びるため
+  requestTokenRecycle(now: number = Date.now()): void {
     this.#recycleForToken = true;
+    this.#tokenRecycleRequestedAt ??= now;
   }
 
   get wantsTokenRecycle(): boolean {
     return this.#recycleForToken;
   }
 
+  get tokenRecycleRequestedAt(): number | undefined {
+    return this.#tokenRecycleRequestedAt;
+  }
+
   takeTokenRecycle(): boolean {
     const wanted = this.#recycleForToken;
     this.#recycleForToken = false;
+    this.#tokenRecycleRequestedAt = undefined;
     return wanted;
   }
 

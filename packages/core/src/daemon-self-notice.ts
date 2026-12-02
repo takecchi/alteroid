@@ -8,10 +8,17 @@ export const DAEMON_RUNNER_REGISTRY_SOURCE = 'runner-registry';
 /** 連携の鍵の添付の預かりが閾値を越えた知らせ（#4005）。外の鍵がこの名を騙れないよう予約する。 */
 export const DAEMON_ATTACHMENT_USAGE_SOURCE = 'attachment-usage';
 
+/**
+ * クローンがセッションを畳んで開き直した後に、自分の受信箱へ積む一言（#6928・#6929）。完了の知らせが届かなくなった背景処理を名指す。
+ * 外の鍵がこの名を騙れないよう予約する。
+ */
+export const DAEMON_CLONE_SESSION_SOURCE = 'clone-session';
+
 export const DAEMON_RESERVED_EVENT_SOURCES = [
   DAEMON_TOKEN_POOL_REOPENED_SOURCE,
   DAEMON_RUNNER_REGISTRY_SOURCE,
   DAEMON_ATTACHMENT_USAGE_SOURCE,
+  DAEMON_CLONE_SESSION_SOURCE,
 ] as const;
 
 // 生の完全一致で比べない: `Token-Pool` や全角の綴りがすり抜けるため
