@@ -78,6 +78,26 @@ describe('ProviderCancelledCalls — 取り消しの記録', () => {
     expect(record).toContain('拒否からの降格（応答の差し替え）=あり');
   });
 
+  it('runner が入力を閉じた後の取り消しは、ターンの中断ではなく、フックに問い合わせられなかった経路として名指す', () => {
+    const calls = new ProviderCancelledCalls();
+
+    const rotation = calls.noteToolResult(cancelled(['toolu_a']), 'input-closed-token-rotation');
+    const idle = calls.noteToolResult(cancelled(['toolu_b']), 'input-closed-idle-release');
+
+    expect(rotation).toContain('runner の畳み=鍵の付け替えで入力を閉じた後');
+    expect(rotation).toContain('PreToolUse のフックを runner へ問い合わせられず');
+    expect(rotation).toContain('ターンの中断ではない');
+    expect(rotation).not.toContain('中断は SDK の内側で起きている');
+    expect(idle).toContain('runner の畳み=手が空いた CLI を畳むため入力を閉じた後');
+  });
+
+  it('入力を閉じる前（意図だけ）なら、閉じた後とは言わない', () => {
+    const calls = new ProviderCancelledCalls();
+    const record = calls.noteToolResult(cancelled(['toolu_a']), 'token-rotation');
+    expect(record).toContain('入力はまだ閉じていない');
+    expect(record).not.toContain('PreToolUse のフックを runner へ問い合わせられず');
+  });
+
   it('作業者の中の取り消しは、どの Task の中かを残す', () => {
     const calls = new ProviderCancelledCalls();
     const record = calls.noteToolResult(cancelled(['toolu_w'], 'toolu_task'), undefined);
@@ -114,6 +134,27 @@ describe('ProviderCancelledCalls — ターンの終わりの言い直し', () =
     calls.noteToolResult(cancelled(['toolu_w'], 'toolu_task'), undefined);
 
     expect(calls.takeAtTurnEnd('completed', undefined).nudge).toBeUndefined();
+  });
+
+  it('入力を閉じた後の取り消しなら、言い直しでもその経路を名指し、開き直したので打ち直せば通ると言う', () => {
+    const calls = new ProviderCancelledCalls();
+    calls.noteToolResult(cancelled(['toolu_a']), 'input-closed-token-rotation');
+
+    const end = calls.takeAtTurnEnd('completed', 'input-closed-token-rotation');
+
+    expect(end.nudge).toContain('入力を閉じた後');
+    expect(end.nudge).toContain('打ち直せば通る');
+    expect(end.nudge).not.toContain('ターンを中断したとき');
+  });
+
+  it('経路が分からない取り消しの言い直しは、ターンの中断だけに決めつけない', () => {
+    const calls = new ProviderCancelledCalls();
+    calls.noteToolResult(cancelled(['toolu_a']), undefined);
+
+    const nudge = calls.takeAtTurnEnd('aborted_tools', undefined).nudge;
+
+    expect(nudge).toContain('ターンを中断したとき');
+    expect(nudge).toContain('入力を閉じた後');
   });
 
   it('runner が止めている最中なら言い直さない', () => {

@@ -118,7 +118,8 @@ interface AgentToolResult {
   // 結果が答えた `tool_use` の id（#5086）。読めたものだけを並べ、読めなければ省く
   toolUseIds?: readonly string[];
   /**
-   * 誰も拒否していないのに provider がターンの中断で取り消した呼び出しの id（`toolUseIds` の部分集合）。
+   * 誰も拒否していないのに provider が取り消した呼び出しの id（`toolUseIds` の部分集合）。ターンの中断と、ホストが入力を閉じた後で
+   * フックに問い合わせられなかった取り消しの両方を含む（`claude-provider.ts` の `CLAUDE_CANCELLED_TOOL_RESULT_TEXT`）。
    * 取り消しの文言が「利用者が拒否した」と読める provider だけが載せる。無ければ欄ごと省く。
    */
   providerCancelledToolUseIds?: readonly string[];

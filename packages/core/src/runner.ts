@@ -609,8 +609,9 @@ export interface RunnerHostOptions {
   idleCliReleaseAfterMs?: number;
   // 上の判定の周期。既定は `IDLE_CLI_RELEASE_CHECK_INTERVAL_MS`。試験が短くするための口
   idleCliReleaseCheckIntervalMs?: number;
-  // 背景処理の完了で CLI が起こすはずのターンを待って、畳むのを控える長さ。既定は `IDLE_CLI_RELEASE_OWED_WAKE_GRACE_MS`。試験が短くするための口
-  idleCliReleaseOwedWakeGraceMs?: number;
+  // 背景処理の完了で CLI が起こすはずのターンを待って、入力を閉じる（手の空いた CLI の畳み・鍵の付け替えの畳み直し）のを控える長さ。
+  // 既定は `INPUT_CLOSE_OWED_WAKE_GRACE_MS`。試験が短くするための口
+  inputCloseOwedWakeGraceMs?: number;
   handOverResumeConfigDirFn?: HandOverResumeConfigDir;
   handOverMcpConfigDirFn?: HandOverResumeConfigDir;
   // 委譲の CLI の MCP 設定を置く親と、その掃き（`scratchSweep` の周期）の親。既定は `tmpdir()`。試験が本物の /tmp に触れないための口
@@ -753,9 +754,9 @@ const PID_OWNER_MANAGER_ID_CAP = 4096;
 // 回収の掃除（`RECLAIM_SWEEP_INTERVAL_MS`）より粗くてよい: 畳む判定は分の単位の期限で、毎回 pids を読み直すため
 const IDLE_CLI_RELEASE_CHECK_INTERVAL_MS = 60_000;
 
-// 背景処理が終わってから CLI が完了の知らせでターンを起こすまでを待つ長さ（`RunnerOwedWake#blocksIdleRelease`）。
-// 起こすのは本体の中ですぐ（秒の単位）なので、判定の周期と同じ1分あれば足りる。長くしても畳むのが遅れるだけで、知らせは失わない
-const IDLE_CLI_RELEASE_OWED_WAKE_GRACE_MS = 60_000;
+// 背景処理が終わってから CLI が完了の知らせでターンを起こすまでを待つ長さ（`RunnerOwedWake#blocksInputClose`）。手の空いた CLI の畳みと鍵の付け替えの畳み直しで共有する。
+// 起こすのは本体の中ですぐ（秒の単位）なので、判定の周期と同じ1分あれば足りる。長くしても閉じるのが遅れるだけで、知らせは失わない
+const INPUT_CLOSE_OWED_WAKE_GRACE_MS = 60_000;
 // 畳んだ CLI の生ログの写しの置き場の頭（`RunnerSession#copyTranscriptInResumeConfigDir`）
 const RELEASED_TRANSCRIPT_DIR_PREFIX = 'alteroid-released-transcript-';
 
@@ -852,6 +853,7 @@ type RunnerSessionOverrides = Pick<
   | 'readCgroupEventCountersFn'
   | 'finishUnpushedWorkFn'
   | 'workerToolWatchClock'
+  | 'inputCloseOwedWakeGraceMs'
 >;
 
 class Host implements RunnerHost {
@@ -1012,6 +1014,7 @@ class Host implements RunnerHost {
       readCgroupEventCountersFn: options.readCgroupEventCountersFn,
       finishUnpushedWorkFn: options.finishUnpushedWorkFn,
       workerToolWatchClock: options.workerToolWatchClock,
+      inputCloseOwedWakeGraceMs: options.inputCloseOwedWakeGraceMs,
     });
     this.#delegationSubreaper = options.delegationSubreaper;
     this.#doneTreeReapAfterMs = options.doneTreeReapAfterMs;
@@ -1090,10 +1093,8 @@ class Host implements RunnerHost {
     }
     const idleCliReleaseAfterMs = options.idleCliReleaseAfterMs;
     if (idleCliReleaseAfterMs !== undefined) {
-      const owedWakeGraceMs =
-        options.idleCliReleaseOwedWakeGraceMs ?? IDLE_CLI_RELEASE_OWED_WAKE_GRACE_MS;
       const timer = setInterval(
-        () => void this.#releaseIdleClis(idleCliReleaseAfterMs, owedWakeGraceMs),
+        () => void this.#releaseIdleClis(idleCliReleaseAfterMs),
         options.idleCliReleaseCheckIntervalMs ?? IDLE_CLI_RELEASE_CHECK_INTERVAL_MS,
       );
       timer.unref?.();
@@ -1173,7 +1174,7 @@ class Host implements RunnerHost {
   }
 
   // 投げない: タイマーから `void` で呼ぶので、投げると unhandled rejection で runner ごと落ちるため
-  async #releaseIdleClis(afterMs: number, owedWakeGraceMs: number): Promise<void> {
+  async #releaseIdleClis(afterMs: number): Promise<void> {
     // 重ねない: pids の読みが遅い器では前の回が終わる前に次が来るため
     if (this.#idleCliReleaseRunning || this.#shuttingDown) return;
     this.#idleCliReleaseRunning = true;
@@ -1183,7 +1184,7 @@ class Host implements RunnerHost {
       const effectiveAfterMs = pids !== undefined && isPidsUnderPressure(pids) ? 0 : afterMs;
       const now = Date.now();
       for (const session of [...this.#sessions.values()]) {
-        session.releaseCliIfIdle(now, effectiveAfterMs, owedWakeGraceMs);
+        session.releaseCliIfIdle(now, effectiveAfterMs);
       }
     } catch {
       // 次の周期で取り戻す
@@ -2669,6 +2670,8 @@ interface RunnerSessionOptions {
   // 一時規則（#4905）の置き直しを待つ期限。既定は `SESSION_ALLOW_RULES_TIMEOUT_MS`。試験が短くするための口
   sessionAllowRulesTimeoutMs?: number;
   untakenInputNoticeMs?: number;
+  /** `RunnerHostOptions#inputCloseOwedWakeGraceMs`。既定は `INPUT_CLOSE_OWED_WAKE_GRACE_MS`。 */
+  inputCloseOwedWakeGraceMs?: number;
   readCgroupEventCountersFn?: () => Promise<CgroupEventCounters>;
   rescueMaxWorktrees?: number;
   /** 器の pids と、器の上の担当の本数。渡されたときだけ、上限に近ければ道具の結果へ知らせを添える。 */
@@ -2809,9 +2812,11 @@ class RunnerSession {
   #idleRelease: 'none' | 'closing' | 'released' | 'reopening' = 'none';
   /** 生ログを写せずに畳むのを見送った担当。以後は畳まない: 毎周期試して同じ note を出し続けないため。 */
   #idleReleaseRefused = false;
-  /** 畳む判定で、背景処理の完了で CLI が起こすはずのターンを待つ長さ（`releaseCliIfIdle` が host から受け取る）。 */
-  #idleReleaseOwedWakeGraceMs = IDLE_CLI_RELEASE_OWED_WAKE_GRACE_MS;
-  /** provider がターンの中断で取り消した呼び出しの記録と、担当への言い直し。 */
+  /** 入力を閉じる判定（`#atInputCloseBoundary`）で、背景処理の完了で CLI が起こすはずのターンを待つ長さ。 */
+  readonly #inputCloseOwedWakeGraceMs: number;
+  /** 借りの猶予が過ぎたら入力の読み手を起こし直すタイマー（`#wakeAfterOwedGrace`）。重ねて張らない。 */
+  #owedGraceWakeTimer: ReturnType<typeof setTimeout> | undefined;
+  /** provider が許可の判断ではない理由で取り消した呼び出しの記録と、担当への言い直し。 */
   readonly #cancelledCalls = new ProviderCancelledCalls();
   /**
    * 畳んだ CLI の生ログの写し（runner だけが読める置き場）。resume の一時ディレクトリの生ログは CLI が終わると SDK が消すので、畳む前に写す。
@@ -3040,6 +3045,8 @@ class RunnerSession {
     this.#sessionAllowRulesTimeoutMs =
       options.sessionAllowRulesTimeoutMs ?? SESSION_ALLOW_RULES_TIMEOUT_MS;
     this.#untakenInputNoticeMs = options.untakenInputNoticeMs ?? UNTAKEN_INPUT_NOTICE_MS;
+    this.#inputCloseOwedWakeGraceMs =
+      options.inputCloseOwedWakeGraceMs ?? INPUT_CLOSE_OWED_WAKE_GRACE_MS;
     this.#inputReceipts = new RunnerInputReceipts({
       noticeMs: this.#untakenInputNoticeMs,
       isStopped: () => this.#sdkSession.stopped,
@@ -3563,14 +3570,13 @@ class RunnerSession {
    * 手の空いた担当の CLI は次の入力を待って生き続け、その木（CLI 本体・MCP サーバー・時間切れで背景に回った Bash・切り離した試験やサーバー）は
    * 回収から生きた委譲として守られる。担当が名簿に居る限り器の pids を占め続け、#5157 の期限（CLI が終わってから数える）も始まらないため。
    * 背景処理・peer・確認待ちの在る担当は畳まない: 完了の知らせを受け取る CLI が居なくなるため。
-   * 背景処理の完了で CLI が自分で起こしたターン（とその直前）も畳まない（`RunnerOwedWake#blocksIdleRelease`）。
+   * 背景処理の完了で CLI が自分で起こしたターン（とその直前）も畳まない（`#atInputCloseBoundary`）。
    */
-  releaseCliIfIdle(now: number, afterMs: number, owedWakeGraceMs: number): boolean {
+  releaseCliIfIdle(now: number, afterMs: number): boolean {
     if (this.#idleRelease !== 'none' || this.#idleReleaseRefused) return false;
     if (this.#sdkSession.query === null) return false;
     const since = this.#sdkSession.doneSince;
     if (since === undefined || now - since < afterMs) return false;
-    this.#idleReleaseOwedWakeGraceMs = owedWakeGraceMs;
     if (!this.#atIdleReleaseBoundary()) return false;
     this.#idleRelease = 'closing';
     this.#sdkSession.wakeInput();
@@ -3583,10 +3589,7 @@ class RunnerSession {
       !this.#sdkSession.stopped &&
       !this.#sdkSession.wantsTokenRecycle &&
       this.#sdkSession.status === 'done' &&
-      // `done` だけで判じない: CLI が完了の知らせで自分から起こしたターンの間も `done` のままで、途中で入力を閉じると
-      // 確認を待っていた呼び出しが本体に取り消される（"The user doesn't want to take this action right now…"）か、知らせが失われるため
-      !this.#owedWake.blocksIdleRelease(this.#idleReleaseOwedWakeGraceMs) &&
-      this.#atTokenRecycleBoundary() &&
+      this.#atInputCloseBoundary() &&
       (this.#peerBroker?.backgroundTasks().length ?? 0) === 0 &&
       (this.#peerBroker?.pendingApprovals().length ?? 0) === 0 &&
       this.#peerNotices.length === 0
@@ -4500,7 +4503,7 @@ class RunnerSession {
       if (this.#sdkSession.stopped) return;
       // `#stopped` に相乗りしない: runner セッション全体の停止で、混ぜるとトークンを回したらマネージャーが止まるため
       // `#read` は `#endedInputForTokenRotation` だけを見る: 意図（`#recycleForToken`）と混ぜると、SDK 自身の閉じを畳み直しと誤認して嘘の `note` を出すため
-      if (this.#sdkSession.wantsTokenRecycle && this.#atTokenRecycleBoundary()) {
+      if (this.#sdkSession.wantsTokenRecycle && this.#atInputCloseBoundary()) {
         // 入力を閉じる（CLI が終わる）前に、走っている文脈占有の観測の完了を待つ（取り消さない）。待つ間に境界が崩れうるので、待ったら判定からやり直す
         if (this.#contextUsagePending > 0) {
           await this.#whenContextUsageIdle();
@@ -4536,17 +4539,43 @@ class RunnerSession {
           return;
         }
       }
+      // 畳み直しを借りの猶予だけが止めているなら、猶予が過ぎた所で判定し直す: 過ぎたこと自体は出来事にならず、誰も起こさないため
+      if (this.#sdkSession.wantsTokenRecycle) this.#wakeAfterOwedGrace();
       await this.#sdkSession.waitForInput();
     }
   }
 
-  #atTokenRecycleBoundary(): boolean {
+  /**
+   * runner が自分から CLI の入力を閉じてよい境界（鍵の付け替えの畳み直しと、手の空いた CLI の畳みの両方がここを通る）。
+   *
+   * `status` だけで判じない: CLI が背景処理の完了の知らせで自分から起こしたターンの間も `done` のまま（`running` へ戻すのは
+   * `push()` と確認への答えだけ）。そのターンの途中で入力を閉じると、本体はターンを最後まで回すが、以後の道具の呼び出しは
+   * PreToolUse のフックを runner へ問い合わせられず（"Tool permission stream closed before response received"）、ターンを止めない
+   * まま1件ずつ "The user doesn't want to take this action right now…" で取り消される。読むだけの道具も例外ではなく、担当は
+   * それを利用者の拒否と読んで止まる（2026-12-02 10:00〜12:30Z、5本以上の担当で観測）。だから CLI のターンの開きと、
+   * 背景処理の完了で CLI が起こすはずのターン（借り）を `RunnerOwedWake#blocksInputClose` から読む。
+   * `status !== 'running'` も残す: `push()` した入力を CLI がまだ読んでおらず、ターンの頭（`init`）がまだ来ていない間を守るため。
+   */
+  #atInputCloseBoundary(): boolean {
     return (
       this.#sdkSession.status !== 'running' &&
+      !this.#owedWake.blocksInputClose(this.#inputCloseOwedWakeGraceMs) &&
       this.#pending.length === 0 &&
       this.#sdkSession.liveBackgroundTasks.length === 0 &&
       this.#resumeState.sessionId !== undefined
     );
+  }
+
+  #wakeAfterOwedGrace(): void {
+    if (this.#owedGraceWakeTimer !== undefined) return;
+    const left = this.#owedWake.owedGraceLeftMs(this.#inputCloseOwedWakeGraceMs);
+    if (left <= 0) return;
+    const timer = setTimeout(() => {
+      this.#owedGraceWakeTimer = undefined;
+      this.#sdkSession.wakeInput();
+    }, left);
+    timer.unref?.();
+    this.#owedGraceWakeTimer = timer;
   }
 
   // `generation` で古い読み手を止める: 作り直しの後に、畳まれた古いストリームの `for await` が失敗でも完了でもないのに `#finish` するのを防ぐため
@@ -4938,6 +4967,15 @@ class RunnerSession {
 
   #closingState(): RunnerClosingState {
     if (this.#sdkSession.stopped) return 'stopping';
+    // 閉じた後を先に読む: 鍵の付け替えは閉じた時点で `wantsTokenRecycle` が下り、手の空いた畳みは CLI が終わるまで `closing` のままのため
+    switch (this.#sdkSession.inputClosedFor) {
+      case 'token-rotation':
+        return 'input-closed-token-rotation';
+      case 'idle-release':
+        return 'input-closed-idle-release';
+      default:
+        break;
+    }
     if (this.#idleRelease === 'closing') return 'idle-release';
     if (this.#sdkSession.wantsTokenRecycle) return 'token-rotation';
     return undefined;

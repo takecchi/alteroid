@@ -27,7 +27,7 @@ import {
   buildCloneSessionOptions,
   buildManagerSessionOptions,
   CLAUDE_PROVIDER,
-  CLAUDE_TURN_ABORT_TOOL_RESULT_TEXT,
+  CLAUDE_CANCELLED_TOOL_RESULT_TEXT,
   foldClaudeMessage,
   SUBAGENT_STOP_HOOK_TIMEOUT_SECONDS,
   withCliSessionEnv,
@@ -627,7 +627,7 @@ describe('foldClaudeMessage — rate_limit_event / stream_event / user', () => {
     ).toEqual({ type: 'tool_result', toolUseIds: ['t-1'], parentToolUseId: null });
   });
 
-  it('ターンの中断で取り消された結果（誰も拒否していない）の id を、拒否とは別に運ぶ', () => {
+  it('許可の判断ではない理由で取り消された結果（誰も拒否していない。ターンの中断と、入力を閉じた後のフックの不通）の id を、拒否とは別に運ぶ', () => {
     expect(
       only(
         sdk({
@@ -639,13 +639,13 @@ describe('foldClaudeMessage — rate_limit_event / stream_event / user', () => {
                 type: 'tool_result',
                 tool_use_id: 'toolu_a',
                 is_error: true,
-                content: CLAUDE_TURN_ABORT_TOOL_RESULT_TEXT,
+                content: CLAUDE_CANCELLED_TOOL_RESULT_TEXT,
               },
               {
                 type: 'tool_result',
                 tool_use_id: 'toolu_b',
                 is_error: true,
-                content: [{ type: 'text', text: CLAUDE_TURN_ABORT_TOOL_RESULT_TEXT }],
+                content: [{ type: 'text', text: CLAUDE_CANCELLED_TOOL_RESULT_TEXT }],
               },
               { type: 'tool_result', tool_use_id: 'toolu_c', content: 'ok' },
             ],
@@ -662,7 +662,7 @@ describe('foldClaudeMessage — rate_limit_event / stream_event / user', () => {
 
   it('記憶の機能が足す付け足し（Note: …）が後ろに付いた取り消しも、取り消しとして運ぶ', () => {
     const withMemoryNote =
-      `${CLAUDE_TURN_ABORT_TOOL_RESULT_TEXT}\n\nNote: The user's next message may contain a correction or preference. ` +
+      `${CLAUDE_CANCELLED_TOOL_RESULT_TEXT}\n\nNote: The user's next message may contain a correction or preference. ` +
       "Pay close attention — if they explain what went wrong or how they'd prefer you to work, consider saving that to memory for future sessions.";
     expect(
       only(
@@ -711,7 +711,7 @@ describe('foldClaudeMessage — rate_limit_event / stream_event / user', () => {
               {
                 type: 'tool_result',
                 tool_use_id: 'toolu_quoted',
-                content: CLAUDE_TURN_ABORT_TOOL_RESULT_TEXT,
+                content: CLAUDE_CANCELLED_TOOL_RESULT_TEXT,
               },
               {
                 type: 'tool_result',
@@ -724,7 +724,7 @@ describe('foldClaudeMessage — rate_limit_event / stream_event / user', () => {
                 type: 'tool_result',
                 tool_use_id: 'toolu_quoted_inside',
                 is_error: true,
-                content: `Exit code 1\n${CLAUDE_TURN_ABORT_TOOL_RESULT_TEXT}`,
+                content: `Exit code 1\n${CLAUDE_CANCELLED_TOOL_RESULT_TEXT}`,
               },
             ],
           },

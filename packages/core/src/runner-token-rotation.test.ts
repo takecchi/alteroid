@@ -385,7 +385,14 @@ async function nthSession(
   });
 }
 
-function setupOutOfBand() {
+/**
+ * 背景処理がターンの外で終わった直後は、CLI が完了の知らせで自分からターンを起こす（借り）ので、畳み直しは猶予
+ * （`inputCloseOwedWakeGraceMs`）の間だけ控える（`runner-idle-cli-release.test.ts` の「鍵の付け替えの畳み直しも…」）。
+ * この偽の CLI は自分からターンを起こさないので、猶予が過ぎてから畳み直す形を見る試験は短い猶予を渡す。
+ */
+const SHORT_OWED_WAKE_GRACE = { inputCloseOwedWakeGraceMs: 30 } as const;
+
+function setupOutOfBand(extra: Pick<RunnerHostOptions, 'inputCloseOwedWakeGraceMs'> = {}) {
   const events: RunnerEvent[] = [];
   const { fn, sessions, startedOptions } = fakeSdkOutOfBand();
   const credentials = createCredentialStore({
@@ -401,6 +408,7 @@ function setupOutOfBand() {
     env: { PATH: '/usr/bin' },
     credentials,
     ...outboxRoots(),
+    ...extra,
   });
   hosts.push(host);
   return { host, events, sessions, startedOptions };
@@ -736,7 +744,7 @@ describe('認証トークンを回した後、走行中のマネージャーの�
   });
 
   it('⚠️ 新しい入力を伴わない、背景処理の完了だけでも起こす（#apply の background_tasks 枝）', async () => {
-    const s = setupOutOfBand();
+    const s = setupOutOfBand(SHORT_OWED_WAKE_GRACE);
     await s.host.start({ managerId: 'mgr-1', request: '調べて', cwd: '/work/project' });
     const first = await nthOutOfBandSession(s.sessions, 0);
 
@@ -769,7 +777,7 @@ describe('認証トークンを回した後、走行中のマネージャーの�
    * 完了の知らせは畳んだ前のプロセスに残る。新しいセッションに何も入れないと、担当は `manager_send` が来るまで黙る。
    */
   it('⚠️ 作業者の完了の知らせを読む前に畳み直したら、新しいセッションへ代わりの一言を1通入れる（出力の置き場所つき）', async () => {
-    const s = setupOutOfBand();
+    const s = setupOutOfBand(SHORT_OWED_WAKE_GRACE);
     await s.host.start({ managerId: 'mgr-1', request: '作業者に任せて', cwd: '/work/project' });
     const first = await nthOutOfBandSession(s.sessions, 0);
 
@@ -902,7 +910,7 @@ describe('list() が、セッションが起動時に掴んだ鍵の指紋を運
   });
 
   it('⚠️ 鍵が回っても、境界に達していない旧セッションは古い指紋のまま。畳み直した後は新しい指紋', async () => {
-    const s = setupOutOfBand();
+    const s = setupOutOfBand(SHORT_OWED_WAKE_GRACE);
     await s.host.start({ managerId: 'mgr-1', request: '調べて', cwd: '/work/project' });
     const first = await nthOutOfBandSession(s.sessions, 0);
     first.backgroundTasksChanged([{ id: 'bg-1', taskType: 'shell' }]);
