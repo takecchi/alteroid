@@ -148,7 +148,7 @@ function setup(
   sdk: Pick<ReturnType<typeof fakeSdk>, 'fn'>,
   extra: Pick<
     RunnerHostOptions,
-    'idleCliReleaseAfterMs' | 'readPidsFn' | 'idleCliReleaseOwedWakeGraceMs'
+    'idleCliReleaseAfterMs' | 'readPidsFn' | 'inputCloseOwedWakeGraceMs'
   > = {},
 ) {
   const events: RunnerEvent[] = [];
@@ -352,11 +352,13 @@ function cliWakeSdk() {
     ]();
     const queue: string[] = [];
     let wake: (() => void) | undefined;
+    const inputEnded = gate();
     void (async () => {
       for (;;) {
         const next = await iterator.next();
         if (next.done === true) {
           record.inputClosed = true;
+          inputEnded.open();
           wake?.();
           return;
         }
@@ -417,7 +419,9 @@ function cliWakeSdk() {
         await gates.bgDone.promise;
         // ターンの外で背景処理が終わる。続きのターンは CLI が自分で起こす
         yield backgroundTasks([]);
-        await gates.cliTurnStart.promise;
+        await Promise.race([gates.cliTurnStart.promise, inputEnded.promise]);
+        // ターンを起こす前に入力が閉じられたら、知らせを読まずに終わる
+        if (record.inputClosed) return;
         yield init();
         await gates.cliTurnEnd.promise;
         yield* say('門の出力を読んだ。通っていた');
@@ -453,7 +457,7 @@ describe('背景処理の完了で CLI が自分から起こすターンの前�
   });
 
   function wakeSetup(
-    extra: Pick<RunnerHostOptions, 'idleCliReleaseOwedWakeGraceMs'> = {},
+    extra: Pick<RunnerHostOptions, 'inputCloseOwedWakeGraceMs'> = {},
   ): ReturnType<typeof cliWakeSdk> & ReturnType<typeof setup> {
     const sdk = cliWakeSdk();
     opened.push(sdk);
@@ -476,7 +480,7 @@ describe('背景処理の完了で CLI が自分から起こすターンの前�
     expect(host.list()[0]?.status).toBe('done');
     expect(started[0]?.inputClosed).toBe(false);
 
-    // CLI が自分で起こしたターンの途中: 閉じると、確認を待っていた呼び出しが本体に取り消される
+    // CLI が自分で起こしたターンの途中: 閉じると、以後の呼び出しがフックを問い合わせられず1件ずつ取り消される（ターンは止まらない）
     gates.cliTurnStart.open();
     await settle();
     expect(host.list()[0]?.status).toBe('done');
@@ -499,7 +503,7 @@ describe('背景処理の完了で CLI が自分から起こすターンの前�
   });
 
   it('CLI が起こしたターンは、猶予より長く続いても、終わるまで入力を閉じない', async () => {
-    const { host, events, started, gates } = wakeSetup({ idleCliReleaseOwedWakeGraceMs: 30 });
+    const { host, events, started, gates } = wakeSetup({ inputCloseOwedWakeGraceMs: 30 });
     await host.start({ managerId: 'mgr-1', request: '門を回して', cwd: '/work/project' });
     await firstReport(events);
 
@@ -516,7 +520,7 @@ describe('背景処理の完了で CLI が自分から起こすターンの前�
   });
 
   it('背景処理が終わっても CLI がターンを起こさないまま猶予が過ぎれば、畳む（控え続けて二度と畳めない形にしない）', async () => {
-    const { host, events, started, gates } = wakeSetup({ idleCliReleaseOwedWakeGraceMs: 150 });
+    const { host, events, started, gates } = wakeSetup({ inputCloseOwedWakeGraceMs: 150 });
     await host.start({ managerId: 'mgr-1', request: '門を回して', cwd: '/work/project' });
     await firstReport(events);
 
@@ -527,6 +531,115 @@ describe('背景処理の完了で CLI が自分から起こすターンの前�
     await vi.waitFor(() => {
       if (started[0]?.inputClosed !== true) throw new Error('猶予の後も畳まれていない');
     });
+  });
+});
+
+/**
+ * 鍵の付け替えの畳み直し（`recycleForToken`）も、手の空いた CLI の畳みと同じ境界で入力を閉じる。
+ * `status` だけで境界を判じると、CLI が完了の知らせで自分から起こしたターンの途中（`done` のまま）で入力を閉じる。
+ * 閉じた後の道具の呼び出しは、Claude Code が PreToolUse のフックを runner へ問い合わせられず、ターンを止めないまま
+ * 1件ずつ "The user doesn't want to take this action right now…" で取り消される（2026-12-02 10:00〜12:30Z、5本以上の担当で観測）。
+ */
+describe('鍵の付け替えの畳み直しも、CLI が自分から起こすターンの前後では入力を閉じない', () => {
+  let opened: ReturnType<typeof cliWakeSdk>[] = [];
+
+  afterEach(() => {
+    for (const sdk of opened) {
+      sdk.gates.bgDone.open();
+      sdk.gates.cliTurnStart.open();
+      sdk.gates.cliTurnEnd.open();
+    }
+    opened = [];
+  });
+
+  // 手の空いた CLI の畳みは起こさない（周期の判定に入らない長さにする）: 入力を閉じるのが鍵の付け替えの側だけになるように
+  function rotationSetup(
+    extra: Pick<RunnerHostOptions, 'inputCloseOwedWakeGraceMs'> = {},
+  ): ReturnType<typeof cliWakeSdk> & ReturnType<typeof setup> {
+    const sdk = cliWakeSdk();
+    opened.push(sdk);
+    const { host, events } = setup(sdk, { idleCliReleaseAfterMs: 3_600_000, ...extra });
+    return { ...sdk, host, events };
+  }
+
+  const rotate = (host: RunnerHost) =>
+    host.setCredentials([{ name: 'CLAUDE_CODE_OAUTH_TOKEN', value: 'token-fake-new-111' }]);
+
+  it('CLI が自分で起こしたターンの途中に鍵が差し替わっても、そのターンが終わるまで入力を閉じない', async () => {
+    const { host, events, started, gates } = rotationSetup();
+    await host.start({ managerId: 'mgr-1', request: '門を回して', cwd: '/work/project' });
+    await firstReport(events);
+    gates.bgDone.open();
+    gates.cliTurnStart.open();
+    await settle();
+    expect(host.list()[0]?.status).toBe('done');
+
+    await rotate(host);
+    await settle();
+    expect(started[0]?.inputClosed).toBe(false);
+    expect(started).toHaveLength(1);
+
+    gates.cliTurnEnd.open();
+    await vi.waitFor(() => {
+      if (started.length < 2) throw new Error('畳み直し待ち');
+    });
+    expect(started[0]?.inputClosed).toBe(true);
+    expect(started[1]?.options.env?.CLAUDE_CODE_OAUTH_TOKEN).toBe('token-fake-new-111');
+    // 畳み直したのは、知らせで起きたターンの報告が出た後
+    const wokenReport = events.findIndex(
+      (event) => event.type === 'report' && JSON.stringify(event).includes('門の出力を読んだ'),
+    );
+    const rotationNote = events.findIndex(
+      (event) => event.type === 'note' && event.tokenRotation === true,
+    );
+    expect(wokenReport).toBeGreaterThanOrEqual(0);
+    expect(rotationNote).toBeGreaterThan(wokenReport);
+    // 知らせはそのターンで読まれた: 新しいセッションへ代わりの一言は入れない
+    await settle(30);
+    expect(started[1]?.inputs).toHaveLength(0);
+  });
+
+  it('背景処理が終わってから CLI がターンを起こすまでの間（猶予の内）に鍵が差し替わっても、入力を閉じない', async () => {
+    const { host, events, started, gates } = rotationSetup();
+    await host.start({ managerId: 'mgr-1', request: '門を回して', cwd: '/work/project' });
+    await firstReport(events);
+    gates.bgDone.open();
+    await settle();
+    expect(host.list()[0]?.liveBackgroundTasks).toBe(0);
+
+    await rotate(host);
+    await settle();
+    // ここで閉じると、CLI がこれから起こすターンの呼び出しが全部取り消される
+    expect(started[0]?.inputClosed).toBe(false);
+
+    gates.cliTurnStart.open();
+    await settle();
+    expect(started[0]?.inputClosed).toBe(false);
+
+    gates.cliTurnEnd.open();
+    await vi.waitFor(() => {
+      if (started.length < 2) throw new Error('畳み直し待ち');
+    });
+    await settle(30);
+    expect(started[1]?.inputs).toHaveLength(0);
+  });
+
+  it('背景処理が終わっても CLI がターンを起こさないまま猶予が過ぎれば、畳み直して代わりの一言を入れる（控え続けて鍵を古いままにしない）', async () => {
+    const { host, events, started, gates } = rotationSetup({ inputCloseOwedWakeGraceMs: 100 });
+    await host.start({ managerId: 'mgr-1', request: '門を回して', cwd: '/work/project' });
+    await firstReport(events);
+    gates.bgDone.open();
+    await settle(20);
+
+    await rotate(host);
+    await vi.waitFor(() => {
+      if (started.length < 2) throw new Error('猶予の後も畳み直していない');
+    });
+    await vi.waitFor(() => {
+      expect(started[1]?.inputs).toHaveLength(1);
+    });
+    expect(started[1]?.inputs[0]).toContain('id=bg-1');
+    expect(started[1]?.inputs[0]).toContain('待っていても来ない');
   });
 });
 

@@ -885,7 +885,7 @@ export function foldClaudeMessage(message: SDKMessage): AgentEvent[] {
         .map((block) => (block as { tool_use_id?: unknown }).tool_use_id)
         .filter((id): id is string => typeof id === 'string' && id !== '');
       const providerCancelledToolUseIds = results
-        .filter(isTurnAbortCancelledResult)
+        .filter(isProviderCancelledResult)
         .map((block) => (block as { tool_use_id?: unknown }).tool_use_id)
         .filter((id): id is string => typeof id === 'string' && id !== '');
       return [
@@ -1257,15 +1257,19 @@ function textDeltaOf(event: unknown): string | null {
 }
 
 /**
- * Claude Code がターンの中断信号（turn の AbortController）で道具の呼び出しを取り消したときに、結果へ入れる文（2.1.318 の逐語）。
- * 許可の拒否（`canUseTool` の deny・分類器・規則）ではこの文は出ない。中断の理由が何であっても（`shutdown`・応答の差し替え・`interrupt` など）同じ文になる。
+ * Claude Code が道具の呼び出しを、許可の判断ではない理由で取り消したときに結果へ入れる文（2.1.318 の逐語）。
+ * 許可の拒否（`canUseTool` の deny・分類器・規則）ではこの文は出ない。2.1.318 でこの文になる経路は2つある:
+ * - ターンの中断信号（turn の AbortController）での取り消し。中断の理由が `permission-stop`・`interrupt` 以外なら同じ文になる。
+ * - 中断ではない取り消し: ホストが入力を閉じた後の呼び出しは、PreToolUse のフック（SDK のコールバック）をホストへ問い合わせられず
+ *   （"Tool permission stream closed before response received"）、本体はフックの `stop` として呼び出しを取り消す。
+ *   止める理由が無いのでこの文で埋まり、ターンは止まらないまま、以後の呼び出しが1件ずつ同じ文で返る（`b6e` に中断していない信号が渡る）。
  * SDK の型には載っていない文字列なので、版が上がって文言が変わったら一致しなくなる（そのときは記録と言い直しが出なくなるだけで、何も壊れない）。
- * 後ろに付け足しが続くことがあるので、照らすのは頭だけ（`isTurnAbortCancelledResult`）。
+ * 後ろに付け足しが続くことがあるので、照らすのは頭だけ（`isProviderCancelledResult`）。
  */
-export const CLAUDE_TURN_ABORT_TOOL_RESULT_TEXT =
+export const CLAUDE_CANCELLED_TOOL_RESULT_TEXT =
   "The user doesn't want to take this action right now. STOP what you are doing and wait for the user to tell you how to proceed.";
 
-function isTurnAbortCancelledResult(block: unknown): boolean {
+function isProviderCancelledResult(block: unknown): boolean {
   if ((block as { is_error?: unknown }).is_error !== true) return false;
   const content = (block as { content?: unknown }).content;
   const text =
@@ -1282,7 +1286,7 @@ function isTurnAbortCancelledResult(block: unknown): boolean {
         : '';
   // 完全一致にしない: 本体は記憶の機能が開いていると、この文の後ろに「Note: The user's next message may contain a correction…」を
   // 足して返す（2.1.318 の結果を作る所は `content` をその付け足しの関数に通す）。本体自身もこの文を前方一致で見分けている
-  return text.trimStart().startsWith(CLAUDE_TURN_ABORT_TOOL_RESULT_TEXT);
+  return text.trimStart().startsWith(CLAUDE_CANCELLED_TOOL_RESULT_TEXT);
 }
 
 function contentBlocksRaw(message: unknown): unknown[] {

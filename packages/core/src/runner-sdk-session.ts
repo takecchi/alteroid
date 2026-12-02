@@ -197,6 +197,17 @@ export class RunnerSdkSession {
     return ended;
   }
 
+  /**
+   * runner が自分からこの CLI の入力を閉じた後（`#read` が印を取るまで）なら、その理由。印を下ろさずに読む。
+   * 閉じた後も CLI は走りかけのターンを最後まで回し、その間の道具の呼び出しはフックを問い合わせられずに取り消されるので、
+   * 取り消しの記録（`ProviderCancelledCalls`）が出所の材料に読む。`wantsTokenRecycle` は閉じた時点で下りるので代わりにならない。
+   */
+  get inputClosedFor(): 'token-rotation' | 'idle-release' | undefined {
+    if (this.#endedInputForTokenRotation) return 'token-rotation';
+    if (this.#endedInputForIdleRelease) return 'idle-release';
+    return undefined;
+  }
+
   readonly #input = new InputQueue<AgentUserInput>();
 
   enqueueInput(message: AgentUserInput): void {

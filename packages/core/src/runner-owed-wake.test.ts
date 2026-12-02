@@ -78,7 +78,7 @@ describe('RunnerOwedWake: 背景処理の完了で CLI が起こすはずのタ�
   });
 });
 
-describe('RunnerOwedWake#blocksIdleRelease: 手の空いた CLI を畳むのを控えるか', () => {
+describe('RunnerOwedWake#blocksInputClose: CLI の入力を閉じる（手の空いた CLI の畳み・鍵の付け替えの畳み直し）のを控えるか', () => {
   const GRACE = 60_000;
 
   function clocked(): { owed: RunnerOwedWake; advance: (ms: number) => void } {
@@ -95,16 +95,16 @@ describe('RunnerOwedWake#blocksIdleRelease: 手の空いた CLI を畳むのを�
     const { owed } = clocked();
     owed.noteTurnActivity();
     owed.noteTurnEnded();
-    expect(owed.blocksIdleRelease(GRACE)).toBe(false);
+    expect(owed.blocksInputClose(GRACE)).toBe(false);
   });
 
   it('ターンが開いている間は控える（status が done のままの、CLI が自分で起こしたターンを含む）', () => {
     const { owed, advance } = clocked();
     owed.noteTurnActivity();
     advance(10 * GRACE);
-    expect(owed.blocksIdleRelease(GRACE)).toBe(true);
+    expect(owed.blocksInputClose(GRACE)).toBe(true);
     owed.noteTurnEnded();
-    expect(owed.blocksIdleRelease(GRACE)).toBe(false);
+    expect(owed.blocksInputClose(GRACE)).toBe(false);
   });
 
   it('背景処理がターンの外で終わり、CLI がまだターンを起こしていない間は控える', () => {
@@ -115,7 +115,7 @@ describe('RunnerOwedWake#blocksIdleRelease: 手の空いた CLI を畳むのを�
     advance(5_000);
     owed.noteLiveSet([]);
     advance(GRACE - 1);
-    expect(owed.blocksIdleRelease(GRACE)).toBe(true);
+    expect(owed.blocksInputClose(GRACE)).toBe(true);
   });
 
   it('知らせで起きたターンが終われば、借りは返り、控えない', () => {
@@ -126,9 +126,9 @@ describe('RunnerOwedWake#blocksIdleRelease: 手の空いた CLI を畳むのを�
     owed.noteLiveSet([]);
     advance(1_000);
     owed.noteTurnActivity();
-    expect(owed.blocksIdleRelease(GRACE)).toBe(true);
+    expect(owed.blocksInputClose(GRACE)).toBe(true);
     owed.noteTurnEnded();
-    expect(owed.blocksIdleRelease(GRACE)).toBe(false);
+    expect(owed.blocksInputClose(GRACE)).toBe(false);
   });
 
   it('借りが残っても、ターンが起きないまま猶予が過ぎたら控えない（知らせは前のターンの中で読まれている）', () => {
@@ -138,7 +138,7 @@ describe('RunnerOwedWake#blocksIdleRelease: 手の空いた CLI を畳むのを�
     owed.noteTurnEnded();
     owed.noteLiveSet([]);
     advance(GRACE);
-    expect(owed.blocksIdleRelease(GRACE)).toBe(false);
+    expect(owed.blocksInputClose(GRACE)).toBe(false);
   });
 
   it('ターンの途中で生じた借りは、そのターンの終わりから猶予を数える（長いターンの後に起こすターンを待つ）', () => {
@@ -149,9 +149,22 @@ describe('RunnerOwedWake#blocksIdleRelease: 手の空いた CLI を畳むのを�
     advance(10 * GRACE);
     owed.noteTurnEnded();
     advance(GRACE - 1);
-    expect(owed.blocksIdleRelease(GRACE)).toBe(true);
+    expect(owed.blocksInputClose(GRACE)).toBe(true);
     advance(1);
-    expect(owed.blocksIdleRelease(GRACE)).toBe(false);
+    expect(owed.blocksInputClose(GRACE)).toBe(false);
+  });
+
+  it('借りで控えている残りの長さを返す（猶予が過ぎたこと自体は出来事にならないので、待つ側はこの長さの後に判定し直す）', () => {
+    const { owed, advance } = clocked();
+    expect(owed.owedGraceLeftMs(GRACE)).toBe(0);
+    owed.noteTurnActivity();
+    owed.noteLiveSet([{ id: 'bash-1', taskType: 'local_bash' }]);
+    owed.noteTurnEnded();
+    owed.noteLiveSet([]);
+    advance(15_000);
+    expect(owed.owedGraceLeftMs(GRACE)).toBe(GRACE - 15_000);
+    advance(GRACE);
+    expect(owed.owedGraceLeftMs(GRACE)).toBe(0);
   });
 });
 
