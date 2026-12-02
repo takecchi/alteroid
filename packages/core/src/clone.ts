@@ -159,6 +159,7 @@ import type {
   ReopenSessionResult,
   SessionRefusalWindow,
 } from './host.js';
+import { RunnerOwedWake } from './runner-owed-wake.js';
 import { createRunnerRegistry, type RunnerClient } from './runner-protocol.js';
 import {
   createManagerPool,
@@ -511,6 +512,12 @@ function usageBlockAlwaysRearms(event: InboxEvent): boolean {
   );
 }
 
+/**
+ * 背景処理が終わってから CLI が完了の知らせでターンを起こすまでを待つ長さ（`RunnerOwedWake#blocksInputClose`。#6917）。
+ * runner の `INPUT_CLOSE_OWED_WAKE_GRACE_MS` と同じ1分: 起こすのは本体の中ですぐ（秒の単位）で、長くしても閉じるのが遅れるだけで知らせは失わない。
+ */
+const CLONE_INPUT_CLOSE_OWED_WAKE_GRACE_MS = 60_000;
+
 export interface CloneOptions {
   stores: Stores;
   provider?: Pick<AgentProvider, 'id' | 'capabilities'>;
@@ -565,6 +572,11 @@ export interface CloneOptions {
   onFirstTurnToolSearch?: (line: string) => Promise<void>;
   /** 人間の「止める」操作が `interrupt` の答えを待つ期限（既定 {@link CLONE_INTERRUPT_TIMEOUT_MS}。#4664）。試験が短くするための口。 */
   interruptTimeoutMs?: number;
+  /**
+   * 背景処理の完了で CLI が起こすはずのターンを待って、入力を閉じる（鍵の付け替え・文脈窓の詰め直し・開き直し）のを控える長さ
+   * （既定 {@link CLONE_INPUT_CLOSE_OWED_WAKE_GRACE_MS}。#6917）。試験が短くするための口。
+   */
+  inputCloseOwedWakeGraceMs?: number;
   profile?: ProfileApplier;
   // デーモンが作った同じインスタンスを渡す: 別のインスタンスを持つと直列化の意味が消え、層ごとに違う本文が残るため
   profileService?: ProfileService;
@@ -749,6 +761,15 @@ class Clone implements CloneHost {
   readonly #restoreUnreadRetryDelays: readonly number[];
   readonly #contextUsageTimeoutMs: number;
   readonly #interruptTimeoutMs: number;
+  /**
+   * CLI のターンの開きと、背景処理の完了で CLI が起こすはずのターン（借り）。入力を閉じる時機（`#inputStream`）だけが読む（#6917）。
+   * 報告・会話・受信箱の流れはこれを読まない。
+   */
+  readonly #owedWake = new RunnerOwedWake();
+  /** 入力を閉じるのを、借りのために控える長さ（`CloneOptions#inputCloseOwedWakeGraceMs`）。 */
+  readonly #inputCloseOwedWakeGraceMs: number;
+  /** 借りの猶予が過ぎたら入力の読み手を起こし直すタイマー（`#wakeAfterOwedGrace`）。重ねて張らない。 */
+  #owedGraceWakeTimer: ReturnType<typeof setTimeout> | undefined;
   /**
    * 日報（`clone-daily-report.ts`）。作り直しの間隔が constructor のオプションで決まるので、constructor の中で作る。
    * 口は呼ばれるまで読まない関数で組む。口は Promise を直に返す（`async` で包まない）: `await` の段を増やさないため。
@@ -1091,6 +1112,7 @@ class Clone implements CloneHost {
       contextUsageTimeoutMs,
       onFirstTurnToolSearch,
       interruptTimeoutMs,
+      inputCloseOwedWakeGraceMs,
       profile,
       profileService,
       credentialService,
@@ -1150,6 +1172,8 @@ class Clone implements CloneHost {
     this.#contextUsageTimeoutMs = contextUsageTimeoutMs ?? CONTEXT_USAGE_READ_TIMEOUT_MS;
     this.#onFirstTurnToolSearch = onFirstTurnToolSearch;
     this.#interruptTimeoutMs = interruptTimeoutMs ?? CLONE_INTERRUPT_TIMEOUT_MS;
+    this.#inputCloseOwedWakeGraceMs =
+      inputCloseOwedWakeGraceMs ?? CLONE_INPUT_CLOSE_OWED_WAKE_GRACE_MS;
     this.#env = envSource;
     this.#childEnvBase = childEnvBase ?? envSource;
     this.#credentials = credentials;
@@ -4129,11 +4153,18 @@ class Clone implements CloneHost {
       // 畳むのはターンの境界（積まれた入力が無く `#turn === null`）だけにする: 途中で畳むと、`rejected` で回した課金枠で通るはずの仕事を殺し、`#read` の `finally` が未完のターンを「セッションが終了した」という失敗として依頼者へ届けるため。
       // `#stopped` に相乗りしない: クローン全体の停止と混ぜると「トークンを回したらクローンが止まる」になるため。
       // 文脈窓で畳む印も同じ境界で見るが、作り直すとき resume しない（`#recycleForContextWindow` の doc）。印を2つに分けているのは、トークンを回すだけで会話が切れないようにするためである。
+      // `turn === null` だけで判じない（#6917）: 背景処理がクローンのターンの外で終わると、CLI は完了の知らせで自分からターンを起こし、
+      // そのターンには `turn` が無い。途中で閉じると、以後の道具の呼び出しは PreToolUse のフックを問い合わせられず、ターンを止めないまま
+      // 1件ずつ "The user doesn't want to take this action right now…" で取り消される。起こす直前に閉じると知らせが失われる。
+      // だから CLI のターンの開きと借りの猶予を `RunnerOwedWake#blocksInputClose` から読む（runner の `#atInputCloseBoundary` と同じ判定）。
+      const wantsClose =
+        this.#sdkSession.wantsTokenRecycle ||
+        this.#sdkSession.wantsContextWindowRecycle ||
+        this.#sdkSession.wantsReopen;
       if (
-        (this.#sdkSession.wantsTokenRecycle ||
-          this.#sdkSession.wantsContextWindowRecycle ||
-          this.#sdkSession.wantsReopen) &&
-        this.#sdkSession.turn === null
+        wantsClose &&
+        this.#sdkSession.turn === null &&
+        !this.#owedWake.blocksInputClose(this.#inputCloseOwedWakeGraceMs)
       ) {
         // 入力を閉じる（SDK のプロセスが終わる）前に、走っている文脈占有の観測の完了を待つ（取り消さない）。待つ間に状態が変わりうるので、待ったら境界の判定からやり直す
         if (this.#contextUsagePending > 0) {
@@ -4153,8 +4184,22 @@ class Clone implements CloneHost {
         }
         return;
       }
+      // 閉じるのを借りの猶予だけが止めているなら、猶予が過ぎた所で判定し直す: 過ぎたこと自体は出来事にならず、誰も起こさないため
+      if (wantsClose) this.#wakeAfterOwedGrace();
       await this.#sdkSession.waitForInput();
     }
+  }
+
+  #wakeAfterOwedGrace(): void {
+    if (this.#owedGraceWakeTimer !== undefined) return;
+    const left = this.#owedWake.owedGraceLeftMs(this.#inputCloseOwedWakeGraceMs);
+    if (left <= 0) return;
+    const timer = setTimeout(() => {
+      this.#owedGraceWakeTimer = undefined;
+      this.#sdkSession.wakeInput();
+    }, left);
+    timer.unref?.();
+    this.#owedGraceWakeTimer = timer;
   }
 
   // -------------------------------------------------------------------------
@@ -4228,6 +4273,8 @@ class Clone implements CloneHost {
     this.#usageBlockedAccumulatedChars = 0;
     // 前のセッションで観測した値を持ち越さない: init が届く前の `self_status` が古いモデル id や effort を「いまの値」として返すため
     this.#forgetObservedFacts();
+    // 背景処理の一覧は新しいプロセスで空から数え直す（`SDKBackgroundTasksChangedMessage` の doc）。借りは消さない（runner の `#applySessionStarted` と同じ）
+    this.#owedWake.resetLiveSet();
 
     const q = this.#driver.open(await this.#buildSessionSpec(resume));
     this.#sdkSession.open(q, this.#read(q));
@@ -5247,16 +5294,21 @@ class Clone implements CloneHost {
         return this.#applyTurnEnded(event);
       }
 
-      // 反応を足さない: 背景処理（`background_tasks`）を数えるのはマネージャー層（`runner.ts`）で、
-      // この層は見ないと決めてある。クローンのターンは人間が読む面で、報告を握り潰す判断が別に要る。
-      // 例外は `delegation_notified` の失敗通知だけ: 作業者が上限で落ちた事実だけを覚え、次の道具の結果へ添える（#4911）。
+      // 報告・会話への反応を足さない: 背景処理（`background_tasks`）で報告を出す・握り潰す・起こすのはマネージャー層（`runner.ts`）で、
+      // この層ではしないと決めてある。クローンのターンは人間が読む面で、報告を握り潰す判断が別に要る。
+      // 例外は2つ: `delegation_notified` の失敗通知で作業者が上限で落ちた事実を覚え、次の道具の結果へ添える（#4911）。
+      // そして入力を閉じる時機（`#inputStream`）のために、背景処理の完了で CLI が起こすはずのターンを数える（`#owedWake`。#6917）。
       case 'delegation_notified': {
         return this.#applyDelegationNotified(event);
       }
 
       case 'delegation_started':
-      case 'background_tasks':
         return;
+
+      case 'background_tasks': {
+        this.#owedWake.noteLiveSet(event.tasks);
+        return;
+      }
 
       // 既定で無視へ倒さない: provider が名乗り始めた事実が黙って網の外へ出る。枝が増えたらここが型で落ちる。
       default: {
@@ -5303,6 +5355,7 @@ class Clone implements CloneHost {
   async #applyDelegationNotified(
     event: Extract<AgentEvent, { type: 'delegation_notified' }>,
   ): Promise<void> {
+    if (event.taskId !== undefined) this.#owedWake.noteTaskFinished(event.taskId);
     // 失敗の通知で、文言が「上限に当たった」と読めるものに限る。completed の報告の引用では立てない（#4903 と同じ）
     if (
       event.status === 'failed' &&
@@ -5323,6 +5376,7 @@ class Clone implements CloneHost {
   async #applySessionStarted(
     event: Extract<AgentEvent, { type: 'session_started' }>,
   ): Promise<void> {
+    this.#owedWake.noteTurnActivity();
     this.#sdkSession.markSawInit();
     // 投げない: 控えの失敗でセッションを殺さない。跡は残す: 諦め方が「素材が無かった」正常な経路と区別できなくなるため。
     await this.#stores.sessions.setCloneSessionId(event.sessionId).catch((error: unknown) => {
@@ -5407,6 +5461,8 @@ class Clone implements CloneHost {
   async #applyAssistantMessage(
     event: Extract<AgentEvent, { type: 'assistant_message' }>,
   ): Promise<void> {
+    // 作業者の発言では開かない: Task の中の別の層の発言で、本体のターンの頭ではないため
+    if (event.parentToolUseId === null) this.#owedWake.noteTurnActivity();
     const turn = this.#sdkSession.turn;
     const said = assistantTextOf(event.blocks);
 
@@ -5475,6 +5531,8 @@ class Clone implements CloneHost {
 
   /** SDK `turn_ended` の1件を処理する（`#apply` が振り分ける）。 */
   async #applyTurnEnded(event: Extract<AgentEvent, { type: 'turn_ended' }>): Promise<void> {
+    // 成否で絞らず、後始末（`#finishTurn` が入力の読み手を起こす）より先に閉じる: 起こされた読み手が、まだ開いているターンを見て閉じずに眠るため
+    this.#owedWake.noteTurnEnded();
     // ここでモデルの段を閉じ、後始末（finalize）を数え始める（#5086）
     const timer = this.#sdkSession.turn?.timer ?? null;
     this.#closeModelPhase(timer, event);

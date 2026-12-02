@@ -2,6 +2,7 @@
 
 exports[`clone.ts の長いメソッドの中身を、出した先を差し戻した形で固定する（段を別のメソッドへ出す前後で変わらないことの歯） > #applyTurnEnded: 出した先を差し戻した中身が変わらない 1`] = `
 [
+  "this.#owedWake.noteTurnEnded();",
   "const timer = this.#sdkSession.turn?.timer ?? null;",
   "const mainLoop = event.usage?.mainLoopUsage;",
   "timer?.turnEnded({succeeded: event.succeeded, ...(mainLoop === undefined ? {} : {tokens: {input: mainLoop.inputTokens, cacheRead: mainLoop.cacheReadInputTokens, cacheCreation: mainLoop.cacheCreationInputTokens, output: mainLoop.outputTokens}}), ...(event.timing === undefined && event.usage?.numTurns === undefined ? {} : {sdk: {...event.timing, ...(event.usage?.numTurns === undefined ? {} : {numTurns: event.usage.numTurns})}})});",
