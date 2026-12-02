@@ -116,15 +116,13 @@ async function setup(ids: readonly string[] = ['mgr-silent']): Promise<Env> {
     get(target, property) {
       if (property === 'entries') {
         return (): RunnerEntry[] =>
-          target
-            .entries()
-            .map((entry): RunnerEntry => {
-              const observed: RunnerEntry =
-                cliTurnOpen === undefined ? entry : { ...entry, sessionCliTurnOpen: cliTurnOpen };
-              return lost
-                ? { ...observed, state: 'lost', since: '2026-10-23T13:41:00.000Z' }
-                : observed;
-            });
+          target.entries().map((entry): RunnerEntry => {
+            const observed: RunnerEntry =
+              cliTurnOpen === undefined ? entry : { ...entry, sessionCliTurnOpen: cliTurnOpen };
+            return lost
+              ? { ...observed, state: 'lost', since: '2026-10-23T13:41:00.000Z' }
+              : observed;
+          });
       }
       const value: unknown = Reflect.get(target, property);
       return typeof value === 'function' ? value.bind(target) : value;
@@ -558,7 +556,9 @@ describe('done のまま CLI のターンが開いている担当も、30 分無
     await sweep(env);
     const notices = silenceNotices(env);
     expect(notices).toHaveLength(1);
-    expect(notices[0]).toContain('done のまま、CLI が背景処理の完了で自分から起こしたターンが開いて');
+    expect(notices[0]).toContain(
+      'done のまま、CLI が背景処理の完了で自分から起こしたターンが開いて',
+    );
     expect(await failureLines(env.stores)).toHaveLength(1);
 
     env.advance(THRESHOLD_MS);
