@@ -212,40 +212,85 @@ const TAIL_PID_OPTION_RE = /(?:^|\s)--pid(?:=|[ \t]+)\S/;
  * `hasTailFollowPattern` そのものは変えない: `TAIL_FOLLOW_RE` と同じ一致を返す写しとして試験が突き合わせているため。
  */
 function hasUnboundedTailFollowPattern(command: string): boolean {
+  const outside = computeOutsideQuoteMask(command);
+  // quotedRunEnd[i]: i から続く引用の中の並びが終わる位置（i が引用の外なら i）。tail ごとに数え直すと、tail の繰り返しで二乗になるため先に作る
+  const quotedRunEnd = new Array<number>(command.length + 1);
+  quotedRunEnd[command.length] = command.length;
+  for (let i = command.length - 1; i >= 0; i -= 1) {
+    quotedRunEnd[i] = outside[i] ? i : (quotedRunEnd[i + 1] as number);
+  }
   let start = 0;
   while (start <= command.length) {
     let end = start;
     while (end < command.length && boundaryTokenLengthAt(command, end) === 0) end += 1;
-    if (
-      regionHasTailFollow(command, start, end) &&
-      !isBoundedTailRegion(command.slice(start, end))
-    ) {
-      return true;
-    }
+    if (regionHasUnboundedTailFollow(command, outside, quotedRunEnd, start, end)) return true;
     if (end >= command.length) return false;
     start = end + boundaryTokenLengthAt(command, end);
   }
   return false;
 }
 
-function isBoundedTailRegion(region: string): boolean {
-  const tailAt = TAIL_WORD_ONLY_RE.exec(region);
-  if (tailAt === null) return false;
+const TAIL_WORD_ALL_RE = new RegExp(TAIL_WORD_SRC, 'g');
+const FOLLOW_FLAG_ALL_RE = /\s-[a-zA-Z]*[fF][a-zA-Z]*(?=[\s;&|]|$)|\s--follow\b/g;
+
+/**
+ * tail とその追従のフラグが、引用の同じ側に在るときだけ数える。
+ * 引用符の中の tail（`bash -c "tail -f x"`）は、同じ引用の中の `-f` だけを自分の引数と読む。引用符の外の tail は、引用符の外の `-f` だけを読む。
+ * 区間の中で tail と `-f` を位置だけで結ぶ形に戻さない: `gh api -f title="… tail の出力 …" -f head=x` のように、文の中の語の tail と別の引数の `-f` を結んで断ったため。
+ * 引用符の中の `-f`（`tail "-f" x`）は、引用符を外した写し（`stripQuoteCharacters`）の側で拾う。
+ */
+function regionHasUnboundedTailFollow(
+  command: string,
+  outside: readonly boolean[],
+  quotedRunEnd: readonly number[],
+  start: number,
+  end: number,
+): boolean {
+  const region = command.slice(start, end);
+  // フラグの `-` の位置（昇順）と、引用符の外のフラグの最後の位置。区間につき1度だけ数える
+  const dashes: number[] = [];
+  let lastOutsideDash = -1;
+  for (const flag of region.matchAll(FOLLOW_FLAG_ALL_RE)) {
+    const dashAt = start + flag.index + 1;
+    dashes.push(dashAt);
+    if (outside[dashAt]) lastOutsideDash = dashAt;
+  }
+  let next = 0;
+  for (const tailAt of region.matchAll(TAIL_WORD_ALL_RE)) {
+    const tailStart = start + tailAt.index;
+    const argsStart = tailStart + tailAt[0].length;
+    const quoted = !outside[tailStart];
+    let follows: boolean;
+    if (quoted) {
+      const argsEnd = Math.min(end, quotedRunEnd[argsStart] ?? end);
+      while (next < dashes.length && (dashes[next] as number) <= argsStart) next += 1;
+      follows = next < dashes.length && (dashes[next] as number) < argsEnd;
+    } else {
+      follows = lastOutsideDash > argsStart;
+    }
+    // 改行だけは区間の境界を跨いで見る: `regionHasTailFollow` が拾う形（区間の外の次の行の頭の `-f`）を、こちらで落とさないため
+    if (!follows && !quoted && command[end] === '\n') {
+      follows = FOLLOW_FLAG_ANCHORED_RE.test(command.slice(end));
+    }
+    if (follows && !isBoundedTailRegion(region, tailAt.index, tailAt[0].length)) return true;
+  }
+  return false;
+}
+
+function isBoundedTailRegion(region: string, tailIndex: number, tailLength: number): boolean {
   // 区間の切り方は単体の `&`（背景に回す）を境界に数えない: `timeout 60 make & tail -f x` の頭の `timeout` は `&` の後ろの tail を包まないので、tail の直前の単体の `&` より後ろだけを見る
   let head = 0;
-  for (let i = 0; i < tailAt.index; i += 1) {
+  for (let i = 0; i < tailIndex; i += 1) {
     if (region[i] !== '&') continue;
     const prev = i > 0 ? region[i - 1] : '';
     const next = region[i + 1];
     if (prev === '&' || prev === '>' || prev === '<' || next === '&' || next === '>') continue;
     head = i + 1;
   }
-  if (
-    TIMEOUT_SPAN_START_RE.test(region.slice(head, tailAt.index).replace(/^[\s(]+/, '') + 'tail')
-  ) {
+  if (TIMEOUT_SPAN_START_RE.test(region.slice(head, tailIndex).replace(/^[\s(]+/, '') + 'tail')) {
     return true;
   }
-  return TAIL_PID_OPTION_RE.test(region.slice(tailAt.index + tailAt[0].length));
+  return TAIL_PID_OPTION_RE.test(region.slice(tailIndex + tailLength));
 }
 
 // 引用符の中の空白と区切り（`;` `&` `|`）は `_` へ替える: 引用符で包んだ1語は引用を外しても1語のままで、`tail -n 5 "my -f file"` の `-f` をフラグと読まないため
