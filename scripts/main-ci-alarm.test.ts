@@ -370,10 +370,21 @@ describe('Issue の中身', () => {
     expect(buildIssueBody({ ...REAL, key })).toContain('閉じてよい');
   });
 
-  it('コメントは同じ sha でまた落ちたことを名乗る', () => {
+  it('⭐ sha でまとめる警報のコメントは、同じ sha でまた落ちたことを名乗る', () => {
     const comment = buildCommentBody(REAL);
-    expect(comment).toContain('3ca63973b7da');
+    expect(comment.split('\n')[0]).toBe('**同じ sha でまた失敗した。** `CI` / `3ca63973b7da`');
     expect(comment).toContain(REAL.runUrl);
+  });
+
+  it('⭐ workflow 名でまとめる警報のコメントは「同じ sha で」と名乗らず、その回の sha を添える', () => {
+    const sdk = { ...REAL, workflowName: 'Claude SDK 更新' };
+    const comment = buildCommentBody(sdk);
+    expect(comment.split('\n')[0]).toBe(
+      '**また失敗した（sha `3ca63973b7da`）。** `Claude SDK 更新`',
+    );
+    expect(comment).not.toContain('同じ sha');
+    expect(comment).toContain(REAL.runUrl);
+    expect(runAlreadyMentioned([comment], REAL.runId)).toBe(true);
   });
 });
 

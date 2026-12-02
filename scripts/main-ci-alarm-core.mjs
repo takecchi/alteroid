@@ -139,10 +139,11 @@ export function buildIssueBody({ workflowName, headSha, runId, runUrl, key }) {
   ].join('\n');
 }
 
+// workflow 名でまとめる警報は「同じ sha で」と名乗らない: 鍵に sha が無く、main が進んだ後の失敗も同じ Issue へ足されるため。
 export function buildCommentBody({ workflowName, headSha, runId, runUrl }) {
-  return [
-    `**同じ sha でまた失敗した。** \`${workflowName}\` / \`${headSha.slice(0, 12)}\``,
-    '',
-    `- ${runMention(runId)}: ${runUrl}`,
-  ].join('\n');
+  const shortSha = headSha.slice(0, 12);
+  const headline = isPerWorkflowAlarm(workflowName)
+    ? `**また失敗した（sha \`${shortSha}\`）。** \`${workflowName}\``
+    : `**同じ sha でまた失敗した。** \`${workflowName}\` / \`${shortSha}\``;
+  return [headline, '', `- ${runMention(runId)}: ${runUrl}`].join('\n');
 }
