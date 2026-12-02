@@ -118,12 +118,13 @@ async function setup(ids: readonly string[] = ['mgr-silent']): Promise<Env> {
         return (): RunnerEntry[] =>
           target
             .entries()
-            .map((entry) =>
-              lost ? { ...entry, state: 'lost', since: '2026-10-23T13:41:00.000Z' } : entry,
-            )
-            .map((entry) =>
-              cliTurnOpen === undefined ? entry : { ...entry, sessionCliTurnOpen: cliTurnOpen },
-            );
+            .map((entry): RunnerEntry => {
+              const observed: RunnerEntry =
+                cliTurnOpen === undefined ? entry : { ...entry, sessionCliTurnOpen: cliTurnOpen };
+              return lost
+                ? { ...observed, state: 'lost', since: '2026-10-23T13:41:00.000Z' }
+                : observed;
+            });
       }
       const value: unknown = Reflect.get(target, property);
       return typeof value === 'function' ? value.bind(target) : value;
