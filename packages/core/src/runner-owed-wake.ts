@@ -45,7 +45,8 @@ export class RunnerOwedWake {
    * 借りが返らないまま残るため（控え続けると、その担当の CLI は二度と畳めず、鍵も古いまま残る）。数え始めは借りが生じた時刻と直前のターンの
    * 終わりの遅い方: ターンの途中で生じた借りは、そのターンが終わってから CLI が次のターンを起こすため。
    * `graceMs` の間 CLI がターンを起こさなかったなら、その知らせはもう読まれている（CLI は生きていたので、閉じて失った知らせではない）。
-   * ターンの開きには猶予を付けない: ターンは `turn_ended` で必ず閉じ、閉じるまで待てば足りるため。
+   * ターンの開きには猶予を付けない: ターンは `turn_ended` か CLI のプロセスの終わり（`noteProcessEnded`）で閉じ、閉じるまで待てば足りるため。
+   * 生きたまま `result` を出さない CLI では閉じない（#6919。上限の時間で外す案Bは、実例が見えてから決める）。
    */
   blocksInputClose(graceMs: number): boolean {
     return this.#turnOpen || this.owedGraceLeftMs(graceMs) > 0;
@@ -102,6 +103,17 @@ export class RunnerOwedWake {
   noteTaskFinished(taskId: string): void {
     const taskType = this.#lastLive.get(taskId);
     if (taskType !== undefined) this.#owe(taskId, taskType);
+  }
+
+  /**
+   * CLI のプロセスが終わった（`turn_ended` を出さずに落ちた・閉じた回を含む）。ターンはプロセスの中にしか無いので、開きを外す（#6919 の案A）。
+   * 借りは消さない: 開き直した先への一言（`takeOwed`）の材料で、猶予の数え方も変えない。
+   * runner・クローンの入力を閉じる判定は、これが無くても止まらない: 落ちたプロセスの開きは、次のプロセスのターンの終わりで外れ、
+   * 次のプロセスを開くのは入力を積んだ回（`status` が `running`・`turn !== null`）か、開きが無い回だけのため。
+   * 効くのは開きを外へ出す所（`RunnerManagerState.cliTurnOpen`。#6918）で、外さないと、死んだプロセスのターンが走っているとデーモンに言い続ける。
+   */
+  noteProcessEnded(): void {
+    this.#turnOpen = false;
   }
 
   /** CLI のプロセスが（再）起動した: 一覧は空から数え直す（`SDKBackgroundTasksChangedMessage` の doc）。借りは消さない。 */

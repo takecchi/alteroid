@@ -3129,6 +3129,8 @@ class RunnerSession {
         return command === undefined ? [] : [command];
       }),
       ...(this.#tokenFingerprint === undefined ? {} : { tokenFingerprint: this.#tokenFingerprint }),
+      // 入力を閉じる境界（`#atInputCloseBoundary`）と同じ判定をデーモンへ出す（#6918）: `status` は CLI が自分で起こしたターンの間も `done` のまま
+      cliTurnOpen: this.#owedWake.blocksInputClose(this.#inputCloseOwedWakeGraceMs),
       classifierDenials: this.#denialStreaks.overLimit(),
       ...this.#pendingPeerApprovalsState(),
     };
@@ -3699,6 +3701,8 @@ class RunnerSession {
     // 「whenever the session's CLI process (re)starts」[sdk-verbatim SDKBackgroundTasksChangedMessage] に対応するのはここで、`init` ではない: `init` はターンの頭ごとに来るだけのため
     this.#sdkSession.resetLiveBackgroundTasks();
     this.#nonWorkerTaskIds.clear();
+    // 前のプロセスのターンの開きを持ち越さない（#6919 の案A）: 世代を進めてから畳んだ回は、古い読み手が `#read` の外し（世代が古い）を通らないため
+    this.#owedWake.noteProcessEnded();
     const generation = this.#sdkSession.generation;
     const session = this.#driver.open(this.#buildSpec(resume));
     this.#sdkSession.open(session, this.#read(session, generation));
@@ -4581,10 +4585,16 @@ class RunnerSession {
   // `generation` で古い読み手を止める: 作り直しの後に、畳まれた古いストリームの `for await` が失敗でも完了でもないのに `#finish` するのを防ぐため
   async #read(session: AgentManagerSession, generation: number): Promise<void> {
     try {
-      // 畳まれた世代の出来事を新しい世代へ通さない: 古い `result` の累積が新しい世代の累積の後ろに届くと、台帳で逆順になり過大に数えるため
-      await session.readEvents((event) =>
-        generation !== this.#sdkSession.generation ? Promise.resolve() : this.#apply(event),
-      );
+      try {
+        // 畳まれた世代の出来事を新しい世代へ通さない: 古い `result` の累積が新しい世代の累積の後ろに届くと、台帳で逆順になり過大に数えるため
+        await session.readEvents((event) =>
+          generation !== this.#sdkSession.generation ? Promise.resolve() : this.#apply(event),
+        );
+      } finally {
+        // CLI のプロセスが終わった: そのターンも終わっている（#6919 の案A）。`turn_ended` を出さずに落ちた・閉じた回でも開きを外す。
+        // 世代が古ければ外さない: 新しい世代のプロセスがもう開いていて、その開きを消すため
+        if (generation === this.#sdkSession.generation) this.#owedWake.noteProcessEnded();
+      }
       if (this.#sdkSession.stopped || generation !== this.#sdkSession.generation) return;
       // `#recycleForToken` で判定しない: あれは意図でしかなく、SDK 自身の閉じを畳み直しと誤認して嘘の `note` を出し、答えていない確認を道連れに開き直すため
       // この分岐を `#finish('done', …)` より前に置く: 畳み直しの正常な閉じが `done` の報告に化けるため

@@ -101,6 +101,13 @@ export const runnerManagerStateSchema = z.object({
   /** `undefined` は「分からない」。デーモンは断らず、流して世代は書かない（再起動後の done へ送れなくなるため）。 */
   tokenFingerprint: z.string().optional(),
   /**
+   * CLI のターンが開いているか、背景処理の完了で CLI が起こすはずのターンを猶予の内で待っているか（#6918）。
+   * runner が自分から入力を閉じる境界（`RunnerOwedWake#blocksInputClose`）と同じ判定。`status` は CLI が自分で起こしたターンの間も
+   * `done` のままなので、デーモンが畳む（`runner.stop`）前にこれを見ないと、そのターンを途中で切るか、完了の知らせを閉じたプロセスに残したまま失う。
+   * CLI のプロセスが終わると外れる（#6919 の案A）。`undefined` は「分からない」（古い runner）で、デーモンは今までどおり畳む（断る側へ倒すと古い runner の委譲へ送れなくなる）。
+   */
+  cliTurnOpen: z.boolean().optional(),
+  /**
    * 分類器（auto mode）の拒否が上限（連続3・累計20。`classifier-denial-streak.ts`）を越えている相手（担当本人 `'manager'` か作業者の agent id）。
    * 空配列は「数えたが越えている相手は居ない」、`undefined` は「数えていない」（古い runner）。runner の数えで、CLI の内部の数えとは一致しないことがある。
    */

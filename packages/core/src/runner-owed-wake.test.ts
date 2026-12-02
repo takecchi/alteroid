@@ -154,6 +154,23 @@ describe('RunnerOwedWake#blocksInputClose: CLI の入力を閉じる（手の空
     expect(owed.blocksInputClose(GRACE)).toBe(false);
   });
 
+  it('CLI のプロセスが終われば、turn_ended が来なくてもターンの開きは外れる。借りと猶予は残す（#6919 の案A）', () => {
+    const { owed, advance } = clocked();
+    owed.noteTurnActivity();
+    owed.noteLiveSet([{ id: 'bash-1', taskType: 'local_bash' }]);
+    owed.noteTurnEnded();
+    owed.noteLiveSet([]);
+    advance(1_000);
+    owed.noteTurnActivity();
+    owed.noteProcessEnded();
+    // 猶予の内なので、借りでまだ控える
+    expect(owed.blocksInputClose(GRACE)).toBe(true);
+    advance(GRACE);
+    // 猶予が過ぎれば控えない: 落ちたプロセスのターンの開きが残らない
+    expect(owed.blocksInputClose(GRACE)).toBe(false);
+    expect(owed.takeOwed()).toEqual([{ id: 'bash-1', taskType: 'local_bash' }]);
+  });
+
   it('借りで控えている残りの長さを返す（猶予が過ぎたこと自体は出来事にならないので、待つ側はこの長さの後に判定し直す）', () => {
     const { owed, advance } = clocked();
     expect(owed.owedGraceLeftMs(GRACE)).toBe(0);

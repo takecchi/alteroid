@@ -5167,6 +5167,8 @@ class Clone implements CloneHost {
         });
       }
     } finally {
+      // CLI のプロセスが終わった: そのターンも終わっている（#6919 の案A。runner の `#read` と同じ判定）。`clearQuery` より前に外す: 次のプロセスはその後にしか開かないため
+      this.#owedWake.noteProcessEnded();
       if (!this.#sdkSession.stopped) {
         // 作り直しのために入力を閉じたセッションなら、立っているターンは次のセッションを待っている次のターンなので、失敗にも解決にもしない（`#ensureQuery` が `clearQuery()` を待っている）
         const endedForRecycle = this.#sdkSession.inputEndedForRecycle;
@@ -5900,6 +5902,20 @@ class Clone implements CloneHost {
       pendingCollapse: clone.#delivery.collapseSize,
     };
   }
+
+  /** 試験専用: 入力を閉じるのを控えているか（runner の `RunnerManagerState.cliTurnOpen` と同じ判定）。{@link cliTurnOpenForTesting} だけが呼ぶ。 */
+  static cliTurnOpen(clone: CloneHost): boolean {
+    if (!(clone instanceof Clone)) throw new Error('createClone が返した clone ではない');
+    return clone.#owedWake.blocksInputClose(clone.#inputCloseOwedWakeGraceMs);
+  }
+}
+
+/**
+ * 試験専用の観測口: クローンの CLI のターンが開いているか（借りの猶予の内を含む）を、runner の `cliTurnOpen` と同じ判定で返す（#6919）。
+ * 本番の経路は呼ばない（index.ts にも出さない）。
+ */
+export function cliTurnOpenForTesting(clone: CloneHost): boolean {
+  return Clone.cliTurnOpen(clone);
 }
 
 /** 受信箱の内側の保持分（`#unread`・`#redelivered`・`#pendingCollapse`）の件数。後始末漏れを試験で見るための形。 */
