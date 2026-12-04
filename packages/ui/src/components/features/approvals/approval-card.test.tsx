@@ -44,6 +44,47 @@ describe('ApprovalCard: time', () => {
   });
 });
 
+describe('ApprovalCard: attachments', () => {
+  it('背景の直後（回答欄より前）に差し込む', () => {
+    render(
+      <ApprovalCard
+        {...base}
+        context="背景の文"
+        attachments={
+          <ul aria-label="添付">
+            <li>plan.pdf</li>
+          </ul>
+        }
+        draft=""
+      />,
+    );
+    const context = screen.getByText('背景の文');
+    const attachments = screen.getByRole('list', { name: '添付' });
+    const answer = screen.getByRole('button', { name: '回答する' });
+    expect(
+      context.compareDocumentPosition(attachments) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      attachments.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it('渡さなければ何も出ない', () => {
+    render(<ApprovalCard {...base} />);
+    expect(screen.queryByRole('list', { name: '添付' })).toBeNull();
+  });
+
+  it('回答済み・取り下げ済みでも出る（後から何を見て答えたかを読める）', () => {
+    const attachments = <span>plan.pdf</span>;
+    const { rerender } = render(
+      <ApprovalCard {...base} state="answered" attachments={attachments} />,
+    );
+    expect(screen.getByText('plan.pdf')).toBeTruthy();
+    rerender(<ApprovalCard {...base} state="withdrawn" attachments={attachments} />);
+    expect(screen.getByText('plan.pdf')).toBeTruthy();
+  });
+});
+
 describe('ApprovalCard: 送るキー', () => {
   function typeAndPress(init: KeyboardEventInit & { isComposing?: boolean }, props = {}) {
     const onSubmit = vi.fn();

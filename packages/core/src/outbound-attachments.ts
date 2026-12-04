@@ -80,7 +80,8 @@ function isUnbound(meta: AttachmentMeta): boolean {
 }
 
 type MetasRead =
-  { readonly ok: true; readonly metas: AttachmentMeta[] } | { readonly ok: false; readonly message: string };
+  | { readonly ok: true; readonly metas: AttachmentMeta[] }
+  | { readonly ok: false; readonly message: string };
 
 // 存在 → 個数・合計の順に見る。会話へ結ぶ口（checkAndBind）と、結ぶ先の無い口（checkOutboundAttachmentsWithoutConversation）が同じ基準で断るため、検査はここ1か所に置く
 async function readAndValidateMetas(
@@ -117,7 +118,10 @@ async function readAndValidateMetas(
         already.length === 0
           ? ''
           : `このターンですでに添えた ${already.length} 個と合わせて数える。`;
-      return { ok: false, message: `${reasonOf(error)}。${earlier}今回の対象: ${detail.join(', ')}` };
+      return {
+        ok: false,
+        message: `${reasonOf(error)}。${earlier}今回の対象: ${detail.join(', ')}`,
+      };
     }
     throw error;
   }
@@ -138,7 +142,9 @@ export async function checkOutboundAttachmentsWithoutConversation(
   if (unique.length === 0) return { ok: true, refs: [], newlyBound: [] };
   const read = await readAndValidateMetas(stores, unique, [], options.limits);
   if (!read.ok) return refuse(`${read.message}。`);
-  const perishable = read.metas.filter((meta) => !isAttachmentBound(meta) && meta.keptAt === undefined);
+  const perishable = read.metas.filter(
+    (meta) => !isAttachmentBound(meta) && meta.keptAt === undefined,
+  );
   if (perishable.length > 0) {
     return refuse(
       `結ぶ先の会話が無く、どこにも結ばれておらず保存の印も無い添付は1時間で消える: ${perishable.map((meta) => meta.id).join(', ')}。` +

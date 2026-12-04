@@ -122,6 +122,21 @@ export const WithErrorAndTrailing: Story = {
   },
 };
 
+export const WithAttachments: Story = {
+  args: {
+    ...base,
+    state: 'unanswered',
+    // 添付の表示は呼ぶ側が作る（apps/web は MessageAttachments）。見本では名前だけの札で代える
+    attachments: (
+      <ul aria-label="添付" className="flex flex-wrap gap-2 text-xs">
+        <li className="rounded-md border border-border px-3 py-2">migration-plan.pdf</li>
+        <li className="rounded-md border border-border px-3 py-2">before-after.png</li>
+      </ul>
+    ),
+    onSubmit: () => undefined,
+  },
+};
+
 export const WithQuestions: Story = {
   args: {
     ...base,
