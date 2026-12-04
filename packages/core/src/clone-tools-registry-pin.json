@@ -376,7 +376,7 @@
   },
   {
     "name": "ask_human",
-    "description": "人間に確認する。記憶に根拠が無いことだけをここへ回す。 これは承認待ちキューに積むだけで、人間の応答を待たない。 止まるのはこの件だけであり、他の仕事は進めてよい。 回答は後から受信箱に届く。 不要になったら approval_withdraw で理由付きで取り下げられる（未回答のうちだけ）。 複数の案から選んでもらうときは、question の本文に (a)(b)(c) を書くより questions を使うほうが人間が答えやすい（選択肢を押して答えられる）。 questions は任意で、question（全体の前置き・背景）は必須のまま。 各設問は { id, prompt, options: [{ id, label, description?, recommended? }], multiple?, allowOther? }。 id は設問が承認待ちの中で、選択肢は設問の中で一意にする。multiple: true で複数選択、allowOther は既定 true（選択肢の最後に自由入力の「その他」が付く）。 あなたの推しの選択肢には recommended: true を付ける。 例: question: \"デプロイ先を決めたい\"、questions: [{ id: \"target\", prompt: \"デプロイ先は？\", options: [{ id: \"railway\", label: \"Railway\", recommended: true }, { id: \"fly\", label: \"Fly.io\" }] }, { id: \"notify\", prompt: \"通知する先（複数可）\", multiple: true, allowOther: false, options: [{ id: \"slack\", label: \"Slack\" }, { id: \"mail\", label: \"メール\" }] }]。 人間の回答は「Q1 デプロイ先は？: (a) Railway［推奨］ / その他: …」のような文に畳まれて届き、構造（設問 id → 選んだ選択肢 id）も添えられる。未回答の設問は「未回答」と出る。",
+    "description": "人間に確認する。記憶に根拠が無いことだけをここへ回す。 これは承認待ちキューに積むだけで、人間の応答を待たない。 止まるのはこの件だけであり、他の仕事は進めてよい。 回答は後から受信箱に届く。 不要になったら approval_withdraw で理由付きで取り下げられる（未回答のうちだけ）。 複数の案から選んでもらうときは、question の本文に (a)(b)(c) を書くより questions を使うほうが人間が答えやすい（選択肢を押して答えられる）。 questions は任意で、question（全体の前置き・背景）は必須のまま。 画像やファイルを見せて判断してもらうなら attachments に id を渡す（承認待ちの画面に出る。検査に1つでも落ちたら、積まずに断る）。 各設問は { id, prompt, options: [{ id, label, description?, recommended? }], multiple?, allowOther? }。 id は設問が承認待ちの中で、選択肢は設問の中で一意にする。multiple: true で複数選択、allowOther は既定 true（選択肢の最後に自由入力の「その他」が付く）。 あなたの推しの選択肢には recommended: true を付ける。 例: question: \"デプロイ先を決めたい\"、questions: [{ id: \"target\", prompt: \"デプロイ先は？\", options: [{ id: \"railway\", label: \"Railway\", recommended: true }, { id: \"fly\", label: \"Fly.io\" }] }, { id: \"notify\", prompt: \"通知する先（複数可）\", multiple: true, allowOther: false, options: [{ id: \"slack\", label: \"Slack\" }, { id: \"mail\", label: \"メール\" }] }]。 人間の回答は「Q1 デプロイ先は？: (a) Railway［推奨］ / その他: …」のような文に畳まれて届き、構造（設問 id → 選んだ選択肢 id）も添えられる。未回答の設問は「未回答」と出る。",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -446,6 +446,14 @@
         "requestId": {
           "description": "マネージャーからの確認を人間に回す場合、受信箱に届いた requestId。人間の回答をこの確認へ返すために必要なので、managerId と必ず対で渡すこと。⚠️ 通るのは受信箱に確認として届いた requestId だけである（生ログから拾った id は通らない。形の詳細は manager_send の requestId）",
           "type": "string"
+        },
+        "attachments": {
+          "description": "添える添付の id（file_put の応答の id、または人間が添えた添付の id）。承認待ちの画面に出る（画像はその場で表示、それ以外はダウンロード）。1件に添えられる個数・合計には人間の発言と同じ上限がある。どこにも結ばれていない添付は、確認の宛先の会話へ結ばれる。宛先の会話が無いときは結べないので、file_keep で保存の印を付けた添付だけ渡せる",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       },
       "required": ["question"],
