@@ -108,7 +108,7 @@ export type AccountUsage = z.infer<typeof accountUsageSchema>;
 // [sdk-verbatim SDKControlGetUsageResponse.rate_limits_available]
 // > False when plan rate limits do not apply (API key, Bedrock, Vertex, or missing profile scope) — rate_limits will be null.
 // [sdk-verbatim AccountInfo.apiProvider]
-// > Active API backend. Anthropic OAuth login only applies when "firstParty"; for 3P providers the other fields are absent and auth is external (AWS creds, gcloud ADC, etc.). "gateway" means the CLI is authenticated against an enterprise gateway.
+// > Active API backend. Anthropic OAuth login only applies when "firstParty"; for 3P providers the other fields are absent and auth is external (AWS creds, gcloud ADC, etc.). "gateway" means that requests go to an enterprise gateway: one that the CLI is signed in to, or the own gateway of an organization managed in Anthropic's Enterprise Admin Console, where the other fields stay.
 // [sdk-verbatim SDKControlGetUsageResponse.subscription_type]
 // > Claude.ai subscription type ('pro', 'max', 'team', 'enterprise') or null for API key / 3P provider sessions.
 const limitsUnavailableCauseSchema = z.enum(['not_logged_in', 'non_first_party', 'undetermined']);
