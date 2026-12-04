@@ -134,6 +134,29 @@ describe('computeCodexCostUSD', () => {
     expect(long).toBeCloseTo((400_000 * 4 + 100_000 * 5 + 500_000 * 0.2) / 1_000_000 + 15, 10);
   });
 
+  it('gpt-5.6-sol は販促後の通常価格（Standard）で、短い側・長い側とも計算する', () => {
+    const short = computeCodexCostUSD(
+      'gpt-5.6-sol',
+      usage({
+        inputTokens: 200_000,
+        cachedInputTokens: 100_000,
+        cacheWriteInputTokens: 40_000,
+        outputTokens: 1_000_000,
+      }),
+    );
+    expect(short).toBeCloseTo((60_000 * 5 + 40_000 * 6.25 + 100_000 * 0.5) / 1_000_000 + 30, 10);
+    const long = computeCodexCostUSD(
+      'gpt-5.6-sol',
+      usage({
+        inputTokens: 1_000_000,
+        cachedInputTokens: 500_000,
+        cacheWriteInputTokens: 100_000,
+        outputTokens: 1_000_000,
+      }),
+    );
+    expect(long).toBeCloseTo((400_000 * 10 + 100_000 * 12.5 + 500_000 * 1) / 1_000_000 + 45, 10);
+  });
+
   it('書き込み単価の無いモデルでは書き込みを入力単価で課金する', () => {
     const cost = computeCodexCostUSD(
       'gpt-5',
