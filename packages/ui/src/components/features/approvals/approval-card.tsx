@@ -34,6 +34,7 @@ export function ApprovalCard({
   jobLink,
   question,
   context,
+  attachments,
   answer,
   answeredVia,
   withdrawnReason,
@@ -58,6 +59,8 @@ export function ApprovalCard({
   jobLink?: ReactNode;
   question: string;
   context?: string;
+  // 添付の表示は呼ぶ側が作る: 取り出し（API）は ui の外の層の仕事のため
+  attachments?: ReactNode;
   answer?: string;
   answeredVia?: string;
   withdrawnReason?: string;
@@ -116,6 +119,8 @@ export function ApprovalCard({
           </Markdown>
         </div>
       )}
+
+      {attachments !== undefined && <div className="mt-2 min-w-0">{attachments}</div>}
 
       {state === 'withdrawn' ? (
         <p className="mt-3 rounded-md border border-border bg-background p-2 text-sm break-words whitespace-pre-wrap">

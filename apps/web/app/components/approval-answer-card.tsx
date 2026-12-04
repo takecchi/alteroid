@@ -5,7 +5,7 @@ import {
   type ApprovalState,
 } from '@alteroid/core/approval-state';
 import { PERMISSION_GRANT_CONSENT_PHRASE } from '@alteroid/core/permission-grant-consent';
-import { useRef, useState } from 'react';
+import { lazy, Suspense, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 
@@ -26,6 +26,9 @@ import {
   summarizeQuestions,
 } from '@alteroid/logic';
 import type { PendingApproval } from '@alteroid/logic';
+
+// `lazy` で読む（`routes/chat.tsx` と同じ）: バンドル予算のため、最初の読み込みへ入れない
+const MessageAttachments = lazy(() => import('~/components/message-attachments'));
 
 export function isApprovalAnswered(approval: PendingApproval): boolean {
   return isApprovalFieldSet(approval.answeredAt);
@@ -191,6 +194,13 @@ export function ApprovalAnswerCard({
       }
       question={approval.question}
       context={approval.context ?? undefined}
+      attachments={
+        approval.attachments !== undefined && approval.attachments.length > 0 ? (
+          <Suspense fallback={null}>
+            <MessageAttachments attachments={approval.attachments} />
+          </Suspense>
+        ) : undefined
+      }
       answer={approval.answer ?? undefined}
       /* 記録が無い古い行では渡さない（「わからない」を「operator ではない」に化けさせない）。 */
       answeredVia={approval.answeredVia ? describeAnsweredVia(approval.answeredVia) : undefined}

@@ -2418,6 +2418,9 @@ export async function runSlashCommand(
         );
         if (approval.jobId) stdout.write(`      マネージャー: ${approval.jobId}\n`);
         if (approval.context) stdout.write(`      背景: ${summarizeText(approval.context)}\n`);
+        for (const line of attachmentLinesOf(approval.attachments)) {
+          stdout.write(`      ${redactBody(line)}\n`);
+        }
         if (approval.questions !== undefined && approval.questions.length > 0) {
           stdout.write(
             `      ${summarizeQuestions(approval.questions)}` +
@@ -2521,6 +2524,9 @@ export async function runSlashCommand(
       stdout.write(`  ${redactBody(approval.question)}\n`);
       stdout.write(`      id: ${approval.id}  作成: ${approval.createdAt}\n`);
       if (approval.context) stdout.write(`      背景: ${redactBody(approval.context)}\n`);
+      for (const line of attachmentLinesOf(approval.attachments)) {
+        stdout.write(`      ${redactBody(line)}\n`);
+      }
       const approvalState = approvalStateOf(approval);
       if (approvalState === 'withdrawn') {
         stdout.write(`      状態: 取り下げ済み（${approval.withdrawnAt ?? ''}）\n`);
