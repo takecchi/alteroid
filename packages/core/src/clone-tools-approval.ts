@@ -3,7 +3,15 @@
 
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { approvalShape, noteDroppedRecord } from './dropped-record.js';
+import { approvalShape, noteDroppedRecord, reasonOf } from './dropped-record.js';
+import { readAttachmentLimits } from './attachment.js';
+import {
+  checkAndBindOutboundAttachments,
+  checkOutboundAttachmentsWithoutConversation,
+  releaseOutboundAttachments,
+  type OutboundAttachmentResult,
+} from './outbound-attachments.js';
+import { attachmentLines, journalLeftBound } from './clone-tools-attach.js';
 import { collapseErrorCause } from './error-cause.js';
 import { renderApprovalTrace, traceApproval } from './approval-trace.js';
 import { stripNulDeep } from './nul-guard.js';
@@ -37,7 +45,7 @@ import {
   formatIntRangeJa,
   formatStringLengthJa,
 } from './tool-arg-checks.js';
-import { tool, text, appendJournalOrThrow } from './clone-tools-common.js';
+import { tool, text, appendJournalOrThrow, type ToolText } from './clone-tools-common.js';
 import type { ToolContext, CloneToolsShared } from './clone-tools-context.js';
 
 const APPROVAL_LIST_BUDGET = 8_000;
@@ -232,6 +240,9 @@ function renderApprovalFullBody(approval: PendingApproval): string {
   return [
     `質問: ${approval.question}`,
     ...(approval.context === undefined ? [] : [`背景: ${approval.context}`]),
+    ...(approval.attachments === undefined || approval.attachments.length === 0
+      ? []
+      : [attachmentLines(approval.attachments, '').trimStart()]),
     ...(approval.questions === undefined
       ? []
       : [`設問:\n${describeQuestionLines(approval.questions).join('\n')}`]),
@@ -565,7 +576,10 @@ type AskHumanInput = {
   questions?: NonNullable<PendingApproval['questions']>;
   managerId?: string;
   requestId?: string;
+  attachments?: string[];
 };
+
+type AskHumanAttached = Extract<OutboundAttachmentResult, { ok: true }>;
 
 // 設問（questions）→ question の順に見て、最初に当たった断りの理由を返す。通れば null
 function describeAskHumanViolation(input: AskHumanInput): string | null {
@@ -599,13 +613,38 @@ async function resolveAskHumanConversationId(params: {
   );
 }
 
+// 添付の検査と、会話があれば結び付け。落ちたら何も結ばず、承認待ちに積まない（断りの戻りを返す）。
+// 会話が無いときは結ぶ先が無いので、1時間で消える添付（どこにも結ばれておらず保存の印も無い）を断る
+async function bindAskHumanAttachments(params: {
+  context: ToolContext;
+  stores: Stores;
+  attachmentIds: readonly string[] | undefined;
+  conversationId: string | undefined;
+}): Promise<{ kind: 'bound'; attached: AskHumanAttached } | { kind: 'refused'; result: ToolText }> {
+  const { context, stores, attachmentIds, conversationId } = params;
+  if (attachmentIds === undefined || attachmentIds.length === 0) {
+    return { kind: 'bound', attached: { ok: true, refs: [], newlyBound: [] } };
+  }
+  const limits = context.attachmentLimits ?? readAttachmentLimits().limits;
+  const attached =
+    conversationId === undefined
+      ? await checkOutboundAttachmentsWithoutConversation(stores, attachmentIds, { limits })
+      : await checkAndBindOutboundAttachments(stores, attachmentIds, { conversationId, limits });
+  if (!attached.ok) {
+    await journalLeftBound('ask_human', stores, attached);
+    return { kind: 'refused', result: text(renderAskHumanRefusal(attached.message)) };
+  }
+  return { kind: 'bound', attached };
+}
+
 // `randomUUID()` → `new Date()` → `approvalTaskIdsEntry(context)` の順で呼ぶ
 function buildAskHumanApproval(params: {
   input: AskHumanInput;
   conversationId: string | undefined;
   context: ToolContext;
+  attachments: AskHumanAttached['refs'];
 }): PendingApproval {
-  const { input, conversationId, context } = params;
+  const { input, conversationId, context, attachments } = params;
   const { question, context: background, questions, managerId, requestId } = input;
   return {
     id: randomUUID(),
@@ -616,6 +655,7 @@ function buildAskHumanApproval(params: {
     ...(managerId === undefined ? {} : { jobId: managerId }),
     ...(requestId === undefined ? {} : { requestId }),
     ...(conversationId === undefined ? {} : { conversationId }),
+    ...(attachments.length === 0 ? {} : { attachments }),
     ...approvalTaskIdsEntry(context),
   };
 }
@@ -629,13 +669,23 @@ async function enqueueAskHumanApproval(params: {
   context: ToolContext;
   approval: PendingApproval;
   conversationId: string | undefined;
+  newlyBound: readonly string[];
 }): Promise<void> {
-  const { stores, context, approval, conversationId } = params;
+  const { stores, context, approval, conversationId, newlyBound } = params;
   try {
     await stores.jobs.putApproval(approval);
   } catch (error) {
     noteDroppedRecord('承認待ち', approvalShape(approval), error);
-    throw new ApprovalNotRecordedError('ask_human', approval, error);
+    const notRecorded = new ApprovalNotRecordedError('ask_human', approval, error);
+    // 積めなかった確認に添付を結んだままにしない: 結んだままだと、掃除が未結び付けとして消す前に1時間ぶん居座る
+    if (conversationId !== undefined) {
+      try {
+        await releaseOutboundAttachments(stores, newlyBound, conversationId);
+      } catch (releaseError) {
+        notRecorded.message += `\n⚠ 添付の結び付けが会話 ${conversationId} に残った（戻せなかった）: ${newlyBound.join(', ')}（${reasonOf(releaseError)}）`;
+      }
+    }
+    throw notRecorded;
   }
   context.noteQuestionAsked?.(conversationId);
   context.emit({ type: 'ask_human', approvalId: approval.id, question: approval.question });
@@ -651,8 +701,9 @@ async function enqueueAskHumanApproval(params: {
   );
 }
 
-function renderAskHumanQueued(id: string): string {
-  return `承認待ちキューに積んだ（${id}）。回答は後から届く。`;
+function renderAskHumanQueued(id: string, attachmentCount: number): string {
+  const withNote = attachmentCount === 0 ? '' : `（添付 ${attachmentCount} 件つき）`;
+  return `承認待ちキューに積んだ${withNote}（${id}）。回答は後から届く。`;
 }
 
 export function approvalTools(context: ToolContext, shared: CloneToolsShared) {
@@ -669,6 +720,7 @@ export function approvalTools(context: ToolContext, shared: CloneToolsShared) {
         '不要になったら approval_withdraw で理由付きで取り下げられる（未回答のうちだけ）。',
         '複数の案から選んでもらうときは、question の本文に (a)(b)(c) を書くより questions を使うほうが人間が答えやすい（選択肢を押して答えられる）。',
         'questions は任意で、question（全体の前置き・背景）は必須のまま。',
+        '画像やファイルを見せて判断してもらうなら attachments に id を渡す（承認待ちの画面に出る。検査に1つでも落ちたら、積まずに断る）。',
         '各設問は { id, prompt, options: [{ id, label, description?, recommended? }], multiple?, allowOther? }。',
         'id は設問が承認待ちの中で、選択肢は設問の中で一意にする。multiple: true で複数選択、allowOther は既定 true（選択肢の最後に自由入力の「その他」が付く）。',
         'あなたの推しの選択肢には recommended: true を付ける。',
@@ -698,6 +750,14 @@ export function approvalTools(context: ToolContext, shared: CloneToolsShared) {
               '人間の回答をこの確認へ返すために必要なので、managerId と必ず対で渡すこと。' +
               '⚠️ 通るのは受信箱に確認として届いた requestId だけである（生ログから拾った id は通らない。形の詳細は manager_send の requestId）',
           ),
+        attachments: z
+          .array(z.string().min(1))
+          .optional()
+          .describe(
+            '添える添付の id（file_put の応答の id、または人間が添えた添付の id）。承認待ちの画面に出る（画像はその場で表示、それ以外はダウンロード）。' +
+              '1件に添えられる個数・合計には人間の発言と同じ上限がある。' +
+              'どこにも結ばれていない添付は、確認の宛先の会話へ結ばれる。宛先の会話が無いときは結べないので、file_keep で保存の印を付けた添付だけ渡せる',
+          ),
       },
       async (args) => {
         const violation = describeAskHumanViolation(args);
@@ -709,10 +769,23 @@ export function approvalTools(context: ToolContext, shared: CloneToolsShared) {
           getConversationId,
           getWorkConversationId,
         });
+        const bound = await bindAskHumanAttachments({
+          context,
+          stores,
+          attachmentIds: args.attachments,
+          conversationId,
+        });
+        if (bound.kind === 'refused') return bound.result;
+        const { refs, newlyBound } = bound.attached;
         await context.flushReply?.();
-        const approval = buildAskHumanApproval({ input: args, conversationId, context });
-        await enqueueAskHumanApproval({ stores, context, approval, conversationId });
-        return text(renderAskHumanQueued(approval.id));
+        const approval = buildAskHumanApproval({
+          input: args,
+          conversationId,
+          context,
+          attachments: refs,
+        });
+        await enqueueAskHumanApproval({ stores, context, approval, conversationId, newlyBound });
+        return text(renderAskHumanQueued(approval.id, refs.length));
       },
     ),
 

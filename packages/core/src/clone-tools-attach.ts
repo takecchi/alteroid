@@ -152,7 +152,7 @@ function describeWithdrawnReading(
 const WITHDRAWN_MESSAGE_MARK = '（取り下げた発言。クローンへは届いていない）';
 
 // 中身は出さない: `conversation_read` は一覧の道具で、中身は別の取り口に回すため。名前は抜粋にする: 255 文字まで入り、10 個並べても溢れない長さへ締めるため
-function attachmentLines(
+export function attachmentLines(
   attachments: readonly { id: string; name: string; mediaType: string; size: number }[] | undefined,
   indent: string,
 ): string {
@@ -234,8 +234,8 @@ function renderTaskSayAttachmentRefusal(message: string): string {
 }
 
 // 結ぶ間の競合のあと戻しが失敗して結び付けが残ったときだけ、日誌へ1行残す。書けなくても断りの文は変えない
-async function journalLeftBound(
-  toolName: 'task_say' | 'reply_attach',
+export async function journalLeftBound(
+  toolName: 'task_say' | 'reply_attach' | 'ask_human',
   stores: TaskSayStores,
   refused: Extract<OutboundAttachmentResult, { ok: false }>,
 ): Promise<void> {

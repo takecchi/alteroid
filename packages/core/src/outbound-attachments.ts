@@ -79,6 +79,75 @@ function isUnbound(meta: AttachmentMeta): boolean {
   return !isAttachmentBound(meta);
 }
 
+type MetasRead =
+  { readonly ok: true; readonly metas: AttachmentMeta[] } | { readonly ok: false; readonly message: string };
+
+// 存在 → 個数・合計の順に見る。会話へ結ぶ口（checkAndBind）と、結ぶ先の無い口（checkOutboundAttachmentsWithoutConversation）が同じ基準で断るため、検査はここ1か所に置く
+async function readAndValidateMetas(
+  stores: { readonly attachments: AttachmentStore },
+  fresh: readonly string[],
+  already: readonly AttachmentRef[],
+  limits: AttachmentLimits,
+): Promise<MetasRead> {
+  const metas: AttachmentMeta[] = [];
+  const missing: string[] = [];
+  for (const id of fresh) {
+    let meta;
+    try {
+      meta = await stores.attachments.getMeta(id);
+    } catch (error) {
+      return { ok: false, message: `添付 ${id} の控えを読めなかった: ${reasonOf(error)}` };
+    }
+    if (meta === undefined) missing.push(id);
+    else metas.push(meta);
+  }
+  if (missing.length > 0) {
+    return {
+      ok: false,
+      message: `添付が見つからない（保持期限が過ぎて消えた、または id の誤り。file_put の応答の id を確かめる）: ${missing.join(', ')}`,
+    };
+  }
+
+  try {
+    validateAttachmentBatch([...already, ...metas].map(attachmentBatchItemOf), limits);
+  } catch (error) {
+    if (error instanceof AttachmentRejectedError) {
+      const detail = metas.map((meta) => `${meta.id}（${meta.name}, ${meta.size} バイト）`);
+      const earlier =
+        already.length === 0
+          ? ''
+          : `このターンですでに添えた ${already.length} 個と合わせて数える。`;
+      return { ok: false, message: `${reasonOf(error)}。${earlier}今回の対象: ${detail.join(', ')}` };
+    }
+    throw error;
+  }
+  return { ok: true, metas };
+}
+
+/**
+ * 結ぶ先の会話が無いときの検査（何も結ばない）。結ばれていない・保存の印も無い添付は1時間で消え、承認待ちが開かれる前に
+ * 中身が無くなるので、そういう id が1つでもあれば断る。すでにどこかへ結ばれたもの・保存の印付きのものは通す。
+ */
+export async function checkOutboundAttachmentsWithoutConversation(
+  stores: { readonly attachments: AttachmentStore },
+  ids: readonly string[],
+  options: { readonly limits: AttachmentLimits },
+): Promise<OutboundAttachmentResult> {
+  const unique = [...new Set(ids)];
+  const refuse = (message: string): OutboundAttachmentResult => ({ ok: false, message });
+  if (unique.length === 0) return { ok: true, refs: [], newlyBound: [] };
+  const read = await readAndValidateMetas(stores, unique, [], options.limits);
+  if (!read.ok) return refuse(`${read.message}。`);
+  const perishable = read.metas.filter((meta) => !isAttachmentBound(meta) && meta.keptAt === undefined);
+  if (perishable.length > 0) {
+    return refuse(
+      `結ぶ先の会話が無く、どこにも結ばれておらず保存の印も無い添付は1時間で消える: ${perishable.map((meta) => meta.id).join(', ')}。` +
+        'file_keep で保存の印を付けてから渡す。',
+    );
+  }
+  return { ok: true, refs: read.metas.map(refOf), newlyBound: [] };
+}
+
 export async function checkAndBindOutboundAttachments(
   stores: { readonly attachments: AttachmentStore },
   ids: readonly string[],
@@ -103,37 +172,9 @@ async function checkAndBind(
   });
   if (fresh.length === 0) return { ok: true, refs: [], newlyBound: [] };
 
-  const metas: AttachmentMeta[] = [];
-  const missing: string[] = [];
-  for (const id of fresh) {
-    let meta;
-    try {
-      meta = await stores.attachments.getMeta(id);
-    } catch (error) {
-      return refuse(`添付 ${id} の控えを読めなかった: ${reasonOf(error)}`);
-    }
-    if (meta === undefined) missing.push(id);
-    else metas.push(meta);
-  }
-  if (missing.length > 0) {
-    return refuse(
-      `添付が見つからない（保持期限が過ぎて消えた、または id の誤り。file_put の応答の id を確かめる）: ${missing.join(', ')}`,
-    );
-  }
-
-  try {
-    validateAttachmentBatch([...already, ...metas].map(attachmentBatchItemOf), options.limits);
-  } catch (error) {
-    if (error instanceof AttachmentRejectedError) {
-      const detail = metas.map((meta) => `${meta.id}（${meta.name}, ${meta.size} バイト）`);
-      const earlier =
-        already.length === 0
-          ? ''
-          : `このターンですでに添えた ${already.length} 個と合わせて数える。`;
-      return refuse(`${reasonOf(error)}。${earlier}今回の対象: ${detail.join(', ')}`);
-    }
-    throw error;
-  }
+  const read = await readAndValidateMetas(stores, fresh, already, options.limits);
+  if (!read.ok) return refuse(read.message);
+  const metas = read.metas;
 
   const unbound = metas.filter(isUnbound).map((meta) => meta.id);
   let newlyBound: string[] = [];

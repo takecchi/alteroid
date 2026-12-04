@@ -1591,6 +1591,8 @@ export const pendingApprovalSchema = z.object({
   withdrawnAt: isoDateTime.optional(),
   withdrawnReason: z.string().optional(),
   permissionRequest: permissionRequestSchema.optional(),
+  // `ask_human` だけが付ける（空なら欄ごと付けない）。`request_permission` は Bash の規則の確認で、添える物が無いため
+  attachments: z.array(attachmentRefSchema).optional(),
 });
 
 export type PendingApproval = z.infer<typeof pendingApprovalSchema>;
