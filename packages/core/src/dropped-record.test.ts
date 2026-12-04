@@ -910,6 +910,12 @@ describe('approvalShape の名簿（schema に足した欄の足し忘れを赤�
         '問いを出したターンが答えていた task の id（自動 done の宛先）。id は受信箱の合図の id で、' +
         '器の外から来た文字列が混じりうるため出さない。この関数は参照しない。',
     },
+    attachments: {
+      emit: 'never',
+      why:
+        '添える添付の参照（`ask_human` の `attachments`）。名前は人間が付けた文字列で自由文を運びうるため、' +
+        '`permissionRequest` と同じく「本文は出さない」契約に従いこの関数は参照しない。',
+    },
   } satisfies Record<keyof PendingApproval, FieldPlan>;
 
   const SECRET = 'ghp_555555555555555555555555555555555555';
@@ -932,6 +938,7 @@ describe('approvalShape の名簿（schema に足した欄の足し忘れを赤�
     answeredVia: { kind: 'account', accountId: SECRET },
     answerDelivery: 'delivered',
     taskIds: [SECRET],
+    attachments: [{ id: 'att-1', name: SECRET, mediaType: 'text/plain', size: 1, sha256: 'x' }],
   };
 
   it('名簿のキー集合は pendingApprovalSchema の実装側の欄と両方向に一致する（zod から機械的に引く）', () => {
