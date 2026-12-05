@@ -52,7 +52,7 @@ catalog:
   # （lockfile に standard-json が 0.3 と 0.4 の2つ入る）。standard-openapi が 0.4 に対応してから上げる
   # （Renovate の側も `.github/renovate.json5` で 0.4 未満に留めてある）。
   '@standard-community/standard-json': ^0.3.5
-  '@standard-community/standard-openapi': ^0.2.9
+  '@standard-community/standard-openapi': ^0.2.12
   'openapi-types': ^12.1.3
   # 人間が読む画面（GET /docs）
   '@scalar/hono-api-reference': ^0.12.0
@@ -160,7 +160,7 @@ catalog:
   jsdom: ^31.0.0
   '@testing-library/react': ^16.3.2
   '@testing-library/dom': ^10.4.1
-  tailwind-merge: ^3.6.0
+  tailwind-merge: ^3.7.3
   lucide-react: ^1.31.0
   # shadcn/ui（apps/web）。**既存の部品を置き換えるためではない** — 足回り（clsx /
   # tailwind-merge / cn / lucide-react）は上に既にあり、shadcn を入れて手に入るものは
