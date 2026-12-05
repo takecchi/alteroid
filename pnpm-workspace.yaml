@@ -211,9 +211,9 @@ catalog:
   # （`@storybook/react-vite` の peerDependencies が `storybook` の同じ版を要求する）。
   # 10.6.1 は 2026-09-29 公開で、`minimumReleaseAge`（24時間）に掛かるので 10.6.0 に解決される。
   # アドオンは `@storybook/addon-docs`（部品ごとの説明ページ）だけにしてある。
-  storybook: ^10.6.0
-  '@storybook/react-vite': ^10.6.0
-  '@storybook/addon-docs': ^10.6.0
+  storybook: ^11.0.0
+  '@storybook/react-vite': ^11.0.0
+  '@storybook/addon-docs': ^11.0.0
 
 # **Claude 本体（SDK）だけは、公開直後でも取りに行く。**
 #
