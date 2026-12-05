@@ -8,7 +8,9 @@ export const SINGLE_CHUNK_MAX_BYTES = 262_144;
 // （最大のチャンクだけで +8.3 KB）、v8 で既定になった splitRouteModules の分は 559 B だけ（切っても手当てにならない）。
 // 上げ幅は、上げる前に main が持っていた余白（約 20 KB）を保つ幅にした。
 // 2026-11-16、アクセストークンの発行画面（オーナーの依頼）で +約13 KB。画面は削らず +8 KiB（1_327_104 → 1_335_296）。
-export const TOTAL_MAX_BYTES = 1_335_296;
+// 2026-12-05、react-router 8.5.1 → 8.5.3（Renovate #6936 の一部）で +1,428 B（jsx-runtime-esm +986 B、lib +481 B）。
+// 原因を特定した上で上げるとオーナーが決めた。+2 KiB（1_335_296 → 1_337_344）。実測 1,336,051 B、残り 1,293 B。
+export const TOTAL_MAX_BYTES = 1_337_344;
 
 export function judgeBundleSize(files) {
   const sorted = [...files].sort((a, b) => b.bytes - a.bytes);
