@@ -4,6 +4,7 @@ import {
   buildDenialInputHead,
   DENIAL_INPUT_HEAD_LIMIT,
   matchInputOf,
+  redactCredentialRulesNamed,
   redactErrorText,
   redactSecretsInBody,
   redactSecretsInText,
@@ -450,10 +451,60 @@ describe('buildDenialInputHead / scheme の無い形の資格を伏せる（issu
     }
   });
 
+  it('対照: ISO の時刻（日付THH:MM）の後ろに空白の無い文が続き、その先にメールアドレスがあっても、時刻を伏せない', () => {
+    // journal_read の secretScan で実際に当たった形: 日付THH を user、時刻の残りから文をまたいで次の `@` までを pass と読んでいた
+    const text =
+      '認証トークン: **回せなかった**（stranded）。いま撒いてある「alteroid17@thephage.life」のほうが早く戻る' +
+      '（現役を除いた候補の中でいちばん早い「alteroid19@thephage.life」は 2026-12-06T23:20:00.000Zに戻る。' +
+      '「alteroid17@thephage.life」は2026-12-07T01:05Zで、「alteroid18@thephage.life」は2026-12-07T09:30:00+09:00に回る' +
+      '「alteroid20@thephage.life」）';
+    const { text: scanned, hits } = redactCredentialRulesNamed(text);
+    expect(hits.get('schemeless-userinfo')).toBeUndefined();
+    expect(scanned).toBe(text);
+    expect(secretPatternsInBody(text, undefined)).not.toContain('schemeless-userinfo');
+    expect(redactSecretsInBody(text, undefined)).toBe(text);
+  });
+
+  it('時刻の直後に本物の user:pass@host が続いても、そちらは伏せる', () => {
+    for (const [input, expected] of [
+      [
+        '2026-12-06T23:20:00.000Z,app:FAKEPASS@db.internal:5432',
+        '2026-12-06T23:20:00.000Z,app:[REDACTED]@db.internal:5432',
+      ],
+      [
+        '2026-12-06T23:20Zに接続先app:FAKEPASS@db.internalへ',
+        '2026-12-06T23:20Zに接続先app:[REDACTED]@db.internalへ',
+      ],
+    ] as const) {
+      expect(redactSecretsInBody(input, undefined)).toBe(expected);
+      const { hits } = redactCredentialRulesNamed(input);
+      expect(hits.get('schemeless-userinfo')).toBe(1);
+    }
+  });
+
+  it('時刻の形に似ていても、時刻でない user:pass@host は伏せる', () => {
+    for (const [input, expected] of [
+      // 日付T時 の後ろが分（00〜59）でない
+      ['2026-12-06T23:FAKEPASS@db.internal', '2026-12-06T23:[REDACTED]@db.internal'],
+      ['2026-12-06T23:99@db.internal', '2026-12-06T23:[REDACTED]@db.internal'],
+      ['2026-12-06T23:200@db.internal', '2026-12-06T23:[REDACTED]@db.internal'],
+      // 日付の無い user
+      ['T23:20secret@db.internal', 'T23:[REDACTED]@db.internal'],
+      ['deploy-2026:20pass@db.internal', 'deploy-2026:[REDACTED]@db.internal'],
+    ] as const) {
+      expect(redactSecretsInBody(input, undefined)).toBe(expected);
+    }
+  });
+
   const linear = (make: (n: number) => string) =>
     expectNotSuperlinear((command: string) => buildDenialInputHead({ command }, undefined), make, {
       n: 2000,
     });
+
+  it('ISO の時刻の長い連なりでも、入力の長さに比例して終わる', () => {
+    linear((n) => `${'2026-12-06T23:20:00Z,'.repeat(n)}a@b.c`);
+    linear((n) => `x ${'2026-12-06T23:'.repeat(n)}b@c.d`);
+  });
 
   it('`a:` の長い繰り返しでも、入力の長さに比例して終わる', () => {
     linear((n) => `x ${'a:'.repeat(n)}b`);

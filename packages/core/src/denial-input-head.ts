@@ -57,8 +57,10 @@ const URL_USERINFO_TOKEN_ONLY = /\b([a-z][a-z0-9+.-]{0,31}):\/\/[^\s:/@?#"'`]+@/
 
 // 後ろ向き先読みと長さの上限を外さない: scheme が無くどこからでも走り出すため、外すと入力の長さの2乗になる
 // scheme の無い `token@host` を伏せない: ssh の宛先・メールと見分けられず、巻き込みが大きすぎるため
+// ISO の時刻（`2026-12-06T23:20`）では走り出さない: 空白の無い文が続くと、日付T時 を user、時刻の残りから次のメールアドレスの `@` までを pass と読むため。
+// 置換の側で一致を丸ごと残す形にしない: 一致が後ろの `app:pass@host` まで呑み込み、本物の資格が伏せられないまま残るため
 const URL_SCHEMELESS_USERINFO_WITH_PASSWORD =
-  /(?<![A-Za-z0-9._~%+:@-])([A-Za-z0-9._~%+-]{1,64}:)([^\s/?#"'`@]{1,128})@(?=[A-Za-z0-9][A-Za-z0-9.-])/g;
+  /(?<![A-Za-z0-9._~%+:@-])(?!\d{4}-\d{2}-\d{2}[Tt]\d{2}:[0-5]\d(?!\d))([A-Za-z0-9._~%+-]{1,64}:)([^\s/?#"'`@]{1,128})@(?=[A-Za-z0-9][A-Za-z0-9.-])/g;
 
 const SCHEMELESS_NON_CREDENTIAL_USERS: ReadonlySet<string> = new Set([
   'mailto',
