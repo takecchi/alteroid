@@ -482,6 +482,43 @@ describe('buildDenialInputHead / scheme の無い形の資格を伏せる（issu
     }
   });
 
+  it('伏せない user（数字だけ・mailto などの scheme）の後ろに本物の user:pass@host が続いても、そちらは伏せる', () => {
+    for (const [input, expected] of [
+      ['12:00,app:FAKEPASS@db.internal', '12:00,app:[REDACTED]@db.internal'],
+      ['12:34:56;app:FAKEPASS@db.internal', '12:34:56;app:[REDACTED]@db.internal'],
+      ['mailto:x,app:FAKEPASS@db.internal', 'mailto:x,app:[REDACTED]@db.internal'],
+      ['MAILTO:x,app:FAKEPASS@db.internal', 'MAILTO:x,app:[REDACTED]@db.internal'],
+      ['tel:0312345678,app:FAKEPASS@db.internal', 'tel:0312345678,app:[REDACTED]@db.internal'],
+      ['12:00に接続先app:FAKEPASS@db.internalへ', '12:00に接続先app:[REDACTED]@db.internalへ'],
+    ] as const) {
+      expect(redactSecretsInBody(input, undefined)).toBe(expected);
+      expect(buildDenialInputHead({ command: input }, undefined)).toBe(expected);
+      const { hits } = redactCredentialRulesNamed(input);
+      expect(hits.get('schemeless-userinfo')).toBe(1);
+      expect(secretPatternsInBody(input, undefined)).toContain('schemeless-userinfo');
+    }
+  });
+
+  it('対照: pass は引用符・バッククォートをまたがない', () => {
+    for (const command of [
+      'app:FAKE`PASS@db.internal',
+      'app:FAKE"PASS@db.internal',
+      "app:FAKE'PASS@db.internal",
+    ]) {
+      expect(redactSecretsInBody(command, undefined)).toBe(command);
+    }
+  });
+
+  it('数字や scheme の名前で始まっても、それだけではない user は伏せる', () => {
+    for (const [input, expected] of [
+      ['12a:FAKEPASS@db.internal', '12a:[REDACTED]@db.internal'],
+      ['mailtox:FAKEPASS@db.internal', 'mailtox:[REDACTED]@db.internal'],
+      ['telco:FAKEPASS@db.internal', 'telco:[REDACTED]@db.internal'],
+    ] as const) {
+      expect(redactSecretsInBody(input, undefined)).toBe(expected);
+    }
+  });
+
   it('時刻の形に似ていても、時刻でない user:pass@host は伏せる', () => {
     for (const [input, expected] of [
       // 日付T時 の後ろが分（00〜59）でない

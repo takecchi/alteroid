@@ -57,12 +57,7 @@ const URL_USERINFO_TOKEN_ONLY = /\b([a-z][a-z0-9+.-]{0,31}):\/\/[^\s:/@?#"'`]+@/
 
 // 後ろ向き先読みと長さの上限を外さない: scheme が無くどこからでも走り出すため、外すと入力の長さの2乗になる
 // scheme の無い `token@host` を伏せない: ssh の宛先・メールと見分けられず、巻き込みが大きすぎるため
-// ISO の時刻（`2026-12-06T23:20`）では走り出さない: 空白の無い文が続くと、日付T時 を user、時刻の残りから次のメールアドレスの `@` までを pass と読むため。
-// 置換の側で一致を丸ごと残す形にしない: 一致が後ろの `app:pass@host` まで呑み込み、本物の資格が伏せられないまま残るため
-const URL_SCHEMELESS_USERINFO_WITH_PASSWORD =
-  /(?<![A-Za-z0-9._~%+:@-])(?!\d{4}-\d{2}-\d{2}[Tt]\d{2}:[0-5]\d(?!\d))([A-Za-z0-9._~%+-]{1,64}:)([^\s/?#"'`@]{1,128})@(?=[A-Za-z0-9][A-Za-z0-9.-])/g;
-
-const SCHEMELESS_NON_CREDENTIAL_USERS: ReadonlySet<string> = new Set([
+const SCHEMELESS_NON_CREDENTIAL_USERS: readonly string[] = [
   'mailto',
   'xmpp',
   'sip',
@@ -71,7 +66,22 @@ const SCHEMELESS_NON_CREDENTIAL_USERS: ReadonlySet<string> = new Set([
   'callto',
   'im',
   'acct',
-]);
+];
+
+// 資格ではない user（ISO の時刻 `2026-12-06T23:20`・数字だけの時刻 `12:34`・`mailto:` などの scheme）では走り出さない: 空白の無い文が続くと、それを user、後ろから次のメールアドレスの `@` までを pass と読むため。
+// 置換の側で一致を丸ごと残す形にしない: 一致が後ろの `app:pass@host` まで呑み込み、本物の資格が伏せられないまま残るため
+const SCHEMELESS_NON_CREDENTIAL_USER_AHEAD = [
+  String.raw`\d{4}-\d{2}-\d{2}T\d{2}:[0-5]\d(?!\d)`,
+  String.raw`\d{1,64}:`,
+  ...SCHEMELESS_NON_CREDENTIAL_USERS.map((user) => `${user}:`),
+].join('|');
+
+// `i` は scheme の名前の大文字（`MAILTO:`）を拾うため。ほかの文字クラスは大小両方を書いてあるので、`i` で広がらない
+const URL_SCHEMELESS_USERINFO_WITH_PASSWORD = new RegExp(
+  // `\x60` はバッククォート（テンプレート文字列の中に生では書けない）
+  String.raw`(?<![A-Za-z0-9._~%+:@-])(?!${SCHEMELESS_NON_CREDENTIAL_USER_AHEAD})([A-Za-z0-9._~%+-]{1,64}:)([^\s/?#"'\x60@]{1,128})@(?=[A-Za-z0-9][A-Za-z0-9.-])`,
+  'gi',
+);
 
 const USERNAME_ONLY_SCHEMES: ReadonlySet<string> = new Set([
   'ssh',
@@ -147,13 +157,10 @@ const CREDENTIAL_RULES: readonly CredentialRule[] = [
     name: 'schemeless-userinfo',
     prefixed: false,
     apply: (text) =>
-      text.replace(URL_SCHEMELESS_USERINFO_WITH_PASSWORD, (match, head: string) => {
-        const user = head.slice(0, -1);
-        if (/^[0-9]+$/.test(user) || SCHEMELESS_NON_CREDENTIAL_USERS.has(user.toLowerCase())) {
-          return match;
-        }
-        return `${head}${REDACTED}@`;
-      }),
+      text.replace(
+        URL_SCHEMELESS_USERINFO_WITH_PASSWORD,
+        (_match, head: string) => `${head}${REDACTED}@`,
+      ),
   },
   {
     name: 'github-token',
