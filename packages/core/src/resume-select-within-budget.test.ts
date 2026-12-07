@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { selectPeersWithinBudget, type ResumePeerTranscript } from './resume-peers.js';
-import { selectSubagentsWithinBudget, type ResumeSubagentTranscript } from './resume-subagents.js';
+import { measureEntriesSync, selectNewestWithinBudget } from './resume-budget.js';
+import { RESUME_PEER_BUDGET_CHARS } from './resume-peers.js';
+import { RESUME_SUBAGENT_BUDGET_CHARS } from './resume-subagents.js';
 
-// 作業者の分と peer の分は、鍵の欄（`subpath` / `peerId`）が違うだけで、同じ規則で選ぶ。
-// 同じ場面を両方へ通し、選び方が揃っていることを縛る。
+// 作業者の分と peer の分は、鍵の欄（`subpath` / `peerId`）が違うだけで、同じ規則（測ってから選ぶ）で選ぶ。
+// 選ぶ関数は本文を受けず、鍵・新しさ・文字数だけを受ける。ここでは本文から記述を作って通す。
 interface Selector {
   name: string;
   select: (
@@ -13,32 +14,19 @@ interface Selector {
   ) => { included: string[]; omitted: string[] };
 }
 
-const subagents: Selector = {
-  name: 'selectSubagentsWithinBudget',
-  select: (candidates, budgetChars) => {
-    const transcripts: ResumeSubagentTranscript[] = candidates.map(({ key, entries }) => ({
-      subpath: key,
-      entries,
-    }));
-    const picked = selectSubagentsWithinBudget(transcripts, budgetChars);
-    return { included: picked.included.map((item) => item.subpath), omitted: picked.omitted };
-  },
-};
+function selectorWith(name: string, defaultBudget: number): Selector {
+  return {
+    name,
+    select: (candidates, budgetChars = defaultBudget) =>
+      selectNewestWithinBudget(
+        candidates.map(({ key, entries }) => ({ key, ...measureEntriesSync(entries) })),
+        budgetChars,
+      ),
+  };
+}
 
-const peers: Selector = {
-  name: 'selectPeersWithinBudget',
-  select: (candidates, budgetChars) => {
-    const transcripts: ResumePeerTranscript[] = candidates.map(({ key, entries }) => ({
-      peerId: key,
-      provider: 'codex',
-      threadId: `thread-${key}`,
-      relPath: `rollout-${key}.jsonl`,
-      entries,
-    }));
-    const picked = selectPeersWithinBudget(transcripts, budgetChars);
-    return { included: picked.included.map((item) => item.peerId), omitted: picked.omitted };
-  },
-};
+const subagents = selectorWith('作業者の分（既定の上限）', RESUME_SUBAGENT_BUDGET_CHARS);
+const peers = selectorWith('peer の分（既定の上限）', RESUME_PEER_BUDGET_CHARS);
 
 function at(minute: number): string {
   return new Date(Date.UTC(2026, 9, 1, 0, minute)).toISOString();

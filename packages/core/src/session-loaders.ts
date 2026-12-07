@@ -6,18 +6,18 @@ import { SKIP_PRECOMPACT_THRESHOLD_BYTES } from './resume-seed.js';
 import type { Job, JournalEntryInput } from './schema.js';
 import type { Stores } from './store.js';
 import type { RunnerClient, RunnerEvent, RunnerRegistry } from './runner-protocol.js';
+import { selectAndReloadWithinBudget } from './resume-budget.js';
 import {
+  PEER_SUBPATH_PREFIX,
   RESUME_PEER_BUDGET_CHARS,
   buildPeerTranscript,
   isPeerSubpath,
   peerIdOfSubpath,
-  selectPeersWithinBudget,
   type ResumePeerTranscript,
 } from './resume-peers.js';
 import {
   RESUME_SUBAGENT_BUDGET_CHARS,
   isSubagentSubpath,
-  selectSubagentsWithinBudget,
   type ResumeSubagentTranscript,
 } from './resume-subagents.js';
 
@@ -144,25 +144,9 @@ export class SessionLoaders {
   ): Promise<ResumeSubagentTranscript[]> {
     const store = this.#stores.sessionStore;
     if (store?.listSubkeys === undefined) return [];
-    const failed: string[] = [];
-    const candidates: ResumeSubagentTranscript[] = [];
+    let subpaths: string[];
     try {
-      const subpaths = (await store.listSubkeys({ projectKey, sessionId })).filter(
-        isSubagentSubpath,
-      );
-      for (const subpath of subpaths) {
-        try {
-          const entries = await store.load({ projectKey, sessionId, subpath });
-          if (entries !== null && entries.length > 0) candidates.push({ subpath, entries });
-        } catch (error) {
-          failed.push(subpath);
-          noteUnreadableRecord(
-            '預かってある作業者の生ログ',
-            `projectKey=${projectKey} sessionId=${sessionId} subpath=${subpath}`,
-            error,
-          );
-        }
-      }
+      subpaths = (await store.listSubkeys({ projectKey, sessionId })).filter(isSubagentSubpath);
     } catch (error) {
       noteUnreadableRecord(
         '預かってある作業者の生ログの一覧',
@@ -176,7 +160,24 @@ export class SessionLoaders {
       });
       return [];
     }
-    const { included, omitted } = selectSubagentsWithinBudget(candidates);
+    const { included, omitted, failed } = await selectAndReloadWithinBudget<ResumeSubagentTranscript>(
+      {
+        keys: subpaths,
+        budgetChars: RESUME_SUBAGENT_BUDGET_CHARS,
+        load: async (subpath) => {
+          const entries = await store.load({ projectKey, sessionId, subpath });
+          if (entries === null || entries.length === 0) return { kind: 'absent' };
+          return { kind: 'loaded', entries, value: { subpath, entries } };
+        },
+        onUnreadable: (subpath, error) => {
+          noteUnreadableRecord(
+            '預かってある作業者の生ログ',
+            `projectKey=${projectKey} sessionId=${sessionId} subpath=${subpath}`,
+            error,
+          );
+        },
+      },
+    );
     if (omitted.length > 0 || failed.length > 0) {
       const parts = [
         omitted.length === 0
@@ -207,28 +208,11 @@ export class SessionLoaders {
   ): Promise<ResumePeerTranscript[]> {
     const store = this.#stores.sessionStore;
     if (store?.listSubkeys === undefined) return [];
-    const failed: string[] = [];
-    const unplaceable: string[] = [];
-    const candidates: ResumePeerTranscript[] = [];
+    let peerIds: string[];
     try {
-      const subpaths = (await store.listSubkeys({ projectKey, sessionId })).filter(isPeerSubpath);
-      for (const subpath of subpaths) {
-        const peerId = peerIdOfSubpath(subpath);
-        try {
-          const stored = await store.load({ projectKey, sessionId, subpath });
-          if (stored === null || stored.length === 0) continue;
-          const peer = buildPeerTranscript(peerId, stored);
-          if (peer === undefined) unplaceable.push(peerId);
-          else candidates.push(peer);
-        } catch (error) {
-          failed.push(peerId);
-          noteUnreadableRecord(
-            '預かってある peer の生ログ',
-            `projectKey=${projectKey} sessionId=${sessionId} subpath=${subpath}`,
-            error,
-          );
-        }
-      }
+      peerIds = (await store.listSubkeys({ projectKey, sessionId }))
+        .filter(isPeerSubpath)
+        .map(peerIdOfSubpath);
     } catch (error) {
       noteUnreadableRecord(
         '預かってある peer の生ログの一覧',
@@ -242,7 +226,29 @@ export class SessionLoaders {
       });
       return [];
     }
-    const { included, omitted } = selectPeersWithinBudget(candidates);
+    const { included, omitted, failed, unplaceable } =
+      await selectAndReloadWithinBudget<ResumePeerTranscript>({
+        keys: peerIds,
+        budgetChars: RESUME_PEER_BUDGET_CHARS,
+        load: async (peerId) => {
+          const stored = await store.load({
+            projectKey,
+            sessionId,
+            subpath: `${PEER_SUBPATH_PREFIX}${peerId}`,
+          });
+          if (stored === null || stored.length === 0) return { kind: 'absent' };
+          const peer = buildPeerTranscript(peerId, stored);
+          if (peer === undefined) return { kind: 'unplaceable' };
+          return { kind: 'loaded', entries: peer.entries, value: peer };
+        },
+        onUnreadable: (peerId, error) => {
+          noteUnreadableRecord(
+            '預かってある peer の生ログ',
+            `projectKey=${projectKey} sessionId=${sessionId} subpath=${PEER_SUBPATH_PREFIX}${peerId}`,
+            error,
+          );
+        },
+      });
     if (omitted.length > 0 || failed.length > 0 || unplaceable.length > 0) {
       const parts = [
         omitted.length === 0

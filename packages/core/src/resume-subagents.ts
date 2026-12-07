@@ -1,5 +1,3 @@
-import { selectNewestWithinBudget } from './resume-budget.js';
-
 /**
  * 担当の resume で戻す作業者（サブエージェント）の会話の記録。
  * 預かり先（SessionStore）では、主の記録と同じ `projectKey` / `sessionId` に `subpath`（`subagents/agent-<id>` など）を足した鍵で持つ。
@@ -20,12 +18,4 @@ export const RESUME_SUBAGENT_BUDGET_CHARS = 32 * 1024 * 1024;
 
 export function isSubagentSubpath(subpath: string): boolean {
   return subpath.startsWith(RESUME_SUBAGENT_SUBPATH_PREFIX);
-}
-
-/** 選び方は `selectNewestWithinBudget` のとおり。落としたものの subpath は `omitted` に返す。 */
-export function selectSubagentsWithinBudget(
-  candidates: readonly ResumeSubagentTranscript[],
-  budgetChars: number = RESUME_SUBAGENT_BUDGET_CHARS,
-): { included: ResumeSubagentTranscript[]; omitted: string[] } {
-  return selectNewestWithinBudget(candidates, (candidate) => candidate.subpath, budgetChars);
 }

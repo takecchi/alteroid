@@ -1,5 +1,3 @@
-import { selectNewestWithinBudget } from './resume-budget.js';
-
 /**
  * 担当の resume で戻す peer（Codex）の会話の記録。
  * 預かり先（SessionStore）では、担当の主の記録と同じ `projectKey` / `sessionId` に `subpath: 'peers/<peerId>'` を足した鍵で持つ。
@@ -73,12 +71,4 @@ export function buildPeerTranscript(
     relPath: meta.relPath,
     entries,
   };
-}
-
-/** 選び方は `selectNewestWithinBudget` のとおり。落としたものの peerId は `omitted` に返す。 */
-export function selectPeersWithinBudget(
-  candidates: readonly ResumePeerTranscript[],
-  budgetChars: number = RESUME_PEER_BUDGET_CHARS,
-): { included: ResumePeerTranscript[]; omitted: string[] } {
-  return selectNewestWithinBudget(candidates, (candidate) => candidate.peerId, budgetChars);
 }

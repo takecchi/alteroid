@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { createManagerPool } from './manager.js';
 import { FakeRunnerClientBase } from './runner-client.test-support.js';
 import { createRunnerRegistry, type RunnerResumeCommand } from './runner-protocol.js';
-import { RESUME_SUBAGENT_BUDGET_CHARS, selectSubagentsWithinBudget } from './resume-subagents.js';
+import { measureEntriesSync, selectNewestWithinBudget } from './resume-budget.js';
+import { RESUME_SUBAGENT_BUDGET_CHARS } from './resume-subagents.js';
 import type { Job } from './schema.js';
 import type { Stores } from './store.js';
 import { createMemoryStores } from './testing.js';
@@ -145,29 +146,34 @@ describe('担当の resume が、作業者の記録を要求に載せる', () =>
   });
 });
 
-describe('selectSubagentsWithinBudget', () => {
+describe('selectNewestWithinBudget（作業者の分）', () => {
   const entry = (chars: number, timestamp?: string) => ({
     ...(timestamp === undefined ? {} : { timestamp }),
     pad: 'x'.repeat(chars),
   });
+  const described = (subpath: string, entries: unknown[]) => ({
+    key: subpath,
+    ...measureEntriesSync(entries),
+  });
 
   it('timestamp が読めないものは最も古い扱いで、先に落ちる', () => {
-    const picked = selectSubagentsWithinBudget(
+    const picked = selectNewestWithinBudget(
       [
-        { subpath: 'subagents/agent-nostamp', entries: [entry(100)] },
-        { subpath: 'subagents/agent-dated', entries: [entry(100, at(1))] },
+        described('subagents/agent-nostamp', [entry(100)]),
+        described('subagents/agent-dated', [entry(100, at(1))]),
       ],
       150,
     );
 
-    expect(picked.included.map((item) => item.subpath)).toEqual(['subagents/agent-dated']);
+    expect(picked.included).toEqual(['subagents/agent-dated']);
     expect(picked.omitted).toEqual(['subagents/agent-nostamp']);
   });
 
   it('上限に収まるなら全部入れ、落とさない', () => {
-    const picked = selectSubagentsWithinBudget([
-      { subpath: 'subagents/agent-a', entries: [entry(10, at(1))] },
-    ]);
+    const picked = selectNewestWithinBudget(
+      [described('subagents/agent-a', [entry(10, at(1))])],
+      RESUME_SUBAGENT_BUDGET_CHARS,
+    );
 
     expect(picked.included).toHaveLength(1);
     expect(picked.omitted).toEqual([]);
