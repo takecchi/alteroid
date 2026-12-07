@@ -188,11 +188,13 @@ export function humanTurnFlowLines(input: HumanTurnFlowInput): string[] {
   const gapped =
     previous === 'beyondScan' ||
     (previous !== null && elapsedMs(previous.at, input.headAt) >= CONVERSATION_GAP_MS);
-  const showPrevious = previous !== null && (switched || gapped || input.intervened || input.restarted);
+  const showPrevious =
+    previous !== null && (switched || gapped || input.intervened || input.restarted);
   const showRecent = (switched || gapped) && context.recent.length > 0;
 
   const lines: string[] = [];
-  if (showPrevious) lines.push(`この会話の前回の人間の発言: ${describePrevious(previous, input.headAt)}${ref}`);
+  if (showPrevious)
+    lines.push(`この会話の前回の人間の発言: ${describePrevious(previous, input.headAt)}${ref}`);
   if (showRecent) {
     lines.push(
       `この会話の直近のやり取り（古い順。この発言より前の ${String(context.recent.length)} 件。1件 ${RECENT_EXCHANGE_CHARS.toLocaleString('en-US')} 字・合計 ${RECENT_EXCHANGES_BUDGET.toLocaleString('en-US')} 字まで）:` +

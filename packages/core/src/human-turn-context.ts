@@ -86,7 +86,10 @@ async function readPreviousHumanConversationId(
   journal: Pick<JournalStore, 'list'>,
   before: string,
 ): Promise<string | null> {
-  const window = await readConversationWindow(journal, { scan: PREVIOUS_HUMAN_SCAN, until: before });
+  const window = await readConversationWindow(journal, {
+    scan: PREVIOUS_HUMAN_SCAN,
+    until: before,
+  });
   const found = olderThan(humanExchanges(window), before).find(
     (entry) => entry.role === 'inbound' && entry.conversationId !== undefined,
   );
