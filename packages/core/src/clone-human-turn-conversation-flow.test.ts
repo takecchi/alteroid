@@ -188,7 +188,6 @@ describe('readHumanTurnContext（日誌からこの会話のこれまでを読�
       conversationId: 'conv-b',
     });
     const before = new Date(Date.now() + 1000).toISOString();
-    await new Promise((resolve) => setTimeout(resolve, 5));
 
     const context = await readHumanTurnContext(stores.journal, {
       conversationId: 'conv-a',
