@@ -711,7 +711,11 @@ export {
   resolveCloneModel,
   staleObservedRecoveryForBlockedKey,
 } from './clone.js';
-export { DAEMON_RESERVED_EVENT_SOURCES, isReservedEventSource } from './daemon-self-notice.js';
+export {
+  DAEMON_HEAP_HIGH_SOURCE,
+  DAEMON_RESERVED_EVENT_SOURCES,
+  isReservedEventSource,
+} from './daemon-self-notice.js';
 export { isEnvOffSpelling } from './env-switch.js';
 export { placedEnvValue } from './placed-env.js';
 export { readNumberEnv } from './env-value-not-used.js';
@@ -1005,6 +1009,7 @@ export { guessMediaTypeFromPath } from './media-type-by-extension.js';
 export { collectManagerOutbox, isOutboxFileId, prepareManagerOutbox } from './runner-outbox.js';
 export { loadManagerAttachments } from './manager-attachments.js';
 export { describeLoopStall, startLoopStallWatch } from './loop-stall.js';
+export { describeHeapHigh, startHeapWatch } from './heap-watch.js';
 export {
   describeThreadpoolWait,
   measureThreadpoolWait,

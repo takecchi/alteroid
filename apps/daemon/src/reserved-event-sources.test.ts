@@ -78,6 +78,18 @@ describe('予約語の source は POST /events の入口で 400', () => {
     );
   });
 
+  it('heap-high（デーモンが日誌へ積むヒープの知らせ）も予約され、外からは騙れない', async () => {
+    expect([...DAEMON_RESERVED_EVENT_SOURCES]).toContain('heap-high');
+    const response = await buildApp().request('/events', {
+      method: 'POST',
+      headers: { ...OPERATOR, ...JSON_HEADERS },
+      body: JSON.stringify({ source: 'Heap-High', payload: { text: '外から' } }),
+    });
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { code?: string }).code).toBe('reserved_source');
+    expect(posted).toEqual([]);
+  });
+
   it.each(RESERVED_SPELLINGS)('POST /events（source=%j）は 400 で何も積まない', async (source) => {
     const response = await buildApp().request('/events', {
       method: 'POST',

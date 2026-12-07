@@ -25,6 +25,7 @@ const STALL: LoopStall = {
   gcMaxMs: 1,
   heapUsedMb: 220,
   heapTotalMb: 225,
+  heapLimitMb: 12_336,
   rssMb: 407,
   cpuUserMs: 1_200,
   cpuSystemMs: 0,

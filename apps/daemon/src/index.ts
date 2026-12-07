@@ -58,7 +58,10 @@ import {
   staleObservedRecoveryForBlockedKey,
   WITHHELD_ENV_KEYS,
   writeStderrSync,
+  DAEMON_HEAP_HIGH_SOURCE,
+  describeHeapHigh,
   describeLoopStall,
+  startHeapWatch,
   startLoopStallWatch,
   type RunnerClient,
   type RunnerPlacementResources,
@@ -485,6 +488,21 @@ export async function main(): Promise<void> {
         .catch((error: unknown) => {
           writeStderrLine(
             `alteroidd: ループの停止を日誌へ残せませんでした: ${reasonOf(error)}\n  ${summary}\n`,
+          );
+        });
+    },
+  });
+
+  // 止まらないまま上限に近づいたヒープも知らせる。`loop-stall` は止まった後にしか出ない。
+  // 上限を越えた跨ぎの1回だけ積む（毎周積むと日誌が溢れる。`startHeapWatch` が再武装の閾値まで黙る）
+  startHeapWatch({
+    onHigh: (high) => {
+      const summary = describeHeapHigh(high);
+      void stores.journal
+        .append({ type: 'external_event', source: DAEMON_HEAP_HIGH_SOURCE, summary })
+        .catch((error: unknown) => {
+          writeStderrLine(
+            `alteroidd: ヒープの高止まりを日誌へ残せませんでした: ${reasonOf(error)}\n  ${summary}\n`,
           );
         });
     },

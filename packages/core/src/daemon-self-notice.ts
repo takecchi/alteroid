@@ -14,11 +14,18 @@ export const DAEMON_ATTACHMENT_USAGE_SOURCE = 'attachment-usage';
  */
 export const DAEMON_CLONE_SESSION_SOURCE = 'clone-session';
 
+/**
+ * V8 のヒープが上限の高い割合に達した知らせ（日誌の `external_event`）。外の鍵がこの名を騙れないよう予約する。
+ * 日誌の行であって受信箱の行ではないが、`POST /events` から同じ名で偽の行を作らせないために一覧へ入れる。
+ */
+export const DAEMON_HEAP_HIGH_SOURCE = 'heap-high';
+
 export const DAEMON_RESERVED_EVENT_SOURCES = [
   DAEMON_TOKEN_POOL_REOPENED_SOURCE,
   DAEMON_RUNNER_REGISTRY_SOURCE,
   DAEMON_ATTACHMENT_USAGE_SOURCE,
   DAEMON_CLONE_SESSION_SOURCE,
+  DAEMON_HEAP_HIGH_SOURCE,
 ] as const;
 
 // 生の完全一致で比べない: `Token-Pool` や全角の綴りがすり抜けるため

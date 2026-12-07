@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PerformanceObserver, performance } from 'node:perf_hooks';
+import { getHeapStatistics } from 'node:v8';
 
+import { HEAP_HIGH_RATIO, describeHeap } from './heap-watch.js';
 import {
   describeThreadpoolWait,
   measureThreadpoolWait,
@@ -44,6 +46,8 @@ export interface LoopStall {
   readonly gcMaxMs: number;
   readonly heapUsedMb: number;
   readonly heapTotalMb: number;
+  /** V8 のヒープの上限（MB。`heap_size_limit`）。`heapTotalMb` は確保済みの量であって上限ではない。 */
+  readonly heapLimitMb: number;
   readonly rssMb: number;
   /**
    * 窓（最後に見張りが回ってから、止まった後に回るまで）の中で、このプロセス自身が使った CPU 時間（ms。`process.cpuUsage()` の差）。
@@ -232,6 +236,8 @@ interface LoopStallWatchOptions {
   readonly readSchedstat?: () => SchedstatSample | undefined;
   /** スレッドの枠の待ちを測る口。試験で差し替える。既定は {@link measureThreadpoolWait}。 */
   readonly measureThreadpoolWait?: () => Promise<ThreadpoolWait | undefined>;
+  /** V8 のヒープの上限（bytes）。試験で差し替える。既定は `v8.getHeapStatistics().heap_size_limit`。 */
+  readonly readHeapLimit?: () => number;
 }
 
 const DEFAULT_INTERVAL_MS = 500;
@@ -407,6 +413,7 @@ export function startLoopStallWatch(options: LoopStallWatchOptions): () => void 
   const measureWait = options.measureThreadpoolWait ?? (() => measureThreadpoolWait());
   const readSteal = options.readSteal ?? (() => readProcStatSteal());
   const readSchedstat = options.readSchedstat ?? (() => readSelfSchedstat());
+  const readHeapLimit = options.readHeapLimit ?? (() => getHeapStatistics().heap_size_limit);
   clock = options.now ?? defaultClock;
   gcs.length = 0;
 
@@ -532,7 +539,7 @@ export function startLoopStallWatch(options: LoopStallWatchOptions): () => void 
                 periods: Math.max(0, after.nrThrottled - before.sample.nrThrottled),
               };
         options.onStall({
-          ...summarize(from, now, stalledMs, cpuDelta, throttle),
+          ...summarize(from, now, stalledMs, cpuDelta, throttle, toMb(readHeapLimit())),
           ...(pressure === undefined ? {} : { pressure }),
           ...(memoryEvents === undefined ? {} : { memoryEvents }),
           ...(threadpoolWait === undefined ? {} : { threadpoolWait }),
@@ -584,6 +591,7 @@ function summarize(
   stalledMs: number,
   cpuDelta: { user: number; system: number },
   throttle: LoopStall['throttle'],
+  heapLimitMb: number,
 ): LoopStall {
   const inWindow = gcs.filter((gc) => gc.at + gc.durationMs > from && gc.at <= to);
   const memory = process.memoryUsage();
@@ -595,6 +603,7 @@ function summarize(
     gcMaxMs: Math.round(inWindow.reduce((max, gc) => Math.max(max, gc.durationMs), 0)),
     heapUsedMb: toMb(memory.heapUsed),
     heapTotalMb: toMb(memory.heapTotal),
+    heapLimitMb,
     rssMb: toMb(memory.rss),
     cpuUserMs: Math.round(cpuDelta.user / 1000),
     cpuSystemMs: Math.round(cpuDelta.system / 1000),
@@ -666,7 +675,13 @@ export function describeLoopStall(stall: LoopStall): string {
       : `メインスレッドの窓の中: 実行 ${String(stall.mainThread.runMs)}ms・実行待ち ${String(stall.mainThread.runQueueWaitMs)}ms` +
         '（読み方: 実行待ちが窓に近ければ器の中の CPU の取り合い。steal が窓に近ければホストに取られていた。' +
         'どちらも小さく CPU も小さければ、スレッドは眠っていてタイマーが遅れて起きた＝器の一時停止か計り方の側）。';
+  // 先頭に置く: 止まりの原因を読む前に、上限に迫っていることが目に入るように
+  const heapAlert =
+    stall.heapLimitMb > 0 && stall.heapUsedMb / stall.heapLimitMb >= HEAP_HIGH_RATIO
+      ? `⚠ ヒープが上限の ${String(Math.round(HEAP_HIGH_RATIO * 100))}% を超えている（使用 ${String(stall.heapUsedMb)} / 上限 ${String(stall.heapLimitMb)} MB）。`
+      : '';
   return (
+    heapAlert +
     head +
     `窓の中の GC: ${String(stall.gcCount)} 回・合計 ${String(stall.gcTotalMs)}ms・最大 ${String(stall.gcMaxMs)}ms。` +
     `窓 ${String(stall.windowMs)}ms の中でこのプロセスが使った CPU: user ${String(stall.cpuUserMs)}ms・system ${String(stall.cpuSystemMs)}ms。` +
@@ -677,6 +692,6 @@ export function describeLoopStall(stall: LoopStall): string {
     mainThread +
     `${describeThreadpoolWait(stall.threadpoolWait)}。` +
     describeResourceUsage(stall.resourceUsage) +
-    `ヒープ ${String(stall.heapUsedMb)}/${String(stall.heapTotalMb)}MB・RSS ${String(stall.rssMb)}MB。`
+    describeHeap(stall)
   );
 }
