@@ -160,8 +160,10 @@ export class SessionLoaders {
       });
       return [];
     }
-    const { included, omitted, failed } = await selectAndReloadWithinBudget<ResumeSubagentTranscript>(
-      {
+    // 空なら選ぶ段を呼ばない: 呼ぶと await が1周増え、resume の各点の周回数（manager-resume-timing-pin.test.ts）が動く
+    if (subpaths.length === 0) return [];
+    const { included, omitted, failed } =
+      await selectAndReloadWithinBudget<ResumeSubagentTranscript>({
         keys: subpaths,
         budgetChars: RESUME_SUBAGENT_BUDGET_CHARS,
         load: async (subpath) => {
@@ -176,8 +178,7 @@ export class SessionLoaders {
             error,
           );
         },
-      },
-    );
+      });
     if (omitted.length > 0 || failed.length > 0) {
       const parts = [
         omitted.length === 0
@@ -226,6 +227,8 @@ export class SessionLoaders {
       });
       return [];
     }
+    // 空なら選ぶ段を呼ばない（作業者の分と同じ理由: 周回数を動かさない）
+    if (peerIds.length === 0) return [];
     const { included, omitted, failed, unplaceable } =
       await selectAndReloadWithinBudget<ResumePeerTranscript>({
         keys: peerIds,

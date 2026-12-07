@@ -47,6 +47,10 @@ function loadersOf(store: SessionStore): { loaders: SessionLoaders; journal: Jou
   return { loaders, journal };
 }
 
+function groundsOf(entry: JournalEntryInput | undefined): string {
+  return entry?.type === 'decision' ? entry.grounds : '';
+}
+
 const small = (second: number): SessionStoreEntry[] => [
   { type: 'user', timestamp: at(second), text: 'small' },
 ];
@@ -103,9 +107,9 @@ describe('作業者の記録を選んだ後の読み直し', () => {
 
     expect(result.map((item) => item.subpath)).toEqual(['subagents/agent-stable']);
     expect(journal).toHaveLength(1);
-    expect(journal[0]?.grounds).toContain('合計の上限');
-    expect(journal[0]?.grounds).toContain('subagents/agent-grown');
-    expect(journal[0]?.grounds).not.toContain('読めずに');
+    expect(groundsOf(journal[0])).toContain('合計の上限');
+    expect(groundsOf(journal[0])).toContain('subagents/agent-grown');
+    expect(groundsOf(journal[0])).not.toContain('読めずに');
   });
 
   it('読み直しで読めなかった作業者は、読めずに戻さなかったものとして日誌に名前を残し、他は戻す', async () => {
@@ -123,8 +127,10 @@ describe('作業者の記録を選んだ後の読み直し', () => {
 
     expect(result.map((item) => item.subpath)).toEqual(['subagents/agent-stable']);
     expect(journal).toHaveLength(1);
-    expect(journal[0]?.grounds).toContain('読めずに戻さなかった作業者 1 件: subagents/agent-flaky');
-    expect(journal[0]?.grounds).not.toContain('合計の上限');
+    expect(groundsOf(journal[0])).toContain(
+      '読めずに戻さなかった作業者 1 件: subagents/agent-flaky',
+    );
+    expect(groundsOf(journal[0])).not.toContain('合計の上限');
   });
 });
 
@@ -155,8 +161,8 @@ describe('peer の記録を選んだ後の読み直し', () => {
     const result = await loaders.loadPeers('mgr-1', 'proj', 'sess');
 
     expect(result.map((item) => item.peerId)).toEqual(['stable']);
-    expect(journal[0]?.grounds).toContain('合計の上限');
-    expect(journal[0]?.grounds).toContain('grown');
+    expect(groundsOf(journal[0])).toContain('合計の上限');
+    expect(groundsOf(journal[0])).toContain('grown');
   });
 
   it('読み直しで読めなかった peer は、読めずに戻さなかったものとして日誌に名前を残す', async () => {
@@ -173,6 +179,6 @@ describe('peer の記録を選んだ後の読み直し', () => {
     const result = await loaders.loadPeers('mgr-1', 'proj', 'sess');
 
     expect(result.map((item) => item.peerId)).toEqual(['stable']);
-    expect(journal[0]?.grounds).toContain('読めずに戻さなかった peer 1 件: flaky');
+    expect(groundsOf(journal[0])).toContain('読めずに戻さなかった peer 1 件: flaky');
   });
 });
