@@ -1,5 +1,11 @@
+import type { Exchange } from './conversation.js';
 import { clipWithEllipsis, countCodePoints, excerpt, renderListingFromEnd } from './excerpt.js';
 import { EXCHANGE_KIND_REPLY_PREFIX } from './exchange-kind.js';
+import {
+  CONVERSATION_GAP_MS,
+  CONVERSATION_SCAN,
+  type HumanTurnContext,
+} from './human-turn-context.js';
 import {
   externalAttachmentSection,
   EXTERNAL_EVENT_FRAMING,
@@ -134,6 +140,90 @@ export function humanConversationHeader(conversationId: string, previous: string
     `[system] 会話 ${conversationId}（直前の人間の発言は別の会話 ${previous} だった。` +
     'この会話に関係しない件〔別の会話で頼まれた委譲の報告など〕は、ここへ混ぜずにその起点の会話の task へ `task_say` で書くこと）'
   );
+}
+
+/** 抜粋の1件の上限（字）。クローンの返答は報告の転記などで長くなりやすく、1件で合計の予算を食い尽くさないため。 */
+export const RECENT_EXCHANGE_CHARS = 500;
+
+/**
+ * 抜粋の合計の上限（字）。添えるのは切り替わり・間の空きの回だけだが、添えた分は履歴に残って要約まで毎ターン読み直されるため、
+ * 指示語の指す先（直近の依頼とその返答）が読める程度に締める。足りない分は `conversation_read` で引ける。
+ */
+export const RECENT_EXCHANGES_BUDGET = 2_000;
+
+/** 人間の発言のターンに、会話の名乗りの次に置く行を決める材料。 */
+export interface HumanTurnFlowInput {
+  readonly conversationId: string;
+  /** 直前の人間の発言の会話（`humanConversationHeader` に渡すのと同じ値）。分からなければ `null`。 */
+  readonly previousHumanConversationId: string | null;
+  /** 束の先頭の発言の受理時刻。経過はここから測る（`now` を取らずに純関数に保つ）。 */
+  readonly headAt: string;
+  /** 前の人間の発言のターンから今回までに、人間の発言以外のターンを挟んだか。 */
+  readonly intervened: boolean;
+  /** デーモンの起動の後、最初の人間の発言のターンか。 */
+  readonly restarted: boolean;
+  readonly context: HumanTurnContext;
+}
+
+/**
+ * 会話の名乗りの次に置く行（値だけ。読み方は〈会話の流れ〉）。
+ *
+ * 普通の一往復（同じ会話・間が空いていない・あいだに他のターンが無い・起動後の最初でもない）は1行も足さない: いちばん多い形で、読ませるものを増やさないため。
+ * 前回の時刻は、切り替わり・間の空き・他のターンを挟んだ・再起動の後のどれかで出す（1行で安い）。
+ * 抜粋は、切り替わり・間の空きの回だけに添える: 他のターンを挟んだだけの回は数が多く（報告は毎時十数回ある）、抜粋まで添えると毎ターンの入力が膨らむため。
+ * 日誌が読めなかった回は黙って落とさず、読めなかったとだけ名乗る（時間の空きを判定できていないので、どの回でも出す）。
+ */
+export function humanTurnFlowLines(input: HumanTurnFlowInput): string[] {
+  const ref = readingRef(READING.conversationFlow);
+  const { context } = input;
+  if (context.status === 'unreadable') {
+    return [
+      `この会話のこれまでを日誌から読めなかった（理由: ${context.reason}）。前回の人間の発言の時刻と直近のやり取りは、この回は判定できていない${ref}`,
+    ];
+  }
+  const previous = context.previousInConversation;
+  const switched =
+    input.previousHumanConversationId !== null &&
+    input.previousHumanConversationId !== input.conversationId;
+  const gapped =
+    previous === 'beyondScan' ||
+    (previous !== null && elapsedMs(previous.at, input.headAt) >= CONVERSATION_GAP_MS);
+  const showPrevious = previous !== null && (switched || gapped || input.intervened || input.restarted);
+  const showRecent = (switched || gapped) && context.recent.length > 0;
+
+  const lines: string[] = [];
+  if (showPrevious) lines.push(`この会話の前回の人間の発言: ${describePrevious(previous, input.headAt)}${ref}`);
+  if (showRecent) {
+    lines.push(
+      `この会話の直近のやり取り（古い順。この発言より前の ${String(context.recent.length)} 件。1件 ${RECENT_EXCHANGE_CHARS.toLocaleString('en-US')} 字・合計 ${RECENT_EXCHANGES_BUDGET.toLocaleString('en-US')} 字まで）:` +
+        (showPrevious ? '' : ref),
+      renderListingFromEnd(context.recent.map(recentExchangeLine), {
+        budget: RECENT_EXCHANGES_BUDGET,
+        omitted: ({ rest }) => `（古い ${String(rest)} 件は合計の字数の上限で省いた）`,
+      }),
+    );
+  }
+  return lines;
+}
+
+function describePrevious(previous: Exchange | 'beyondScan', headAt: string): string {
+  if (previous === 'beyondScan') {
+    return `この会話の直近 ${String(CONVERSATION_SCAN)} 件より前（時刻は引いていない）`;
+  }
+  const ms = elapsedMs(previous.at, headAt);
+  if (Number.isNaN(ms) || ms < 0) return `${previous.at}（経過は測れない）`;
+  return `${previous.at}（この発言の${formatElapsed(ms)}前）`;
+}
+
+// 解析できない時刻は NaN のまま返す: 0 に倒すと「間が空いていない」と読めるため（比較は NaN で偽になり、空きとは数えない）
+function elapsedMs(from: string, to: string): number {
+  return Date.parse(to) - Date.parse(from);
+}
+
+function recentExchangeLine(entry: Exchange): string {
+  const speaker = entry.role === 'inbound' ? '人間' : 'あなた';
+  const text = entry.text.replace(/\s+/gu, ' ').trim();
+  return `- ${entry.at} ${speaker}: ${clipWithEllipsis(text, RECENT_EXCHANGE_CHARS)}`;
 }
 
 /**

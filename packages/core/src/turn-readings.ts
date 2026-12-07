@@ -32,6 +32,7 @@ export const READING = {
   backgroundWhileDone: '背景処理を残した done の委譲',
   queue: '待ち行列',
   intake: '取り込み',
+  conversationFlow: '会話の流れ',
   report: '報告',
   reportBatch: '報告の束',
   originNoTask: '起点',
@@ -154,6 +155,20 @@ export const TASK_QUEUE_HEAD_GUIDE =
 /** 人間の発言を task として積んだときの、その後の扱い。 */
 export const TASK_INTAKE_GUIDE =
   '返事をしたターンの終わりに自動で done になる。続けるなら `task_keep`、委譲するなら `manager_start` に `taskId`。';
+
+/**
+ * 人間の発言のターンに添えた「この会話の前回の人間の発言」と「この会話の直近のやり取り」の読み方。
+ * 閾値の数（30 分・件数・字数）はここに書かない: 値は `human-turn-context.ts` の定数が持ち、このモジュールは葉なので読めず、写すとずれるため。
+ */
+export const CONVERSATION_FLOW_READING =
+  '人間の発言の名乗りの次に「この会話の前回の人間の発言」が出ている回は、直前の人間の発言が別の会話だった・' +
+  'この会話の前回の人間の発言から間が空いた・あいだに人間の発言以外のターン（定期の回・報告・発意など）を挟んだ・' +
+  'デーモンの再起動の後のどれかである。この会話の流れは、あなたの文脈の中で別の件の後ろへ押しやられているか、要約に潰れている。\n' +
+  '**この回は、「これ」「その後」「さっきの件」のような指示語を、手元でいちばん新しい話題に結び付けず、この会話の流れで解いてから答えること。** ' +
+  '流れは「この会話の直近のやり取り」に古い順の抜粋で添えてある（直前の人間の発言が別の会話だった回と、前回から間が空いた回だけ。' +
+  '1件ごとと合計に字数の上限があり、古い側から省く）。それで足りなければ `conversation_read` にこの会話の id を渡して読む。\n' +
+  '「この会話のこれまでを日誌から読めなかった」と出ている回は、前回の時刻も抜粋も判定できていない——前の発言が無いという意味ではない。' +
+  '指示語があるなら `conversation_read` で確かめてから答えること。';
 
 /** 報告への応じ方の案内（単発の報告）。 */
 export const REPORT_FOLLOW_UP_GUIDE =
@@ -282,6 +297,11 @@ export const TURN_READING_ENTRIES: readonly { name: ReadingName; where: string; 
     name: READING.intake,
     where: '「いま届いたこの一件は task … として積んだ」',
     text: TASK_INTAKE_GUIDE,
+  },
+  {
+    name: READING.conversationFlow,
+    where: '人間の発言の「この会話の前回の人間の発言」「この会話の直近のやり取り」',
+    text: CONVERSATION_FLOW_READING,
   },
   { name: READING.report, where: 'マネージャーからの報告（1件）', text: REPORT_FOLLOW_UP_GUIDE },
   {

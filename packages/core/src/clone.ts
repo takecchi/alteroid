@@ -66,10 +66,12 @@ import {
   workerLimitLabel,
 } from './runner-worker-limit-notice.js';
 import { excerpt } from './excerpt.js';
+import { readHumanTurnContext } from './human-turn-context.js';
 import {
   EXTERNAL_JOURNAL_LIMIT,
   hasReportFiles,
   humanConversationHeader,
+  humanTurnFlowLines,
   humanTurnText,
   isManagerReport,
   managerPrompt,
@@ -731,8 +733,10 @@ class Clone implements CloneHost {
   readonly #tokenSavingExcerpt: boolean;
   readonly #sessionStore: SessionStore | undefined;
   /** 直前に人間の発言のターンを回した会話。会話が切り替わったことを次のターンの入力で名乗るため。 */
-  // 永続化しない: 再起動の後はセッションの文脈も作り直されるので、そこで「切り替わった」と言える相手が無いため
+  // 永続化しない: 起動の後の最初の回は日誌から直前の人間の発言の会話を探す（`#runHumanTurn`）。resume で文脈が戻っても、戻らなくても、日誌の側は残っているため
   #lastHumanConversationId: string | null = null;
+  /** 前の人間の発言のターンの後に、人間の発言以外のターン（定期の回・報告・発意・回答など）を回したか。この会話の流れが文脈の奥へ押しやられた印。 */
+  #otherTurnSinceHumanTurn = false;
   // いまのターンの間に起きた会話への返答と委譲の控え（#5469 P5 の自動 done。`#runTurn` が作り直し、`turn_ended` が読む）。
   // `Turn` に載せない: `Turn` は試験が欄を全部書いて作る型で、欄を足すと無関係の試験が壊れるため。ターンは同時に1つしか走らない
   #turnReplies: {
@@ -2204,8 +2208,29 @@ class Clone implements CloneHost {
       images.push(...resolved.images);
       notices.set(event.id, resolved.noticeLines.join('\n'));
     });
-    const header = humanConversationHeader(head.conversationId, this.#lastHumanConversationId);
+    // 日誌が読めなくてもターンは止めない: 読めなかったことは `humanTurnFlowLines` が名乗る
+    const restarted = this.#lastHumanConversationId === null;
+    const context = await readHumanTurnContext(this.#stores.journal, {
+      conversationId: head.conversationId,
+      before: head.at,
+      findPreviousHuman: restarted,
+    });
+    const previous =
+      this.#lastHumanConversationId ??
+      (context.status === 'read' ? context.previousHumanConversationId : null);
+    const header = [
+      humanConversationHeader(head.conversationId, previous),
+      ...humanTurnFlowLines({
+        conversationId: head.conversationId,
+        previousHumanConversationId: previous,
+        headAt: head.at,
+        intervened: this.#otherTurnSinceHumanTurn,
+        restarted,
+        context,
+      }),
+    ].join('\n');
     this.#lastHumanConversationId = head.conversationId;
+    this.#otherTurnSinceHumanTurn = false;
     await this.#runTurn(
       head.conversationId,
       `${header}\n\n${humanTurnText(events, priorTexts, notices)}`,
@@ -3883,6 +3908,8 @@ class Clone implements CloneHost {
     synthetic = false,
   ): Promise<TurnOutcome> {
     if (kind !== 'distill') this.#distillMemory.markActivity();
+    // 人間の発言を読まないターンは、どれもこの会話の流れを文脈の奥へ押しやる（蒸留も同じセッションに積もる）。人間の発言のターンは `#runHumanTurn` が下ろす
+    if (readSignalIds.length === 0) this.#otherTurnSinceHumanTurn = true;
 
     // 受信箱の1回分の時計を持たせる（#5086）。受信箱のループの外で回したターンは測らない
     const timer = this.#turnTimer;
