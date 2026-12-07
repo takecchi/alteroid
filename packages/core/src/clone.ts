@@ -273,6 +273,7 @@ import { CloneTaskIntake } from './clone-task-intake.js';
 import { CloneTurnInput } from './clone-turn-input.js';
 import { CloneUsageLedger } from './clone-usage-ledger.js';
 import { TurnTimer } from './turn-timing.js';
+import { turnReachedModel } from './turn-reached-model.js';
 import type { AccountUsageState } from './usage-snapshot.js';
 import { CLONE_ACTOR_ID, CLONE_DISTILL_ACTOR_ID } from './usage.js';
 import {
@@ -5734,7 +5735,7 @@ class Clone implements CloneHost {
       return;
     }
 
-    await this.#settleAnsweredTurn(turn);
+    await this.#settleAnsweredTurn(event, turn);
     return;
   }
 
@@ -5795,7 +5796,10 @@ class Clone implements CloneHost {
   }
 
   /** `#applyTurnEnded` の、答えが返ったターンの後始末（`#applyTurnEnded` から出した）。直後の `return;` は元のメソッドに残す。 */
-  async #settleAnsweredTurn(turn: Turn | null): Promise<void> {
+  async #settleAnsweredTurn(
+    event: Extract<AgentEvent, { type: 'turn_ended' }>,
+    turn: Turn | null,
+  ): Promise<void> {
     // 成功した result は「枠が開いている」証拠なので保持を降ろす: 降ろさないと `#pump` の `finally` が
     // 答えの返った合図を `defer` し、次の合図で同じ発言が二重実行される。
     // `rate_limit_event` の `rejected` でも課金枠（overage）に落ちてターンは成功しうる（通常の遷移）。
@@ -5805,7 +5809,9 @@ class Clone implements CloneHost {
     this.#usageBlockSuppressedRearms = 0;
     this.#usageBlockFoldedInternalFailures = 0;
     // `observedBy` は付けない: `#observeForTokenRotation` が `#sessionTokenIdentity` から付ける。
-    await this.#observeForTokenRotation({ succeeded: true });
+    // モデルへ届いたターンだけを鍵の成功として渡す（#6951。担当の層の `answered` と同じ判定）: `num_turns: 0`・tokens 0 のターンを渡すと、
+    // 回し手が枠で止まった鍵を `recovered` にするため。上の保持の解除はこの判定で絞らない: 答えは返っており、絞ると同じ発言が二重実行されるため
+    if (turnReachedModel(event.usage)) await this.#observeForTokenRotation({ succeeded: true });
     // `#usageBlocked` では代用できない: 初期値も `null` で「まだ成功していない」と区別できない。
     this.#sessionAnswered = true;
     this.#heldEscalationStreak = 0;

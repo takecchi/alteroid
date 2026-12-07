@@ -20,7 +20,7 @@ exports[`clone.ts の長いメソッドの中身を、出した先を差し戻�
   "return;} this.#usageBlocked = null;",
   "this.#usageBlockSuppressedRearms = 0;",
   "this.#usageBlockFoldedInternalFailures = 0;",
-  "await this.#observeForTokenRotation({succeeded: true});",
+  "if (turnReachedModel(event.usage)) await this.#observeForTokenRotation({succeeded: true});",
   "this.#sessionAnswered = true;",
   "this.#heldEscalationStreak = 0;",
   "this.#resetRefusalStreak();",

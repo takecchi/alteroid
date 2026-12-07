@@ -177,6 +177,63 @@ describe('onUsageObservation（回し手へ渡す観測）', () => {
       observedBy: { tokenId: 'tok-a', generation: 3 },
     });
   });
+
+  // #6951: 担当の層と同じ型。`num_turns: 0`・tokens 0 の成功の result は、モデルへ届いておらず鍵が通るかについて何も言っていない
+  const ZERO_MAIN_LOOP = {
+    input_tokens: 0,
+    output_tokens: 0,
+    cache_read_input_tokens: 0,
+    cache_creation_input_tokens: 0,
+  };
+  const MODEL_USAGE = {
+    'claude-opus-4-8': {
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadInputTokens: 0,
+      cacheCreationInputTokens: 0,
+      webSearchRequests: 0,
+      costUSD: 0,
+      contextWindow: 200_000,
+      maxOutputTokens: 64_000,
+    },
+  };
+
+  it('🔴 モデルへ届かなかったターン（num_turns 0・tokens 0）は、答えが返っても成功の観測を回し手へ渡さない', async () => {
+    const { clone, seen, events } = cloneObserving({
+      identity: { tokenId: 'tok-a', generation: 3 },
+      sdkOptions: {
+        modelUsage: () => MODEL_USAGE,
+        resultUsage: () => ZERO_MAIN_LOOP,
+        numTurns: () => 0,
+      },
+    });
+    say(clone);
+    await waitForTerminal(events);
+    await clone.stop();
+
+    // 答えそのものは返っている（`done` が出る）。渡さないのは鍵の成功の観測だけ
+    expect(events.some((event) => event.type === 'done')).toBe(true);
+    expect(seen.filter((o) => o.succeeded === true)).toEqual([]);
+  });
+
+  it('モデルへ届いたターン（mainLoop の tokens が 0 でない）は、成功の観測を回し手へ渡す', async () => {
+    const { clone, seen } = cloneObserving({
+      identity: { tokenId: 'tok-a', generation: 3 },
+      sdkOptions: {
+        modelUsage: () => MODEL_USAGE,
+        resultUsage: () => ({ ...ZERO_MAIN_LOOP, input_tokens: 4, output_tokens: 120 }),
+        numTurns: () => 1,
+      },
+    });
+    say(clone);
+    await waitFor(() => seen.length > 0, '観測が渡ること');
+    clone.stop();
+
+    expect(seen[0]).toEqual({
+      succeeded: true,
+      observedBy: { tokenId: 'tok-a', generation: 3 },
+    });
+  });
 });
 
 describe('rate_limit を跨いで畳んだ本数を日誌へ残す（Issue #1425、クローン側）', () => {

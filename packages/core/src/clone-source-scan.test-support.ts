@@ -219,7 +219,7 @@ export const INLINED_BY_METHOD: Readonly<Record<string, readonly InlinedStep[]>>
     },
     {
       name: '#settleAnsweredTurn',
-      call: 'await this.#settleAnsweredTurn(turn);',
+      call: 'await this.#settleAnsweredTurn(event, turn);',
       trailing: '',
     },
   ],
