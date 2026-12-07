@@ -1,11 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  describeHeapHigh,
-  startHeapWatch,
-  type HeapHigh,
-  type HeapReading,
-} from './heap-watch.js';
+import { describeHeapHigh, startHeapWatch, type HeapHigh, type HeapReading } from './heap-watch.js';
 import { describeLoopStall, startLoopStallWatch, type LoopStall } from './loop-stall.js';
 
 const MB = 1024 * 1024;
@@ -133,7 +128,9 @@ describe('heap-watch', () => {
       ratio: 10_500 / 12_336,
     });
     expect(text).toContain('使用 10500 / 上限 12336 MB');
-    expect(text).toContain('ヒープ 使用 10500MB・確保 10800MB（上限 12336MB の 85%）・RSS 11000MB。');
+    expect(text).toContain(
+      'ヒープ 使用 10500MB・確保 10800MB（上限 12336MB の 85%）・RSS 11000MB。',
+    );
     expect(text).toContain('loop-stall');
   });
 });
@@ -168,9 +165,9 @@ describe('loop-stall の行のヒープの文', () => {
 
   it('85% 以上で先頭に印が付き、使用と上限が載る', () => {
     const text = describeLoopStall({ ...STALL, heapUsedMb: 850, heapLimitMb: 1_000 });
-    expect(
-      text.startsWith('⚠ ヒープが上限の 85% を超えている（使用 850 / 上限 1000 MB）。'),
-    ).toBe(true);
+    expect(text.startsWith('⚠ ヒープが上限の 85% を超えている（使用 850 / 上限 1000 MB）。')).toBe(
+      true,
+    );
   });
 
   it('上限が試験で差し替えられる（options の readHeapLimit）', async () => {

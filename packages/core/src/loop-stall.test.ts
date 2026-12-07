@@ -194,7 +194,7 @@ describe('loop-stall（#4485）', () => {
     expect(text).toMatch(/窓の中の GC: \d+ 回・合計 \d+ms・最大 \d+ms/);
     expect(text).toContain('窓 2500ms の中でこのプロセスが使った CPU: user 1200ms・system 0ms');
     expect(text).toMatch(/器の CPU の絞り（直近 \d+ms）: 0ms・0 周期/);
-    expect(text).toMatch(/ヒープ \d+\/\d+MB・RSS \d+MB/);
+    expect(text).toMatch(/ヒープ 使用 \d+MB・確保 \d+MB（上限 \d+MB の \d+%）・RSS \d+MB/);
   });
 
   // 印も GC も無い停止を3つに分ける: このプロセスが計算していた／動けなかった（器の絞り）／どちらでもない（同期の待ち）
