@@ -27,6 +27,8 @@ import { createMemoryStores, humanMessage } from './testing.js';
 // そして各 await の位置（microtask の周回数。短絡は続けて来た2件の2件目の周回数が1件目の後始末の長さを写す）。
 // 解除ブロックの「受信箱が閉じている」枝（`inbox.closed`）は、ここでは縛っていない（閉じた受信箱でループが回る形を作っていない）。
 // 駆動は本物の `Clone` に偽の `queryFn` を繋ぐ。microtask は `await Promise.resolve()` を数える歯（実時間は使わない・sleep しない）。
+// 2026-12: 人間の発言のターンが入力を組む前に日誌からその会話のこれまでを読むようになった（`readHumanTurnContext`。起動後の最初の回は直前の人間の発言の会話も読む）。
+// その await の分だけ、人間の発言のターンの中の位置が +4（起動後の最初の回は +8）ずれたので snapshot の `@+N` だけを更新した。行の中身と並びは1つも変えていない。
 
 // 実時間を読まずに「まだ先」と言える固定の時刻（2100-01-01）。回復予定時刻より前＝再武装を抑止する枝になる
 const FAR_FUTURE_RESETS_AT_MS = 4_102_444_800_000;
@@ -378,9 +380,9 @@ describe('解除ブロック（#releaseRequested が立っているとき）', (
           "release": [
             "journal(human/inbound/conv) 二件目 @+1",
             "journal(self/outbound) [間引き] 枠の解除を試す。新しい合図が届い @+4",
-            "journal(human/outbound/conv) わかった @+85",
-            "emit(done) @+103",
-            "inbox.remove(evt-一件目) @+109",
+            "journal(human/outbound/conv) わかった @+89",
+            "emit(done) @+107",
+            "inbox.remove(evt-一件目) @+113",
           ],
         },
         "sessions": 1,
@@ -447,18 +449,18 @@ describe('解除ブロック（#releaseRequested が立っているとき）', (
         "segments": {
           "release-1": [
             "journal(self/outbound) [間引き] 枠の解除を試す。新しい合図が届い @+4",
-            "emit(usage_limited) @+78",
-            "journal(human/outbound/conv) （このターンは失敗して終わった。以下は失敗す @+92",
-            "emit(error kind=quota) @+98",
-            "journal(self/outbound/conv) [障害] 人間との対話ターンが失敗した: 結 @+99",
-            "journal(self/outbound/conv) [間引き] 人間へ返す1行は畳んだ（最後に返 @+103",
+            "emit(usage_limited) @+82",
+            "journal(human/outbound/conv) （このターンは失敗して終わった。以下は失敗す @+96",
+            "emit(error kind=quota) @+102",
+            "journal(self/outbound/conv) [障害] 人間との対話ターンが失敗した: 結 @+103",
+            "journal(self/outbound/conv) [間引き] 人間へ返す1行は畳んだ（最後に返 @+107",
           ],
           "release-2": [
             "journal(self/outbound) [間引き] alteroid 自身が合成した @+0",
             "journal(self/outbound) [間引き] 枠の解除を試す。新しい合図が届い @+4",
-            "journal(human/outbound/conv) わかった @+85",
-            "emit(done) @+103",
-            "inbox.remove(evt-一件目) @+109",
+            "journal(human/outbound/conv) わかった @+89",
+            "emit(done) @+107",
+            "inbox.remove(evt-一件目) @+113",
           ],
         },
         "sessions": 1,
@@ -536,12 +538,12 @@ describe('解除ブロック（#releaseRequested が立っているとき）', (
         "segments": {
           "stale-release-flag": [
             "journal(human/inbound/conv) 一件目 @+1",
-            "journal(self/outbound) [計器] 利用上限に当たった。この文言で仕事 @+95",
-            "emit(usage_limited) @+99",
-            "journal(human/inbound/conv) 二件目 @+101",
-            "journal(human/outbound/conv) わかった @+113",
-            "emit(done) @+131",
-            "inbox.remove(evt-一件目) @+137",
+            "journal(self/outbound) [計器] 利用上限に当たった。この文言で仕事 @+103",
+            "emit(usage_limited) @+107",
+            "journal(human/inbound/conv) 二件目 @+109",
+            "journal(human/outbound/conv) わかった @+121",
+            "emit(done) @+139",
+            "inbox.remove(evt-一件目) @+145",
           ],
         },
         "sessions": 1,

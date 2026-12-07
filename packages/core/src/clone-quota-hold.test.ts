@@ -716,14 +716,24 @@ describe('クローン — 枠で保持している間、中身を持たない�
 
     // 単なる部分一致で見ない: #recentDigest が台帳に載った全件を列挙し、まだ番が来ていない合図の本文も先に含むため。commitmentNoticeFor が本文の直前に挟む \n\n---\n の直後で狙う
     const inputs = (s.calls[0] as FakeCall).inputs;
-    const firstIndexOf = (marker: string) => inputs.findIndex((text) => text.includes(marker));
+    const firstIndexOf = (marker: string | RegExp) =>
+      inputs.findIndex((text) =>
+        typeof marker === 'string' ? text.includes(marker) : marker.test(text),
+      );
     // 区切りと本文のあいだに会話の名乗りが入る。この歯の発言はどれも conv-1 なので、名乗りは id の1行だけである
+    // 2026-12: あいだに人間の発言以外のターン（報告・タイマー）を挟んだ回は、名乗りの次に「この会話の前回の人間の発言」の1行が入る（〈会話の流れ〉）。
+    // トリガーはまさにその回なので、その1行を挟んでもよい形で狙う。測っているのは処理の順序で、名乗りの形はこの歯の対象ではない
+    const humanBody = (body: string) =>
+      new RegExp(
+        `\\n\\n---\\n\\[system\\] 会話 conv-1\\n(?:この会話の前回の人間の発言: [^\\n]*\\n)?\\n${body}`,
+        'u',
+      );
     const order = {
       二件目: firstIndexOf('\n\n---\n[system] 会話 conv-1\n\n二件目'),
       manager: firstIndexOf('（報告）\n\nマネージャーからの一件（目印テキスト）'),
       timerA: firstIndexOf('対象: 2026-08-20'),
       timerB: firstIndexOf('対象: 2026-08-21'),
-      トリガー: firstIndexOf('\n\n---\n[system] 会話 conv-1\n\nトリガー'),
+      トリガー: firstIndexOf(humanBody('トリガー')),
     };
     for (const [label, index] of Object.entries(order)) {
       expect(index, `${label} が calls[0].inputs に見つからない`).toBeGreaterThanOrEqual(0);
