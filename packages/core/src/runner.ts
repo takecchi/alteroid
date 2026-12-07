@@ -353,6 +353,7 @@ import type { ContextUsageObservation, JobStatus } from './schema.js';
 // クローンと同じ判定を呼ぶ: 層ごとに書くと片方だけが印を見落として非対称になるため
 import { assistantFailureOf, turnFailureKindOf, type SdkFailure } from './sdk-failure.js';
 import { systemErrorFactsOf, type SystemErrorFacts } from './system-error.js';
+import { turnReachedModel } from './turn-reached-model.js';
 import { classifyUsageNotice } from './usage-limits.js';
 
 export { SUBAGENT_BACKGROUND_WAIT_MS };
@@ -5087,7 +5088,8 @@ class RunnerSession {
           sessionId: this.#resumeState.sessionId,
           models: event.usage.models,
           // 応答として返ったかを別の欄で運ぶ: `succeeded` は台帳の問いで、枠で落ちた `is_error: true` のターンもここへ来て、成功と読まれると回し手が `recovered` と枠を往復し続けるため
-          answered: failure === undefined,
+          // `failure` が無いだけでは足りない（#6951）: モデルへ1度も届かなかったターン（`num_turns: 0`・tokens 0）を通すと、枠で止まった鍵を `recovered` にするため
+          answered: failure === undefined && turnReachedModel(event.usage),
         });
       }
     }

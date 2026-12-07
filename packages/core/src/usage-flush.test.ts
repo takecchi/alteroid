@@ -371,4 +371,64 @@ describe('usage は応答として返ったかを別の欄で運ぶ', () => {
     expect(events.some((e) => e.type === 'usage_notice')).toBe(true);
     await host.shutdown();
   });
+
+  // #6951: 枠の時間帯に、resume した担当のターンが `num_turns: 0`・tokens 0 の成功の result で終わり、
+  // `answered: true` と読まれて回し手が通っていない鍵を `recovered` にした（直後のターンは 429）
+  const ZERO_MAIN_LOOP = {
+    input_tokens: 0,
+    output_tokens: 0,
+    cache_read_input_tokens: 0,
+    cache_creation_input_tokens: 0,
+  };
+
+  it('🔴 モデルへ届かなかったターン（num_turns 0・tokens 0）は、失敗が無くても answered: false', async () => {
+    const fake = fakeSdk();
+    const { host, events } = hostWith(fake);
+    await host.start({ managerId: 'mgr-empty', request: '起こし直された', cwd: dir });
+
+    fake.sessions[0]?.report(
+      '',
+      { 'claude-opus-4-8': modelUsage(0.5) },
+      { num_turns: 0, usage: ZERO_MAIN_LOOP },
+    );
+    await vi.waitFor(() => expect(usageEvents(events)).toHaveLength(1));
+
+    const [event] = usageEvents(events);
+    // 消費の行は従来どおり降ろす: 変えるのは「応答が返ったか」の欄だけ
+    expect(event?.models['claude-opus-4-8']?.costUsd).toBe(0.5);
+    expect(event?.answered).toBe(false);
+    await host.shutdown();
+  });
+
+  it('🔴 mainLoop の tokens が全部 0 なら、num_turns が 1 でも answered: false（tokens を先に見る）', async () => {
+    const fake = fakeSdk();
+    const { host, events } = hostWith(fake);
+    await host.start({ managerId: 'mgr-zero-tokens', request: '起こし直された', cwd: dir });
+
+    fake.sessions[0]?.report(
+      '',
+      { 'claude-opus-4-8': modelUsage(0.5) },
+      { num_turns: 1, usage: ZERO_MAIN_LOOP },
+    );
+    await vi.waitFor(() => expect(usageEvents(events)).toHaveLength(1));
+
+    expect(usageEvents(events)[0]?.answered).toBe(false);
+    await host.shutdown();
+  });
+
+  it('モデルへ届いたターン（mainLoop の tokens が 0 でない）は answered: true', async () => {
+    const fake = fakeSdk();
+    const { host, events } = hostWith(fake);
+    await host.start({ managerId: 'mgr-reached', request: '1ターンだけ', cwd: dir });
+
+    fake.sessions[0]?.report(
+      '終わった',
+      { 'claude-opus-4-8': modelUsage(0.5) },
+      { num_turns: 1, usage: { ...ZERO_MAIN_LOOP, input_tokens: 4, output_tokens: 120 } },
+    );
+    await vi.waitFor(() => expect(usageEvents(events)).toHaveLength(1));
+
+    expect(usageEvents(events)[0]?.answered).toBe(true);
+    await host.shutdown();
+  });
 });
