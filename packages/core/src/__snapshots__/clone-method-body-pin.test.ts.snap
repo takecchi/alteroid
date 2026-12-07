@@ -288,7 +288,7 @@ exports[`clone.ts の長いメソッドの中身を、出した先を差し戻�
   "for (const denial of event.denials) this.#denialNotice.noteDenial(denial, 'result');",
   "const failure = event.failure ?? rejected ?? undefined;",
   "if (event.succeeded) {this.#markProgressed();",
-  "if (event.usage !== undefined) {this.#emit({type: 'usage', managerId: this.#id, sessionId: this.#resumeState.sessionId, models: event.usage.models, answered: failure === undefined});}} const noCredentialDirHint = this.#failureClassifier.classify(event, failure);",
+  "if (event.usage !== undefined) {this.#emit({type: 'usage', managerId: this.#id, sessionId: this.#resumeState.sessionId, models: event.usage.models, answered: failure === undefined && turnReachedModel(event.usage)});}} const noCredentialDirHint = this.#failureClassifier.classify(event, failure);",
   "if (!event.succeeded && !this.#sdkSession.stopped) {const outcome = this.#recoverFromFailedResume(\`結果なしで終了: \${resultTextOf(event).text}\`);",
   "if (outcome === 'recovered') return;",
   "if (outcome === 'unresumable') {if (!this.#sdkSession.stopped) {void this.#finish('lost', \`結果なしで終了: \${resultTextOf(event).text}\`).catch((error: unknown) => {noteBackgroundFailure('セッションの片付け', \`managerId=\${this.#id} outcome=lost\`, error);",
