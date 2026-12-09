@@ -196,6 +196,105 @@ describe('分かれた返信は、起きた順に別の行で出る（#3593）',
   });
 });
 
+describe('添付を受けた直後に別の道具が走っても、添付は日誌の発言の下に1つだけ出る', () => {
+  const REPLY = '途中です\n\n最終です';
+  const csv = {
+    id: 'att-csv',
+    name: 'profile.csv',
+    mediaType: 'text/csv',
+    size: 30821,
+    sha256: 'ab',
+  };
+
+  it('ターンが終わったあと、末尾に「…」と添付の行が残らない', async () => {
+    const finished = gate();
+    const invalidate = gate();
+    let replied = false;
+    const at = '2026-12-04T04:57:26.000Z';
+    stubFetch((url, init) => {
+      if (url.endsWith('/chat')) {
+        return sse(
+          [
+            { event: 'open', data: { conversationId: ID } },
+            // 並列に呼んだ2つの道具の合図が先に届き、添付はそのあと、本文より前に届く
+            tool('reply_attach'),
+            tool('journal_write'),
+            { event: 'attachments', data: { type: 'attachments', attachments: [csv] } },
+            // 失敗した道具を呼び直す（本文より先に返信の行が閉じる）
+            tool('journal_write'),
+            text('途中です'),
+            tool('Read'),
+            text('最終です'),
+            { event: 'done', data: { type: 'done' }, after: finished.promise },
+          ],
+          { signal: init?.signal, delayMs: 0 },
+        );
+      }
+      if (url.endsWith('/journal/stream')) {
+        return sse(
+          [
+            { event: 'open', data: { ok: true } },
+            {
+              event: 'exchange',
+              data: {
+                type: 'exchange',
+                id: 'evt-reply',
+                at,
+                with: 'human',
+                role: 'outbound',
+                text: REPLY,
+                attachments: [csv],
+                conversationId: ID,
+              },
+              after: invalidate.promise,
+            },
+          ],
+          { keepOpen: true, signal: init?.signal, delayMs: 0 },
+        );
+      }
+      if (url.includes(`/conversations/${ID}`)) {
+        return json({
+          conversationId: ID,
+          messages: replied
+            ? [
+                { id: 'm1', at: '2026-12-04T04:50:00.000Z', role: 'inbound', text: '出して' },
+                { id: 'm2', at, role: 'outbound', text: REPLY, attachments: [csv] },
+              ]
+            : [],
+          scanned: 0,
+          reachedStart: true,
+        });
+      }
+      if (url.includes('/approvals')) return json({ approvals: [] });
+      if (url.includes('/conversations')) return json({ conversations: [], scanned: 0 });
+      return undefined;
+    });
+    renderApp(`/chat/${ID}`);
+    fireEvent.change(await screen.findByPlaceholderText(/クローンに話しかける/), {
+      target: { value: '出して' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'メッセージを送信' }));
+    await screen.findByText('最終です');
+
+    replied = true;
+    finished.open();
+    invalidate.open();
+
+    // 添付の一覧も listitem を持つので、やりとりの直下の行だけを数える
+    const rows = () =>
+      [...screen.getByRole('list', { name: 'やりとり' }).querySelectorAll(':scope > li')].map(
+        (li) => li.textContent ?? '',
+      );
+    await waitFor(() => {
+      const shown = rows();
+      expect(shown.filter((row) => row.includes('profile.csv'))).toHaveLength(1);
+      expect(shown.at(-1)).toContain('最終です');
+      expect(shown.at(-1)).toContain('profile.csv');
+    });
+    expect(rows().filter((row) => row.startsWith('…'))).toEqual([]);
+  });
+});
+
 describe('再生の頭出しは、分かれた返信を全部捨ててから積み直す（#2662 × #3593）', () => {
   it('資格が替わって頭から再生し直されても、前半・後半が1行ずつのまま', async () => {
     let replays = 0;
@@ -269,6 +368,27 @@ describe('履歴との突き合わせ（日誌は本文を1発言に連結して
     const lines = [line('c-1', '前半です', 'g-1'), line('c-2', '後半です', 'g-1')];
     expect(pendingOwnLines(lines, ID, [], undefined, [])).toHaveLength(2);
     expect(pendingOwnLines(lines, ID, [history('前半です')], undefined, [])).toHaveLength(1);
+  });
+
+  it('添付だけを受けた本文の空の行は、続く行と一緒に、添付を載せた1発言へ引き取られる', () => {
+    const lines = [
+      line('c-1', '', 'g-1'),
+      line('c-2', '途中です', 'g-1'),
+      line('c-3', '最終です', 'g-1'),
+    ];
+    expect(pendingOwnLines(lines, ID, [history('途中です\n\n最終です')], undefined, [])).toEqual(
+      [],
+    );
+  });
+
+  it('本文のあとに添付だけの行が続いても、その本文の1発言へ引き取られる', () => {
+    const lines = [line('c-1', '資料です', 'g-1'), line('c-2', '', 'g-1')];
+    expect(pendingOwnLines(lines, ID, [history('資料です')], undefined, [])).toEqual([]);
+  });
+
+  it('添付だけの行も、一致が確認できないあいだは落とさない', () => {
+    const lines = [line('c-1', '', 'g-1'), line('c-2', '途中です', 'g-1')];
+    expect(pendingOwnLines(lines, ID, [], undefined, [])).toHaveLength(2);
   });
 
   it('別のターン（別の印）の行は、連結に混ぜない', () => {

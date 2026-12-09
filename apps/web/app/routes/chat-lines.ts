@@ -353,7 +353,12 @@ export function pendingOwnLines(
       let next = start + 1;
       for (let end = members.length; end > start + 1; end -= 1) {
         const run = members.slice(start, end);
-        const joined = `clone\u0000${run.map((member) => member.text).join(REPLY_SEGMENT_JOINER)}`;
+        // 本文が空の行（添付だけを受けた行）は連結に区切りを足さない: デーモンは空の本文に区切りを置かず（`appendReply`）、添付だけを次に日誌へ書く発言へ載せる。
+        // 空の行で区切りを足すと、添付を載せた発言と1文字も合わず、その行が「…」と添付のまま会話の末尾に居座る
+        const joined = `clone\u0000${run
+          .filter((member) => member.text !== '')
+          .map((member) => member.text)
+          .join(REPLY_SEGMENT_JOINER)}`;
         // 見えている履歴を先に当て、無ければ畳まれた返答に当てる
         if ((remaining.get(joined) ?? 0) <= 0 && (folded.get(joined) ?? 0) <= 0) continue;
         take(joined, true);
