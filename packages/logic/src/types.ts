@@ -55,6 +55,8 @@ export type PracticeVersion = Ok<paths['/practices/{slug}/versions/{version}']['
 
 export type ConversationsResponse = Ok<paths['/conversations']['get']>;
 export type ConversationDeleteResult = Ok<paths['/conversations/{id}']['delete']>;
+export type ConversationArchiveResult = Ok<paths['/conversations/{id}/archive']['post']>;
+export type ConversationUnarchiveResult = Ok<paths['/conversations/{id}/archive']['delete']>;
 export type ConversationSummary = ConversationsResponse['conversations'][number];
 export type ConversationDetail = Ok<paths['/conversations/{id}']['get']>;
 export type ConversationMessage = ConversationDetail['messages'][number];

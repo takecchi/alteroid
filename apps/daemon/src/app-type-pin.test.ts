@@ -37,6 +37,7 @@ type ExpectedAppSchema = {
   '/conversations/unread-count': '$get';
   '/conversations/:id': '$get' | '$delete';
   '/conversations/:id/read': '$post';
+  '/conversations/:id/archive': '$post' | '$delete';
   '/journal/stream': '$get';
   '/topology': '$get';
   '/topology/stream': '$get';

@@ -559,6 +559,13 @@ export const STATEMENTS = [
   // 退役した日誌の種別（毎ターンの受信箱の流量 `inbox_flow` と、待ちの内訳 `worker_wait`）の古い行を消す。
   // 種別を外した後は読み手が検証で落ちるため、行を残さない。他の索引・墓標・要約はこの 2 種別を数えない。
   `delete from journal where type in ('inbox_flow', 'worker_wait')`,
+  // 会話のアーカイブ（一覧から隠すだけ）。`through_id` が会話のいまの最新の行と一致するときだけ「アーカイブ済み」。journal の行へ外部キーを張らない: 会話の削除・リセットで行が消えても、残った記録は id が一致せず何も隠さないだけでよいため。
+  `create table if not exists conversation_archive (
+     conversation_id text primary key,
+     through_id text not null,
+     through_at timestamptz not null,
+     archived_at timestamptz not null
+   )`,
 ] as const;
 
 /** 人間への返答（`humanReplies`）だけを持つ部分索引（#5089） */

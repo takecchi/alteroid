@@ -19,8 +19,10 @@ import {
   EMPTY_QUESTIONS_DRAFT,
 } from '@alteroid/ui';
 import {
+  useArchiveConversation,
   useDeleteConversation,
   useEndConversation,
+  useUnarchiveConversation,
   useInterruptClone,
   useRecordOwnMessage,
   useConversation,
@@ -109,6 +111,7 @@ import {
   DRAFT_SAVE_DELAY_MS,
   useChatAttachmentHolding,
   useChatConversationApprovals,
+  useArchiveConversationAction,
   useChatDraftAutosave,
   useEndConversationAction,
   useFocusIntentReturn,
@@ -248,6 +251,8 @@ export function ChatPane({
   const navigate = useNavigate();
   const endConversation = useEndConversation();
   const deleteConversation = useDeleteConversation();
+  const archiveConversation = useArchiveConversation();
+  const unarchiveConversation = useUnarchiveConversation();
   const recordOwnMessage = useRecordOwnMessage();
   const interruptClone = useInterruptClone();
 
@@ -1969,6 +1974,19 @@ export function ChatPane({
     visibleEndNotice,
   } = useEndConversationAction({ shownId, endConversation, navigate, focusIntentRef, shownIdRef });
 
+  const {
+    handleArchive,
+    handleUnarchive,
+    visibleArchiving,
+    visibleArchiveFailure,
+    visibleArchiveNotice,
+  } = useArchiveConversationAction({
+    shownId,
+    archivedOnServer: history.data?.archived,
+    archiveConversation,
+    unarchiveConversation,
+  });
+
   const handleDeleteConversation = useCallback(
     async (pressedConversationId: string) => {
       setDeletingConversation({ conversationId: pressedConversationId });
@@ -2072,7 +2090,11 @@ export function ChatPane({
       : undefined;
 
   const shownFailure =
-    visibleFailure ?? visibleInterruptFailure ?? visibleEndFailure ?? visibleDeleteFailure;
+    visibleFailure ??
+    visibleInterruptFailure ??
+    visibleEndFailure ??
+    visibleDeleteFailure ??
+    visibleArchiveFailure;
   const hasShownFailure = shownFailure !== undefined && shownFailure !== null;
 
   if (deleteResult !== undefined && shownId !== undefined && shownId !== deleteResult.fromId) {
@@ -2112,7 +2134,14 @@ export function ChatPane({
         ending={visibleEnding}
         onDelete={shownId === undefined ? undefined : () => void handleDeleteConversation(shownId)}
         deleting={visibleDeleting}
-        notice={visibleInterruptNotice ?? visibleEndNotice ?? visibleDeleteNotice}
+        // history.data が無い間（読み込み中）は archived を渡さない: ボタンの出し分けをサーバの値だけに頼る
+        archived={history.data?.archived === true}
+        onArchive={shownId === undefined ? undefined : () => void handleArchive(shownId)}
+        onUnarchive={shownId === undefined ? undefined : () => void handleUnarchive(shownId)}
+        archiving={visibleArchiving}
+        notice={
+          visibleInterruptNotice ?? visibleEndNotice ?? visibleDeleteNotice ?? visibleArchiveNotice
+        }
       />
 
       <div role="status" className="sr-only">

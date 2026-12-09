@@ -200,6 +200,16 @@ export {
   type ConversationCursor,
   type Exchange,
 } from './conversation.js';
+export {
+  isConversationArchived,
+  loadConversationArchiveView,
+  matchesArchiveFilter,
+  type ConversationArchiveFilter,
+  type ConversationArchiveRead,
+  type ConversationArchiveRecord,
+  type ConversationArchiveThrough,
+  type ConversationArchiveView,
+} from './conversation-archive.js';
 export { lookupConversation, describeMissingConversation } from './conversation-lookup.js';
 export { deleteConversation, isConversationDeleted } from './conversation-delete.js';
 export {

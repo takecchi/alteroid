@@ -823,7 +823,7 @@ for s in runner runner-2 runner-3; do railway down -s "$s" -y; done
 # 2. 誰も繋いでいないことを見てから落とす（認証を残す側）
 railway ssh --service Postgres 'psql \
   -c "select count(*) from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid();" \
-  -c "truncate table approvals, archive, attachments, conversation_outbound_latest, conversation_read, conversation_read_baseline, daemon_state, env_profile_entries, event_receipts, inbox_events, jobs, journal, memory, practice_versions, practices, schedule_phases, schedules, session_entries, sessions, tasks, usage_baseline, usage_daily, usage_ledger, usage_turns, usage_unmetered restart identity cascade;"'
+  -c "truncate table approvals, archive, attachments, conversation_archive, conversation_outbound_latest, conversation_read, conversation_read_baseline, daemon_state, env_profile_entries, event_receipts, inbox_events, jobs, journal, memory, practice_versions, practices, schedule_phases, schedules, session_entries, sessions, tasks, usage_baseline, usage_daily, usage_ledger, usage_turns, usage_unmetered restart identity cascade;"'
 
 # 3. 戻す（runner が先）
 for s in runner runner-2 runner-3; do railway redeploy -s "$s" --from-source -y; done

@@ -1,5 +1,6 @@
 import { captureStderr, NulNotAllowedError } from '@alteroid/core';
 import {
+  verifyConversationArchiveStoreContract,
   verifyConversationReadStoreContract,
   verifyCredentialVaultContract,
   verifyTokenPoolContract,
@@ -945,6 +946,23 @@ describe('PgConversationReadStore', () => {
       state: 'ok',
       baseline: '2026-10-01T00:00:00.000Z',
       positions: { c1: { readThrough: '2026-10-01T00:00:01.000Z' } },
+    });
+  }, 30_000);
+});
+
+describe('PgConversationArchiveStore', () => {
+  it('器の契約（3実装で同じことを測る）', async () => {
+    await verifyConversationArchiveStoreContract(stores.conversationArchives);
+  });
+
+  it('migrate を2回通しても記録が残る（create table if not exists が no-op）', async () => {
+    const through = { id: 'row-1', at: '2026-10-01T00:00:01.000Z' };
+    await stores.conversationArchives.archive('c1', through);
+    await migrate(db);
+    await migrate(db);
+    expect(await stores.conversationArchives.read()).toMatchObject({
+      state: 'ok',
+      records: { c1: { through } },
     });
   }, 30_000);
 });

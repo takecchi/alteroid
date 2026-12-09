@@ -2,6 +2,7 @@
 // `index.ts` を import しない: 本番の入口を二重に読み込まず、循環も作らない。各 `*-contract.ts` を直接 export する。
 /** 3実装（インメモリ / `storage-fs` / `storage-pg`）それぞれの歯が契約を呼ぶ: 1つで測って3つとも測ったことにしない。 */
 export { verifyConversationReadStoreContract } from './conversation-read-contract.js';
+export { verifyConversationArchiveStoreContract } from './conversation-archive-contract.js';
 export { verifyJournalStoreWithContract } from './journal-with-contract.js';
 export { verifyJournalStoreDeletedConversationContract } from './journal-deleted-conversation-contract.js';
 export { verifyJournalStoreWithdrawnContract } from './journal-withdrawn-contract.js';

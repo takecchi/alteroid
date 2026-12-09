@@ -10,10 +10,12 @@ vi.mock('./target.js', () => ({
 }));
 
 const {
+  conversationsArchiveCommand,
   conversationsDeleteCommand,
   conversationsListCommand,
   conversationsReadCommand,
   conversationsShowCommand,
+  conversationsUnarchiveCommand,
 } = await import('./conversations.js');
 
 interface Sent {
@@ -959,5 +961,201 @@ describe('alteroid conversations delete（#4218）', () => {
 
     expect(error.message).toContain('HTTP 500');
     expect(error.message).toContain('壊れた');
+  });
+});
+
+describe('alteroid conversations list --archived', () => {
+  const row = {
+    conversationId: 'conv-1',
+    startedAt: '2026-08-16T10:00:00.000Z',
+    updatedAt: '2026-08-16T10:05:00.000Z',
+    messages: 3,
+    preview: '済んだ相談',
+    archived: true,
+  };
+
+  it('指さなければ archived をクエリに載せない（デーモンの既定＝アーカイブ済みを隠す に乗る）', async () => {
+    captureStdout();
+    replies.push({
+      status: 200,
+      body: { conversations: [], scanned: 0, reachedStart: true, hiddenByLimit: 0 },
+    });
+
+    await conversationsListCommand();
+
+    expect(new URL(sent[0]?.url ?? '').searchParams.has('archived')).toBe(false);
+  });
+
+  it('--archived は archived=only をクエリへ渡し、行にアーカイブ済みの印を出す', async () => {
+    const read = captureStdout();
+    replies.push({
+      status: 200,
+      body: { conversations: [row], scanned: 4, reachedStart: true, hiddenByLimit: 0 },
+    });
+
+    await conversationsListCommand({ archived: true });
+
+    expect(new URL(sent[0]?.url ?? '').searchParams.get('archived')).toBe('only');
+    expect(read()).toContain('conv-1');
+    expect(read()).toContain('[アーカイブ済み]');
+  });
+
+  it('既定の一覧では、アーカイブ済みでない行に印を出さない', async () => {
+    const read = captureStdout();
+    replies.push({
+      status: 200,
+      body: {
+        conversations: [{ ...row, archived: false }],
+        scanned: 4,
+        reachedStart: true,
+        hiddenByLimit: 0,
+      },
+    });
+
+    await conversationsListCommand();
+
+    expect(read()).not.toContain('アーカイブ済み');
+  });
+
+  it('続きの案内に --archived を引き継ぐ（落とすと次の頁は別の一覧になる）', async () => {
+    const read = captureStdout();
+    replies.push({
+      status: 200,
+      body: {
+        conversations: [row],
+        scanned: 2000,
+        reachedStart: false,
+        hiddenByLimit: 0,
+        nextCursor: 'abc_DEF-123',
+      },
+    });
+
+    await conversationsListCommand({ archived: true });
+
+    expect(read()).toContain(
+      '続きを読むには: alteroid conversations list --archived --cursor abc_DEF-123',
+    );
+  });
+
+  it('既定の一覧の続きの案内には --archived を付けない', async () => {
+    const read = captureStdout();
+    replies.push({
+      status: 200,
+      body: {
+        conversations: [{ ...row, archived: false }],
+        scanned: 2000,
+        reachedStart: false,
+        hiddenByLimit: 0,
+        nextCursor: 'abc_DEF-123',
+      },
+    });
+
+    await conversationsListCommand();
+
+    expect(read()).toContain('続きを読むには: alteroid conversations list --cursor abc_DEF-123');
+  });
+
+  it('アーカイブ済みが0件なら、会話がまだ無いとは言わずアーカイブ済みが無いと言う', async () => {
+    const read = captureStdout();
+    replies.push({
+      status: 200,
+      body: { conversations: [], scanned: 0, reachedStart: true, hiddenByLimit: 0 },
+    });
+
+    await conversationsListCommand({ archived: true });
+
+    const text = read();
+    expect(text).toContain('アーカイブ済みの会話はありません。');
+    expect(text).not.toContain('会話はまだありません。');
+  });
+});
+
+describe('alteroid conversations show（アーカイブ済みの印）', () => {
+  const detail = {
+    conversationId: 'conv-1',
+    messages: [{ id: 'm1', at: '2026-08-16T10:00:00.000Z', role: 'inbound', text: '質問' }],
+    scanned: 1,
+    reachedStart: true,
+    supersededCount: 0,
+    readThrough: null,
+    unreadCount: 0,
+  };
+
+  it('アーカイブ済みの会話は、見出しにその印を出す', async () => {
+    const read = captureStdout();
+    replies.push({ status: 200, body: { ...detail, archived: true } });
+    await conversationsShowCommand('conv-1');
+    expect(read()).toContain('── 会話 conv-1 ──  [アーカイブ済み]');
+  });
+
+  it('アーカイブ済みでなければ印を出さない', async () => {
+    const read = captureStdout();
+    replies.push({ status: 200, body: { ...detail, archived: false } });
+    await conversationsShowCommand('conv-1');
+    expect(read()).not.toContain('アーカイブ済み');
+  });
+});
+
+describe('alteroid conversations archive / unarchive', () => {
+  it('archive は POST /conversations/:id/archive を打ち、隠しただけで消えていないと言う', async () => {
+    const read = captureStdout();
+    replies.push({
+      status: 200,
+      body: {
+        conversationId: 'conv-1',
+        archived: true,
+        archivedThrough: { id: 'm2', at: '2026-08-16T10:01:00.000Z' },
+        archivedAt: '2026-08-16T10:02:00.000Z',
+      },
+    });
+
+    await conversationsArchiveCommand('conv-1');
+
+    expect(sent.map((s) => `${s.method} ${s.url}`)).toEqual([
+      'POST http://127.0.0.1:4517/conversations/conv-1/archive',
+    ]);
+    const text = read();
+    expect(text).toContain('アーカイブしました: conv-1');
+    expect(text).toContain('中身は消えていません');
+  });
+
+  it('archive の 404 は daemon の error をそのまま出して落ちる', async () => {
+    replies.push({
+      status: 404,
+      body: { error: '会話 conv-9 は無い', code: 'conversation_not_found' },
+    });
+
+    const error = await failureOf(conversationsArchiveCommand('conv-9'));
+
+    expect(error.message).toBe('会話 conv-9 は無い');
+  });
+
+  it('archive の 500 は状態コードと理由を出して落ちる', async () => {
+    replies.push({ status: 500, body: { error: '壊れた' } });
+
+    const error = await failureOf(conversationsArchiveCommand('conv-1'));
+
+    expect(error.message).toContain('HTTP 500');
+    expect(error.message).toContain('壊れた');
+  });
+
+  it('unarchive は DELETE /conversations/:id/archive を打つ', async () => {
+    const read = captureStdout();
+    replies.push({ status: 200, body: { conversationId: 'conv-1', archived: false } });
+
+    await conversationsUnarchiveCommand('conv-1');
+
+    expect(sent.map((s) => `${s.method} ${s.url}`)).toEqual([
+      'DELETE http://127.0.0.1:4517/conversations/conv-1/archive',
+    ]);
+    expect(read()).toContain('アーカイブを解除しました: conv-1');
+  });
+
+  it('unarchive の 500 は状態コードと理由を出して落ちる', async () => {
+    replies.push({ status: 500, body: { error: '壊れた' } });
+
+    const error = await failureOf(conversationsUnarchiveCommand('conv-1'));
+
+    expect(error.message).toContain('HTTP 500');
   });
 });

@@ -320,10 +320,33 @@ const conversationSchema = z.object({
   preview: z.string(),
   unreadCount: z.number().int(),
   readThrough: isoDateTimeSchema.nullable(),
+  // いまの最新の発言がアーカイブした時点のものと同じときだけ true（新しい発言が来れば自動で false に戻る）
+  archived: z.boolean(),
 });
 
 // 既読の記録が読めないときは全件を未読として数える: 知らせ損ねるほうが取り返しがつかないため。
 const readStateUnreadableSchema = z.string().optional();
+
+// アーカイブの記録が読めないときは、どれもアーカイブ済みでないとして扱う: 隠しすぎると会話が消えたように見えるため。
+const archiveStateUnreadableSchema = z.string().optional();
+
+const conversationArchiveThroughSchema = z.object({
+  id: z.string(),
+  at: isoDateTimeSchema,
+});
+
+export const conversationArchiveResponseSchema = z.object({
+  conversationId: z.string(),
+  archived: z.literal(true),
+  // アーカイブした時点の、その会話の最新の人間との往復の行
+  archivedThrough: conversationArchiveThroughSchema,
+  archivedAt: isoDateTimeSchema,
+});
+
+export const conversationUnarchiveResponseSchema = z.object({
+  conversationId: z.string(),
+  archived: z.literal(false),
+});
 
 export const conversationDeleteResponseSchema = z.object({
   conversationId: z.string(),
@@ -347,6 +370,7 @@ export const conversationsResponseSchema = z.object({
   // `/approvals` の `nextCursor` と同じ名前・同じ形（無ければ鍵ごと無い）。
   nextCursor: z.string().optional(),
   readStateUnreadable: readStateUnreadableSchema,
+  archiveStateUnreadable: archiveStateUnreadableSchema,
 });
 
 const conversationMessageSchema = z.object({
@@ -374,6 +398,8 @@ export const conversationDetailResponseSchema = z.object({
   readThrough: isoDateTimeSchema.nullable(),
   unreadCount: z.number().int(),
   readStateUnreadable: readStateUnreadableSchema,
+  archived: z.boolean(),
+  archiveStateUnreadable: archiveStateUnreadableSchema,
 });
 
 // `through` は時刻ではなく発言の id: クライアントが時刻を渡せると、まだ見ていない分まで既読にできてしまうため。

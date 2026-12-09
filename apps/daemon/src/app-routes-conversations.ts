@@ -10,6 +10,9 @@ import {
   readWithdrawnClientMessageIds,
   describeMissingConversation,
   deleteConversation,
+  isConversationArchived,
+  loadConversationArchiveView,
+  lookupConversation,
   decodeConversationCursor,
   encodeConversationCursor,
   InvalidConversationCursorError,
@@ -22,6 +25,8 @@ import {
   conversationReadRequestSchema,
   conversationReadResponseSchema,
   conversationsResponseSchema,
+  conversationArchiveResponseSchema,
+  conversationUnarchiveResponseSchema,
   conversationDeleteResponseSchema,
   unreadConversationCountResponseSchema,
 } from './openapi.js';
@@ -45,6 +50,9 @@ const conversationsQuery = z.object({
   scan: z.coerce.number().int().min(1).max(10000).default(2000),
   // 中身は日誌の継続点（`{ id, at }`）: 同じミリ秒の同着も飛ばさず重複しない。`scan` の窓の外も継続点を辿れば読める。
   cursor: z.string().optional(),
+  // `z.coerce.boolean()` を使わない理由は下の `conversationQuery` と同じ。既定は `exclude`: 一覧はアーカイブ済みを隠す。
+  // 列挙はここに置く（`openapi.ts` へ出さない）: この定数は読み込み時に評価され、`openapi.ts` の定数を読み込み時に使うと循環の読み込み順で未定義になる。
+  archived: z.enum(['exclude', 'only', 'include']).default('exclude'),
 });
 
 // `z.coerce.boolean()` を使わない: `?includeSuperseded=false` が true になり、既定は編集後の版だけという約束が黙って壊れる。
@@ -72,7 +80,13 @@ export function conversationsRoutes(ctx: AppContext) {
             '続きが在る（`hiddenByLimit > 0` か `reachedStart` が偽）ときは `nextCursor` が載り、' +
             '次の呼びの `cursor` へそのまま渡すと、その続き（窓の外も含む）から読める。' +
             '`/approvals` と同じ形で、続きが無ければ `nextCursor` は無い。' +
-            '壊れた `cursor`・指す発言が見当たらない `cursor` は 400。',
+            '壊れた `cursor`・指す発言が見当たらない `cursor` は 400。' +
+            '**アーカイブ**: `archived` で絞る — `exclude`（既定。アーカイブ済みを隠す）・`only`（アーカイブ済みだけ）・' +
+            '`include`（すべて）。絞り込みは `limit` で切る前にかけるので、頁は `limit` までちゃんと埋まり、' +
+            '`hiddenByLimit`・`nextCursor` もずれない。各会話の `archived` は、いまの最新の発言が' +
+            'アーカイブした時点のものと同じときだけ true（新しい発言が来れば、人間の発言でも、クローンからの' +
+            '発言・失敗の知らせでも自動で false に戻り、既定の一覧へ戻る）。アーカイブの記録が読めないときは' +
+            'どれもアーカイブ済みでないとして扱い、`archiveStateUnreadable` に理由が載る。',
           responses: {
             200: jsonResponse('会話の一覧（新しい順）。', conversationsResponseSchema),
             400: errorResponse(
@@ -82,7 +96,7 @@ export function conversationsRoutes(ctx: AppContext) {
         }),
         queryParams(conversationsQuery),
         async (c) => {
-          const { limit, scan, cursor } = c.req.valid('query');
+          const { limit, scan, cursor, archived } = c.req.valid('query');
           let cursorPayload: ConversationCursor | undefined;
           if (cursor !== undefined) {
             const decoded = decodeConversationCursor(cursor);
@@ -94,6 +108,7 @@ export function conversationsRoutes(ctx: AppContext) {
             stores.conversationReads,
             clock().toISOString(),
           );
+          const archiveView = await loadConversationArchiveView(stores.conversationArchives);
           // 窓の組み立てを手組みし直さない: `with` を絞り忘れる余地が生まれる。クローンの道具（`conversation_read`）と同じ規則を通すので、人間には見えるがクローンには見えない、が増えない。
           let page: Awaited<ReturnType<typeof readConversationPage>>;
           try {
@@ -101,6 +116,8 @@ export function conversationsRoutes(ctx: AppContext) {
               limit,
               scan,
               readView,
+              archiveView,
+              archived,
               ...(cursorPayload === undefined ? {} : { cursor: cursorPayload }),
             });
           } catch (error) {
@@ -119,6 +136,9 @@ export function conversationsRoutes(ctx: AppContext) {
             ...(readView.unreadable === undefined
               ? {}
               : { readStateUnreadable: readView.unreadable }),
+            ...(archiveView.unreadable === undefined
+              ? {}
+              : { archiveStateUnreadable: archiveView.unreadable }),
             scanned: page.scanned,
             reachedStart: page.reachedStart,
             // 窓の中の数であって窓の外は数えていない: `reachedStart` が偽ならさらに古い会話が在りうる（その場合も `nextCursor` が載る）。
@@ -170,7 +190,9 @@ export function conversationsRoutes(ctx: AppContext) {
             '**既定（`includeSuperseded` を渡さない）では、チャットで編集され既定ビューから' +
             '畳まれた旧発言・その応答を除く。** 応答の `supersededCount` に畳まれた件数を' +
             '常に含める（0件でも含める）。`includeSuperseded=true` を渡すと畳まれた分も' +
-            '含めて返し、各発言に編集の関係（`supersedes` / `supersededBy`）が付く。',
+            '含めて返し、各発言に編集の関係（`supersedes` / `supersededBy`）が付く。' +
+            '`archived` は一覧と同じ判定（いまの最新の発言がアーカイブした時点のものと同じときだけ true）。' +
+            'アーカイブしていても読める（404 にならない）。記録が読めないときは `archiveStateUnreadable` が載る。',
           responses: {
             200: jsonResponse(
               '会話の中身。`reachedStart` が偽なら、窓の外に続きが残っている可能性がある。' +
@@ -252,10 +274,16 @@ export function conversationsRoutes(ctx: AppContext) {
             clock().toISOString(),
           );
           const readThrough = effectiveReadThrough(readView, id);
+          const archiveView = await loadConversationArchiveView(stores.conversationArchives);
           return c.json({
             conversationId: id,
             messages,
             readThrough,
+            // 最新の行は畳まれた発言も含めた末尾（一覧の `headOf` と同じ「日誌の順序の最新」）
+            archived: isConversationArchived(archiveView, id, allMessages.at(-1)?.id),
+            ...(archiveView.unreadable === undefined
+              ? {}
+              : { archiveStateUnreadable: archiveView.unreadable }),
             // 既定ビューで見えている発言で数える（`includeSuperseded` に左右されない）。
             unreadCount: countUnread(
               allMessages.filter((message) => message.supersededBy === undefined),
@@ -335,6 +363,97 @@ export function conversationsRoutes(ctx: AppContext) {
               ? {}
               : { readStateUnreadable: readView.unreadable }),
           });
+        },
+      )
+
+      // 記録するのは「その会話の最新の人間との往復の行」で、サーバが日誌から引く: クライアントから渡させると、まだ見ていない発言までアーカイブ済みにできてしまう（`/read` の `through` と同じ理由）。
+      // 書き込みの側（`POST /chat`・`task_say` など）にはフックを入れない: 新しい発言が来れば最新の行の id が変わり、判定（`isConversationArchived`）が自動で解除する。
+      .post(
+        '/conversations/:id/archive',
+        describeRoute({
+          tags: ['conversations'],
+          summary: '会話をアーカイブする（一覧から隠すだけ）',
+          description:
+            '会話を一覧（`GET /conversations`。既定の `archived=exclude`）から隠す。**中身は何も消さない**' +
+            '（削除 `DELETE /conversations/:id` とは別物。詳細・クローンの道具・日誌・未読数・蒸留は変わらない）。' +
+            'サーバがその会話の最新の人間との往復の発言を日誌から引いて記録し、会話が「アーカイブ済み」なのは' +
+            '**いまの最新の発言がその記録と同じときだけ**。アーカイブ後に新しい発言が来れば（人間の発言でも、' +
+            'クローンからの発言・失敗の知らせでも）自動で解除され、一覧へ戻る。**冪等** — 何度呼んでも同じ。' +
+            '会話が無い（削除済みを含む）ときは 404。',
+          responses: {
+            200: jsonResponse(
+              'アーカイブした（すでにアーカイブ済みでも同じ）。',
+              conversationArchiveResponseSchema,
+            ),
+            404: errorResponse(
+              'その会話は無い（削除済みを含む。`code: conversation_not_found`）。前方一致では引かない。',
+            ),
+            409: errorResponse(
+              '会話は在るが、最新の発言が読めない（形が合わない壊れた行）。記録は動かしていない。',
+            ),
+          },
+        }),
+        async (c) => {
+          const id = c.req.param('id');
+          // 最新の1件を引く: 会話の行だけをストア側で絞る（全会話の窓では他の会話が窓を食い尽くす）
+          const window = await readConversationWindowPage(stores.journal, {
+            scan: 1,
+            conversationId: id,
+          });
+          // 畳まれた発言も含めた末尾が最新: 一覧の `headOf`（窓の先頭の行）と同じ「日誌の順序の最新」
+          const latest = conversationMessages(window.entries, id, { includeSuperseded: true }).at(
+            -1,
+          );
+          if (latest === undefined) {
+            const lookup = await lookupConversation(stores.journal, id);
+            if (!lookup.found) {
+              return c.json(
+                {
+                  error: describeMissingConversation(id, lookup),
+                  code: 'conversation_not_found' as const,
+                },
+                404,
+              );
+            }
+            return c.json(
+              {
+                error: `会話 ${id} の最新の発言が読めない。**アーカイブの記録は動かしていない。**`,
+              },
+              409,
+            );
+          }
+          const record = await stores.conversationArchives.archive(id, {
+            id: latest.id,
+            at: latest.at,
+          });
+          return c.json({
+            conversationId: id,
+            archived: true as const,
+            archivedThrough: record.through,
+            archivedAt: record.archivedAt,
+          });
+        },
+      )
+
+      .delete(
+        '/conversations/:id/archive',
+        describeRoute({
+          tags: ['conversations'],
+          summary: 'アーカイブを解除する',
+          description:
+            '会話のアーカイブの記録を消し、一覧（`archived=exclude`）へ戻す。記録が無くても（アーカイブ済みでなくても・' +
+            '会話が無くても）成功する（冪等）。会話の中身は何も変わらない。',
+          responses: {
+            200: jsonResponse(
+              '解除した（もともとアーカイブ済みでなくても同じ）。',
+              conversationUnarchiveResponseSchema,
+            ),
+          },
+        }),
+        async (c) => {
+          const id = c.req.param('id');
+          await stores.conversationArchives.unarchive(id);
+          return c.json({ conversationId: id, archived: false as const });
         },
       )
 

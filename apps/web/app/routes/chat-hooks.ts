@@ -12,7 +12,9 @@ import type { useNavigate } from 'react-router';
 import {
   useConversationApprovals,
   useMarkConversationRead,
+  type useArchiveConversation,
   type useEndConversation,
+  type useUnarchiveConversation,
 } from '@alteroid/swr';
 import {
   chatDraftEpoch,
@@ -292,6 +294,76 @@ export function useEndConversationAction({
     visibleEnding,
     visibleEndFailure,
     visibleEndNotice,
+  };
+}
+
+const ARCHIVED_NOTICE =
+  'アーカイブした。会話一覧から隠した（中身はそのまま）。新しい発言が来ると一覧に戻る。';
+const UNARCHIVED_NOTICE = 'アーカイブを解除した。会話一覧に戻した。';
+
+// 会話の削除・終えるとは違い、押した会話に留まる（/chat へ移らない）: 中身は何も消えておらず、続きを話せば自然にアーカイブから外れる
+export function useArchiveConversationAction({
+  shownId,
+  archivedOnServer,
+  archiveConversation,
+  unarchiveConversation,
+}: {
+  shownId: string | undefined;
+  // 表示中の会話の詳細の archived（サーバの値）。まだ読めていなければ undefined
+  archivedOnServer: boolean | undefined;
+  archiveConversation: ReturnType<typeof useArchiveConversation>;
+  unarchiveConversation: ReturnType<typeof useUnarchiveConversation>;
+}) {
+  // 押した時点の会話 id を持ち、描画の時点の shownId と突き合わせる（interruptNotice と同じ。別の会話へ移ったら出さない）
+  const [working, setWorking] = useState<{ conversationId: string } | undefined>(undefined);
+  const [result, setResult] = useState<{ conversationId: string; archived: boolean } | undefined>(
+    undefined,
+  );
+  const [failure, setFailure] = useState<{ conversationId: string; error: unknown } | undefined>(
+    undefined,
+  );
+
+  const run = useCallback(
+    async (pressedConversationId: string, archive: boolean) => {
+      setWorking({ conversationId: pressedConversationId });
+      setFailure(undefined);
+      setResult(undefined);
+      try {
+        await (archive ? archiveConversation : unarchiveConversation)(pressedConversationId);
+        setResult({ conversationId: pressedConversationId, archived: archive });
+      } catch (caught) {
+        setFailure({ conversationId: pressedConversationId, error: caught });
+      } finally {
+        setWorking(undefined);
+      }
+    },
+    [archiveConversation, unarchiveConversation],
+  );
+  const handleArchive = useCallback((conversationId: string) => run(conversationId, true), [run]);
+  const handleUnarchive = useCallback(
+    (conversationId: string) => run(conversationId, false),
+    [run],
+  );
+
+  const visibleArchiving = working !== undefined && working.conversationId === shownId;
+  const visibleArchiveFailure =
+    failure !== undefined && failure.conversationId === shownId ? failure.error : undefined;
+  // 「アーカイブした」は、サーバの詳細がまだアーカイブ済みのときだけ出す: 新しい発言で外れた（詳細が archived: false に変わった）あとも出し続けると、ヘッダーのボタンと食い違う
+  const visibleArchiveNotice =
+    result !== undefined && result.conversationId === shownId
+      ? result.archived
+        ? archivedOnServer === false
+          ? undefined
+          : ARCHIVED_NOTICE
+        : UNARCHIVED_NOTICE
+      : undefined;
+
+  return {
+    handleArchive,
+    handleUnarchive,
+    visibleArchiving,
+    visibleArchiveFailure,
+    visibleArchiveNotice,
   };
 }
 

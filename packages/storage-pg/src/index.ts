@@ -11,6 +11,7 @@ import { PgIntegrationKeyStore } from './integration-keys.js';
 import { PgPracticeStore } from './practices.js';
 import type { Db } from './db.js';
 import { PgInboxStore } from './inbox.js';
+import { PgConversationArchiveStore } from './conversation-archives.js';
 import { PgConversationReadStore } from './conversation-reads.js';
 import { PgJobStore } from './jobs.js';
 import { PgJournalStore } from './journal.js';
@@ -50,6 +51,7 @@ export { PgIntegrationKeyStore } from './integration-keys.js';
 export { PgPracticeStore } from './practices.js';
 export { PgInboxStore } from './inbox.js';
 export { PgConversationReadStore } from './conversation-reads.js';
+export { PgConversationArchiveStore } from './conversation-archives.js';
 export { PgJobStore } from './jobs.js';
 export { PgJournalStore } from './journal.js';
 export {
@@ -206,6 +208,7 @@ export function createPgStoresFromDb(
     mcpServers: new PgMcpServerStore(db),
     plugins: extendLongQueries(new PgPluginStore(db), LONG_QUERY_METHODS.plugins),
     conversationReads: new PgConversationReadStore(db),
+    conversationArchives: new PgConversationArchiveStore(db),
     codexAuth: new PgCodexChatgptAuthStore(db),
     tokens: new PgTokenPoolStore(db),
     usage: new PgUsageStore(db),

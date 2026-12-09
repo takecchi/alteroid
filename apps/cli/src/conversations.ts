@@ -39,7 +39,7 @@ export type ConversationSummary = Pick<
   LogicConversationSummary,
   'conversationId' | 'startedAt' | 'updatedAt' | 'messages' | 'preview'
 > &
-  Partial<Pick<LogicConversationSummary, 'unreadCount'>>;
+  Partial<Pick<LogicConversationSummary, 'unreadCount' | 'archived'>>;
 
 export type ConversationMessage = Omit<LogicConversationMessage, 'attachments'> & {
   attachments?: Pick<MessageAttachment, 'id' | 'name' | 'mediaType' | 'size'>[];
@@ -49,6 +49,8 @@ interface ConversationsListOptions {
   limit?: string;
   scan?: string;
   cursor?: string;
+  /** アーカイブ済みの会話だけを出す。既定（偽）はアーカイブ済みを隠す（デーモンの既定 `archived=exclude` に乗る）。 */
+  archived?: boolean;
 }
 
 export async function conversationsListCommand(
@@ -64,6 +66,8 @@ export async function conversationsListCommand(
       ...(options.limit === undefined ? {} : { limit: options.limit }),
       ...(options.scan === undefined ? {} : { scan: options.scan }),
       ...(options.cursor === undefined ? {} : { cursor: options.cursor }),
+      // 指さなければデーモンの既定（アーカイブ済みを隠す）に乗る
+      ...(options.archived === true ? { archived: 'only' as const } : {}),
     },
   });
   if (!response.ok) {
@@ -78,7 +82,9 @@ export async function conversationsListCommand(
   const page = await response.json();
   // `renderConversationsList` は改行で終わらずに返す（`mutate-selftest.mjs` が固定している）ので、ここで足す。
   const unreadLine = await fetchUnreadTotalLine(client);
-  stdout.write(`${unreadLine}\n${renderConversationsList(page, CONVERSATIONS_LIST_HINTS, now)}\n`);
+  const hints =
+    options.archived === true ? ARCHIVED_CONVERSATIONS_LIST_HINTS : CONVERSATIONS_LIST_HINTS;
+  stdout.write(`${unreadLine}\n${renderConversationsList(page, hints, now)}\n`);
 }
 
 /**
@@ -113,6 +119,8 @@ export interface ConversationsListHints {
   limit: string;
   next: (cursor: string) => string;
   show: string;
+  /** 会話が0件のときの文。省けば「会話はまだありません。」 */
+  empty?: string;
 }
 
 const CONVERSATIONS_LIST_HINTS: ConversationsListHints = {
@@ -120,6 +128,13 @@ const CONVERSATIONS_LIST_HINTS: ConversationsListHints = {
   limit: '--limit',
   next: (cursor) => `alteroid conversations list --cursor ${cursor}`,
   show: 'alteroid conversations show <id>',
+};
+
+// `--archived` を引き継ぐ: 続きの案内が `--archived` を落とすと、次の頁は既定（アーカイブ済みを隠す）の一覧になり、別の一覧の続きを読むことになる
+const ARCHIVED_CONVERSATIONS_LIST_HINTS: ConversationsListHints = {
+  ...CONVERSATIONS_LIST_HINTS,
+  next: (cursor) => `alteroid conversations list --archived --cursor ${cursor}`,
+  empty: 'アーカイブ済みの会話はありません。',
 };
 
 /**
@@ -133,7 +148,7 @@ export function renderConversationsList(
 ): string {
   const lines: string[] = [];
   if (conversations.length === 0) {
-    lines.push('会話はまだありません。');
+    lines.push(hints.empty ?? '会話はまだありません。');
   } else {
     conversations.forEach((conversation, index) => {
       lines.push(
@@ -141,7 +156,8 @@ export function renderConversationsList(
           `  作成: ${conversation.startedAt}（${formatElapsedAgo(conversation.startedAt, now)}）` +
           `  更新: ${conversation.updatedAt}（${formatElapsedAgo(conversation.updatedAt, now)}）` +
           `  (${conversation.messages}件)` +
-          unreadMark(conversation.unreadCount),
+          unreadMark(conversation.unreadCount) +
+          archivedMark(conversation.archived),
       );
       lines.push(`      ${redactBody(conversation.preview)}`);
     });
@@ -179,6 +195,10 @@ export function unreadMark(unreadCount: number | undefined): string {
   return unreadCount !== undefined && unreadCount > 0 ? `  未読 ${unreadCount}` : '';
 }
 
+export function archivedMark(archived: boolean | undefined): string {
+  return archived === true ? '  [アーカイブ済み]' : '';
+}
+
 interface ConversationsShowOptions {
   scan?: string;
   includeSuperseded?: boolean;
@@ -210,10 +230,10 @@ export async function conversationsShowCommand(
       ),
     );
   }
-  const { messages, scanned, reachedStart, supersededCount } = await response.json();
+  const { messages, scanned, reachedStart, supersededCount, archived } = await response.json();
   const approvals = await fetchConversationApprovals(client, id);
   stdout.write(
-    `${renderConversationDetail(id, messages, scanned, reachedStart, supersededCount, approvals)}\n`,
+    `${renderConversationDetail(id, messages, scanned, reachedStart, supersededCount, approvals, archived)}\n`,
   );
 }
 
@@ -228,8 +248,9 @@ export function renderConversationDetail(
   reachedStart: boolean,
   supersededCount: number,
   approvals?: ConversationApprovalsRead,
+  archived?: boolean,
 ): string {
-  const lines: string[] = [`── 会話 ${id} ──`];
+  const lines: string[] = [`── 会話 ${id} ──${archivedMark(archived)}`];
   const timeline = interleaveApprovals(messages, approvals?.approvals ?? []);
   if (timeline.length === 0) {
     lines.push(
@@ -331,6 +352,51 @@ export async function conversationsReadCommand(id: string): Promise<void> {
       ? `既読にしました: ${id}\n`
       : `既読にしました: ${id}（まだ未読が ${unreadCount} 件あります）\n`,
   );
+}
+
+/** 一覧から隠すだけ。中身は消えないので、削除と違って確認は取らない。 */
+export async function conversationsArchiveCommand(id: string): Promise<void> {
+  const conn = await connect('write');
+  if (conn === null) return;
+  const { client, target } = conn;
+  const response = await client.conversations[':id'].archive.$post({ param: { id } });
+  if (response.status === 404) {
+    const reason = await errorReason(response);
+    throw new Error(reason ?? `そんな会話はありません: ${id}`);
+  }
+  if (!response.ok) {
+    throw new Error(
+      await describeFailedResponse(
+        `アーカイブできませんでした（HTTP ${String(response.status)}）`,
+        response,
+        target,
+      ),
+    );
+  }
+  const result = await response.json();
+  stdout.write(
+    `アーカイブしました: ${result.conversationId}（一覧から隠しただけで、中身は消えていません。` +
+      '新しい発言が来ると一覧へ戻ります。アーカイブ済みを見るには alteroid conversations list --archived）\n',
+  );
+}
+
+/** 記録が無くても成功する（アーカイブ済みでなかったと言うだけ）。 */
+export async function conversationsUnarchiveCommand(id: string): Promise<void> {
+  const conn = await connect('write');
+  if (conn === null) return;
+  const { client, target } = conn;
+  const response = await client.conversations[':id'].archive.$delete({ param: { id } });
+  if (!response.ok) {
+    throw new Error(
+      await describeFailedResponse(
+        `アーカイブを解除できませんでした（HTTP ${String(response.status)}）`,
+        response,
+        target,
+      ),
+    );
+  }
+  const result = await response.json();
+  stdout.write(`アーカイブを解除しました: ${result.conversationId}\n`);
 }
 
 const DELETE_WARNING = 'この会話の発言は、どの画面・クローンからも読めなくなる。元に戻せない。';

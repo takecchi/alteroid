@@ -5,6 +5,13 @@
  * ここ1か所だけが持つ。口ごとに手で組み立てると、片方だけ規則を直し忘れる余地ができる。
  */
 
+import {
+  EMPTY_ARCHIVE_VIEW,
+  isConversationArchived,
+  matchesArchiveFilter,
+  type ConversationArchiveFilter,
+  type ConversationArchiveView,
+} from './conversation-archive.js';
 import type { ConversationReadView } from './conversation-read.js';
 import { reasonOf } from './dropped-record.js';
 import { clipWithEllipsis, countCodePoints } from './excerpt.js';
@@ -459,7 +466,11 @@ export class InvalidConversationCursorError extends Error {
  * 日誌の順序が割るので、飛ばさず重複しない。
  */
 export interface ConversationPage {
-  conversations: ConversationSummary[];
+  /**
+   * `archived` は `archiveView` を渡したときだけ意味を持つ（渡さなければ常に `false`。クローンの道具は渡さない）。
+   * 欄を `ConversationSummary` へ足さない: `collectConversations`（頁を持たない口）の返り値まで「判定した」ように見える。
+   */
+  conversations: (ConversationSummary & { archived: boolean })[];
   /** この頁で読んだ人間との発言の数（継続点があれば、その先から数える）。 */
   scanned: number;
   reachedStart: boolean;
@@ -489,6 +500,11 @@ async function conversationIdsNewerThan(
 /**
  * 窓は頁ごとに読み直すので、会話の `messages` / `startedAt` / `preview` はその窓の中で数えた値。
  * 継続点が指す発言が日誌に実在しない・人間との往復でないときは `InvalidConversationCursorError`。
+ *
+ * アーカイブの絞り込み（`archived`）は `limit` で切る前にここでかける: 後で絞ると頁が `limit` 未満にやせ、
+ * `hiddenByLimit` と `nextCursor` もずれる。既定（`archived` を渡さない）は絞らない（クローンの道具はこの既定のまま）。
+ * 判定に使う「会話の最新の行」は、頁に載る会話では会話全体の最新の行になる（継続点より新しい行を持つ会話は
+ * `exclude` で外れるため）。ただし `until` を渡すとその後の行が窓から外れるので、`until` と `archiveView` は併用しない。
  */
 export async function readConversationPage(
   journal: Pick<
@@ -505,11 +521,15 @@ export async function readConversationPage(
     scan: number;
     cursor?: ConversationCursor;
     readView?: ConversationReadView;
+    archiveView?: ConversationArchiveView;
+    archived?: ConversationArchiveFilter;
     since?: string;
     until?: string;
   },
 ): Promise<ConversationPage> {
   const { limit, scan, cursor, readView, since, until } = options;
+  const archiveView = options.archiveView ?? EMPTY_ARCHIVE_VIEW;
+  const archiveFilter = options.archived ?? 'include';
   let exclude: ReadonlySet<string> = new Set();
   if (cursor !== undefined) {
     let anchor: JournalEntry | null;
@@ -570,10 +590,20 @@ export async function readConversationPage(
             withdrawable[0]!.at,
           ),
         );
-  const all = collectConversationParts(fresh, readView ?? EMPTY_VIEW, withdrawn);
+  const archivedById = new Map<string, boolean>();
+  const all = collectConversationParts(fresh, readView ?? EMPTY_VIEW, withdrawn).filter((parts) => {
+    const id = parts.summary.conversationId;
+    const archived = isConversationArchived(archiveView, id, headOf.get(id)?.id);
+    archivedById.set(id, archived);
+    return matchesArchiveFilter(archived, archiveFilter);
+  });
   const shown = all.slice(0, limit);
   // 題は一覧に載る会話のぶんだけ作る: 細い窓では題の本文を別に引くので、載らない会話の分まで引かない
-  const conversations = await withPreviews(journal, shown, window.fullText);
+  const summaries = await withPreviews(journal, shown, window.fullText);
+  const conversations = summaries.map((summary) => ({
+    ...summary,
+    archived: archivedById.get(summary.conversationId) ?? false,
+  }));
   const hiddenByLimit = all.length - conversations.length;
   // 終端は件数から推さない: 読めない行を捨てて短くなった窓を「先頭に届いた」と誤るため
   const reached = window.reachedStart;

@@ -23,6 +23,29 @@ export const Default: Story = {
   },
 };
 
+export const Archive: Story = {
+  args: {
+    conversationId: 'conv_01J8ZK4Q3M7R2D9XW5T6YB0HNE',
+    subtitle: '10/04 21:30 に開始 · 発言 8 件',
+    onInterrupt: () => undefined,
+    onEnd: () => undefined,
+    onArchive: () => undefined,
+    onDelete: () => undefined,
+  },
+};
+
+export const Unarchive: Story = {
+  args: {
+    conversationId: 'conv_01J8ZK4Q3M7R2D9XW5T6YB0HNE',
+    subtitle: '10/04 21:30 に開始 · 発言 8 件',
+    archived: true,
+    onInterrupt: () => undefined,
+    onEnd: () => undefined,
+    onUnarchive: () => undefined,
+    onDelete: () => undefined,
+  },
+};
+
 export const NewConversation: Story = { args: { conversationId: undefined } };
 
 export const MobileWithNotice: Story = {

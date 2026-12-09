@@ -19,6 +19,7 @@ const EXISTING: ConversationSummary = {
   preview: '前回の続き',
   unreadCount: 0,
   readThrough: null,
+  archived: false,
 };
 
 const OTHER: ConversationSummary = {
@@ -29,6 +30,7 @@ const OTHER: ConversationSummary = {
   preview: '別の会話',
   unreadCount: 0,
   readThrough: null,
+  archived: false,
 };
 
 function row(conversation: ConversationSummary): string {

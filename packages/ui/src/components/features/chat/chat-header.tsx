@@ -1,4 +1,11 @@
-import { CircleCheck, OctagonPause, PanelLeft, Trash2 } from 'lucide-react';
+import {
+  Archive,
+  ArchiveRestore,
+  CircleCheck,
+  OctagonPause,
+  PanelLeft,
+  Trash2,
+} from 'lucide-react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 
@@ -17,6 +24,10 @@ export function ChatHeader({
   ending = false,
   onDelete,
   deleting = false,
+  archived = false,
+  onArchive,
+  onUnarchive,
+  archiving = false,
   notice,
 }: {
   conversationId: string | undefined;
@@ -28,6 +39,11 @@ export function ChatHeader({
   ending?: boolean;
   onDelete?: () => void;
   deleting?: boolean;
+  archived?: boolean;
+  onArchive?: () => void;
+  onUnarchive?: () => void;
+  // 解除中も同じ loading にする
+  archiving?: boolean;
   notice?: ReactNode;
 }) {
   const [confirmingEnd, setConfirmingEnd] = useState(false);
@@ -36,6 +52,7 @@ export function ChatHeader({
     'pl-[calc(1rem+var(--safe-left))] pr-[calc(1rem+var(--safe-right))] md:pl-[calc(1.5rem+var(--safe-left))] md:pr-[calc(1.5rem+var(--safe-right))]';
   // 狭い画面ではボタンを文字にしない: 見出しの列が押し潰され、説明が数文字ごとに折り返されてヘッダーが縦に伸びるため
   const iconOnNarrow = 'max-md:w-11 max-md:px-0';
+  const archiveAction = archived ? onUnarchive : onArchive;
   return (
     <>
       <header
@@ -69,7 +86,10 @@ export function ChatHeader({
           </p>
         </div>
         {conversationId !== undefined &&
-          (onInterrupt !== undefined || onEnd !== undefined || onDelete !== undefined) && (
+          (onInterrupt !== undefined ||
+            onEnd !== undefined ||
+            archiveAction !== undefined ||
+            onDelete !== undefined) && (
             <div className="flex shrink-0 items-center gap-1 md:gap-3">
               {onInterrupt !== undefined && (
                 // `sending` では出し分けない: 走っているターンはこの画面が起こしたものとは限らないため
@@ -98,6 +118,31 @@ export function ChatHeader({
                 >
                   <CircleCheck className="size-3.5" aria-hidden />
                   <span className="hidden md:inline">会話を終える</span>
+                </Button>
+              )}
+              {archiveAction !== undefined && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={archiveAction}
+                  data-chat-archive
+                  loading={archiving}
+                  title={
+                    archived
+                      ? '一覧に戻す'
+                      : '一覧から隠す。中身は消えず、クローンからも今までどおり読める。新しい発言が来ると一覧に戻る'
+                  }
+                  aria-label={archived ? 'アーカイブを解除' : 'アーカイブ'}
+                  className={iconOnNarrow}
+                >
+                  {archived ? (
+                    <ArchiveRestore className="size-3.5" aria-hidden />
+                  ) : (
+                    <Archive className="size-3.5" aria-hidden />
+                  )}
+                  <span className="hidden md:inline">
+                    {archived ? 'アーカイブを解除' : 'アーカイブ'}
+                  </span>
                 </Button>
               )}
               {onDelete !== undefined && (

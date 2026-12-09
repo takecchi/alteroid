@@ -13,6 +13,7 @@ import {
   verifyAuthVerifiedEmailContract,
   verifyAuthLogoutRaceContract,
   verifyAuthWriteValidationContract,
+  verifyConversationArchiveStoreContract,
   verifyConversationReadStoreContract,
   verifyMcpServerStoreContract,
   verifyMcpServersIfMatchContract,
@@ -2075,5 +2076,49 @@ describe('FsConversationReadStore', () => {
       state: 'ok',
       positions: { c1: { readThrough: '2026-10-01T00:00:01.000Z' } },
     });
+  });
+});
+
+describe('FsConversationArchiveStore', () => {
+  const through = { id: 'row-1', at: '2026-10-01T00:00:01.000Z' };
+
+  it('器の契約（3実装で同じことを測る）', async () => {
+    await verifyConversationArchiveStoreContract(stores.conversationArchives);
+  });
+
+  it('器を作り直しても記録が残る', async () => {
+    await stores.conversationArchives.archive('c1', through);
+    const reopened = createFsStores(root);
+    expect(await reopened.conversationArchives.read()).toMatchObject({
+      state: 'ok',
+      records: { c1: { through } },
+    });
+  });
+
+  it('壊れたファイルは「無い」ではなく「読めない」。解除では書き換えず、アーカイブすれば書き直す', async () => {
+    await mkdir(join(root, 'jobs'), { recursive: true });
+    await writeFile(join(root, 'jobs', 'conversation-archives.json'), '{ not json', 'utf8');
+    expect((await stores.conversationArchives.read()).state).toBe('unreadable');
+    await stores.conversationArchives.unarchive('c1');
+    expect(await readFile(join(root, 'jobs', 'conversation-archives.json'), 'utf8')).toBe(
+      '{ not json',
+    );
+
+    await stores.conversationArchives.archive('c1', through);
+    expect(await stores.conversationArchives.read()).toMatchObject({
+      state: 'ok',
+      records: { c1: { through } },
+    });
+  });
+
+  it('形の合わないファイルも「読めない」（不正な欄を理由に出す）', async () => {
+    await mkdir(join(root, 'jobs'), { recursive: true });
+    await writeFile(
+      join(root, 'jobs', 'conversation-archives.json'),
+      JSON.stringify({ conversations: { c1: { through: { id: '' } } } }),
+      'utf8',
+    );
+    const read = await stores.conversationArchives.read();
+    expect(read.state).toBe('unreadable');
   });
 });

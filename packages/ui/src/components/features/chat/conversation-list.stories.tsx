@@ -17,17 +17,27 @@ type Story = StoryObj<typeof meta>;
 function Demo({
   empty = false,
   items = SAMPLE_CONVERSATIONS,
+  archivedShowing,
 }: {
   empty?: boolean;
   items?: typeof SAMPLE_CONVERSATIONS;
+  // 渡すと「アーカイブ済み」のトグルを出す（値は初期状態）
+  archivedShowing?: boolean;
 }) {
   const [active, setActive] = useState<string | undefined>('conv_a');
+  const [showing, setShowing] = useState(archivedShowing ?? false);
   return (
     <div className="flex h-[480px]">
       <ConversationList
         items={empty ? [] : items}
         activeId={active}
         notes={empty ? [] : ['人間との往復 40 件を走査']}
+        {...(archivedShowing === undefined
+          ? {}
+          : {
+              archivedView: { showing, onToggle: () => setShowing((value) => !value) },
+              onUnarchiveItem: () => undefined,
+            })}
         renderLink={(target, slot) => (
           <a
             href="#"
@@ -66,6 +76,18 @@ export const WindowNotReachedStart: Story = {
   ),
 };
 export const Empty: Story = { args, render: () => <Demo empty /> };
+export const WithArchivedToggle: Story = {
+  args,
+  render: () => <Demo archivedShowing={false} />,
+};
+export const ShowingArchived: Story = {
+  args,
+  render: () => <Demo archivedShowing />,
+};
+export const ArchivedEmpty: Story = {
+  args,
+  render: () => <Demo archivedShowing empty />,
+};
 export const Unavailable: Story = {
   args: {
     ...args,

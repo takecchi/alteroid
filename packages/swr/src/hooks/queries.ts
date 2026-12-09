@@ -37,6 +37,8 @@ interface AttachmentsQuery {
   q?: string;
 }
 
+export type ConversationArchivedMode = 'exclude' | 'only';
+
 export function isKeyOfType(key: unknown, type: string): boolean {
   return typeof key === 'object' && key !== null && (key as { type?: unknown }).type === type;
 }
@@ -121,7 +123,11 @@ export const KEY = {
   practiceVersions: (slug: string) => ({ type: 'practiceVersions', slug }) as const,
   practiceVersion: (slug: string, version: number) =>
     ({ type: 'practiceVersion', slug, version }) as const,
-  conversations: (limit: number, pages = 1) => ({ type: 'conversations', limit, pages }) as const,
+  // `archived` は `only` のときだけキーに載せる: 既定（`exclude`）のキーを今までと同じ形に保ち、既存の束での無効化・更新がそのまま効く
+  conversations: (limit: number, pages = 1, archived?: ConversationArchivedMode) =>
+    archived === 'only'
+      ? ({ type: 'conversations', limit, pages, archived } as const)
+      : ({ type: 'conversations', limit, pages } as const),
   // `includeSuperseded` をキーに含める: `chat.tsx` と `approvals.tsx` が同じ会話 id を別の形で読み、キーが同じだと後勝ちで上書きされるため
   conversation: (id: string, includeSuperseded = false) =>
     ({ type: 'conversation', id, includeSuperseded }) as const,
@@ -480,15 +486,21 @@ export function usePracticeVersion(slug: string, version: number | undefined) {
 // 取り直すたびに先頭から辿り直す: 保存した継続点を使い回すと、先頭に入った新しい会話の分だけ押し出された会話がどの頁にも出なくなる
 // 頁の欠けた一覧を成功のように返さない: どれかの取得に失敗したら一覧全体を失敗にする
 // `scanned` を頁ごとの値の合計にしない: 次の頁の窓は前の頁の窓の途中（最後に出した会話の発言）から始まるので、足すと重なりを二重に数える。`scanned`・`reachedStart` は最後（いちばん古い）の窓の値のまま返し、何頁ぶんかを `pagesRead` で添える
+// `archived`: `exclude`（既定。アーカイブ済みを隠す）か `only`（アーカイブ済みだけ）。`include` は取れない: 画面が2つの一覧を混ぜると、アーカイブ済みの会話が戻ったかどうかを呼び手が見分けられなくなる
 export function useConversations(
   limit = 30,
-  options: { keepPreviousData?: boolean; pages?: number } = {},
+  options: {
+    keepPreviousData?: boolean;
+    pages?: number;
+    archived?: ConversationArchivedMode;
+  } = {},
 ) {
   const api = useApi();
   const pages = Math.max(1, options.pages ?? 1);
+  const archived = options.archived === 'only' ? 'only' : undefined;
   return useSWR(
-    KEY.conversations(limit, pages),
-    async ({ limit }) => {
+    KEY.conversations(limit, pages, archived),
+    async ({ limit }: { limit: number }) => {
       const seen = new Set<string>();
       const conversations: ConversationSummary[] = [];
       let windowsComplete = true;
@@ -499,7 +511,13 @@ export function useConversations(
       for (let index = 0; index < pages; index += 1) {
         const page: ConversationsResponse = await api.api
           .GET('/conversations', {
-            params: { query: { limit, ...(cursor === undefined ? {} : { cursor }) } },
+            params: {
+              query: {
+                limit,
+                ...(archived === undefined ? {} : { archived }),
+                ...(cursor === undefined ? {} : { cursor }),
+              },
+            },
           })
           .then(unwrap);
         first ??= page;
@@ -514,7 +532,7 @@ export function useConversations(
         cursor = page.nextCursor;
         if (cursor === undefined) break;
       }
-      const { readStateUnreadable } = first as ConversationsResponse;
+      const { readStateUnreadable, archiveStateUnreadable } = first as ConversationsResponse;
       const tail = last as ConversationsResponse;
       return {
         ...tail,
@@ -522,6 +540,7 @@ export function useConversations(
         windowsComplete,
         pagesRead,
         ...(readStateUnreadable === undefined ? {} : { readStateUnreadable }),
+        ...(archiveStateUnreadable === undefined ? {} : { archiveStateUnreadable }),
       };
     },
     // 重複排除（SWR の既定 2 秒）を切る: 失敗した直後にもう一度押したとき、取り直しを飲ませないため

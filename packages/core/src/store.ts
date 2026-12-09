@@ -4,6 +4,11 @@ import type { ArchiveContinuity, ArchiveWriteOptions } from './archive-continuit
 import type { AttachmentStore } from './attachment.js';
 import { sha256Hex, type AuthStore } from './auth.js';
 import type { CodexChatgptAuthStore } from './codex-chatgpt-auth.js';
+import type {
+  ConversationArchiveRead,
+  ConversationArchiveRecord,
+  ConversationArchiveThrough,
+} from './conversation-archive.js';
 import type { EventReceiptStore } from './event-receipt.js';
 import type { IntegrationKeyStore } from './integration-key.js';
 import type {
@@ -678,6 +683,28 @@ export interface ConversationReadStore {
   mergeOutboundIndex(update: ConversationOutboundIndex): Promise<void>;
   /** 索引だけを空にする（`POST /reset` が日誌を消すとき、消えた会話を未読に数え続けないため）。 */
   clearOutboundIndex(): Promise<void>;
+}
+
+/**
+ * 会話のアーカイブの記録（`conversation-archive.ts`）。全員で1組。会話の一覧から隠すだけで、日誌の行は1つも書き換えない。
+ *
+ * 記録は会話ごとに1行（アーカイブした時点の最新の人間との往復の行）。会話が「アーカイブ済み」かは記録だけでは決まらず、
+ * いまの最新の行と突き合わせて決める（`isConversationArchived`）。
+ * `clear()` を持たない: `POST /reset` や会話の削除の後に残った記録は、行の id が一致しないので何も隠さない。
+ */
+export interface ConversationArchiveStore {
+  /** すべての記録。読めなければ `unreadable`（「無い」と混ぜない）。 */
+  read(): Promise<ConversationArchiveRead>;
+  /**
+   * 会話 `conversationId` の記録を `through` で置き換える（upsert。同じ内容で2度呼んでも同じ）。
+   * 記録が読めない状態なら、この会話の記録で書き直す。`conversationId` は鍵なので、NUL があれば `NulNotAllowedError`。
+   */
+  archive(
+    conversationId: string,
+    through: ConversationArchiveThrough,
+  ): Promise<ConversationArchiveRecord>;
+  /** 会話の記録を消す。記録が無くても（NUL を含む鍵でも）成功する。記録が読めないときは何も書き換えない（どれも既にアーカイブ済みではない）。 */
+  unarchive(conversationId: string): Promise<void>;
 }
 
 /**
@@ -2209,6 +2236,12 @@ export interface Stores {
    * **省略可能にしないこと**（`mcpServers` と同じ理由）。ここが任意だと、片方の器でだけ既読がデーモンの作り直しで消えるという能力差が生まれる。
    */
   conversationReads: ConversationReadStore;
+  /**
+   * 会話のアーカイブ（一覧から隠すだけ）の記録（全員で1組）。
+   *
+   * **省略可能にしないこと**（`conversationReads` と同じ理由）。ここが任意だと、片方の器でだけアーカイブがデーモンの作り直しで消えるという能力差が生まれる。
+   */
+  conversationArchives: ConversationArchiveStore;
   /**
    * 認証トークンのプール。
    *

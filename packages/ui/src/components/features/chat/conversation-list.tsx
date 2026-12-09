@@ -1,4 +1,4 @@
-import { BellDot, Plus } from 'lucide-react';
+import { Archive, ArchiveRestore, BellDot, Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { useDisplayText } from '@/lib/display-text';
@@ -41,6 +41,9 @@ export function ConversationList({
   newConversationTabStop = false,
   more,
   onRetry,
+  archivedView,
+  onUnarchiveItem,
+  unarchivingId,
 }: {
   items: readonly ConversationListItem[] | undefined;
   activeId: string | undefined;
@@ -53,8 +56,14 @@ export function ConversationList({
   newConversationTabStop?: boolean;
   more?: ConversationListMore;
   onRetry?: () => void;
+  archivedView?: { showing: boolean; onToggle: () => void };
+  onUnarchiveItem?: (id: string) => void;
+  unarchivingId?: string;
 }) {
   const display = useDisplayText();
+  const showingArchived = archivedView?.showing === true;
+  const heading = showingArchived ? 'アーカイブ済み' : '会話';
+  const withRestore = showingArchived && onUnarchiveItem !== undefined;
   return (
     <aside
       className={cn(
@@ -69,7 +78,7 @@ export function ConversationList({
           inDrawer && 'pr-14',
         )}
       >
-        <span className="text-sm font-semibold">会話</span>
+        <span className="text-sm font-semibold">{heading}</span>
         {renderLink(
           { id: undefined, label: '新しい会話' },
           {
@@ -101,16 +110,20 @@ export function ConversationList({
         {loading ? (
           <Spinner />
         ) : unavailable ? null : items === undefined || items.length === 0 ? (
-          <Empty>まだ会話がない。</Empty>
+          <Empty>{showingArchived ? 'アーカイブ済みの会話はない。' : 'まだ会話がない。'}</Empty>
         ) : (
-          <ul aria-label="会話">
+          <ul aria-label={heading}>
             {items.map((item) => (
-              <li key={item.id}>
+              <li
+                key={item.id}
+                className={cn(withRestore && 'flex items-stretch border-b border-border')}
+              >
                 {renderLink(
                   { id: item.id },
                   {
                     className: cn(
-                      'block border-b border-border px-3 py-2 transition-colors hover:bg-muted',
+                      'block px-3 py-2 transition-colors hover:bg-muted',
+                      withRestore ? 'min-w-0 flex-1' : 'border-b border-border',
                       item.id === activeId && 'lumen-edge bg-accent text-accent-foreground',
                     ),
                     children: (
@@ -135,6 +148,21 @@ export function ConversationList({
                     ),
                   },
                 )}
+                {/* リンクの外に置く: 操作要素をリンクの中へ入れ子にしないため */}
+                {withRestore && (
+                  <div className="flex shrink-0 items-center px-1">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label="アーカイブを解除"
+                      title="一覧に戻す"
+                      loading={unarchivingId === item.id}
+                      onClick={() => onUnarchiveItem(item.id)}
+                    >
+                      <ArchiveRestore className="size-3.5" aria-hidden />
+                    </Button>
+                  </div>
+                )}
               </li>
             ))}
           </ul>
@@ -158,6 +186,20 @@ export function ConversationList({
               onClick={more.onClick}
             >
               {more.loading === true ? '読み込み中…' : 'もっと見る'}
+            </Button>
+          </div>
+        )}
+        {archivedView !== undefined && (
+          <div className="px-3 py-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              className="w-full"
+              aria-pressed={archivedView.showing}
+              onClick={archivedView.onToggle}
+            >
+              <Archive className="size-3.5" aria-hidden />
+              {archivedView.showing ? 'アーカイブ済みを隠す' : 'アーカイブ済みを表示'}
             </Button>
           </div>
         )}

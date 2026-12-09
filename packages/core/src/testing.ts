@@ -35,6 +35,7 @@ import {
   type JournalTombstones,
 } from './journal-query.js';
 import { compareIsoInstant, earliestIsoInstant } from './iso-instant.js';
+import type { ConversationArchiveRecord } from './conversation-archive.js';
 import type { ConversationReadPosition } from './conversation-read.js';
 import type { CodexChatgptAuthRecord, CodexChatgptAuthStore } from './codex-chatgpt-auth.js';
 import type {
@@ -124,6 +125,7 @@ import type {
   JobStore,
   McpServerStore,
   PluginStore,
+  ConversationArchiveStore,
   ConversationReadStore,
   PendingInboxEvent,
   JournalQuery,
@@ -1383,6 +1385,30 @@ export function createMemoryStores(): Stores {
     },
   };
 
+  const conversationArchiveRecords = new Map<string, ConversationArchiveRecord>();
+  const conversationArchives: ConversationArchiveStore = {
+    async read() {
+      return {
+        state: 'ok',
+        records: Object.fromEntries(
+          [...conversationArchiveRecords].map(([id, record]) => [
+            id,
+            { ...record, through: { ...record.through } },
+          ]),
+        ),
+      };
+    },
+    async archive(conversationId, through) {
+      assertNoNul('conversation.id', conversationId);
+      const record = { through: { ...through }, archivedAt: new Date().toISOString() };
+      conversationArchiveRecords.set(conversationId, record);
+      return { ...record, through: { ...record.through } };
+    },
+    async unarchive(conversationId) {
+      conversationArchiveRecords.delete(conversationId);
+    },
+  };
+
   const mcpServers: McpServerStore = {
     async read() {
       return storedMcpServers === null
@@ -1773,6 +1799,7 @@ export function createMemoryStores(): Stores {
     mcpServers,
     plugins,
     conversationReads,
+    conversationArchives,
     codexAuth,
     tokens,
     usage,

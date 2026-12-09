@@ -3038,7 +3038,7 @@
         "operationId": "getConversations",
         "tags": ["conversations"],
         "summary": "会話の一覧",
-        "description": "`POST /chat` の SSE は流すだけで読み直す口が無かった。器（端末・タブ・アプリ）を替えても続きから話せるための一覧。日誌から組み立てるので新しい状態は持たない。新しい順。`scanned` は人間との往復を何件遡ったか（マネージャーとの往復・内部ターンは数えない。issue #418）、`reachedStart` はその窓が日誌の先頭に届いたかで、遡り切れていないことが分かる（黙って打ち切らない）。`hiddenByLimit` は、その窓の**中で** `limit` に収まらず落とした会話の数（窓の外は数えていない）。続きが在る（`hiddenByLimit > 0` か `reachedStart` が偽）ときは `nextCursor` が載り、次の呼びの `cursor` へそのまま渡すと、その続き（窓の外も含む）から読める。`/approvals` と同じ形で、続きが無ければ `nextCursor` は無い。壊れた `cursor`・指す発言が見当たらない `cursor` は 400。",
+        "description": "`POST /chat` の SSE は流すだけで読み直す口が無かった。器（端末・タブ・アプリ）を替えても続きから話せるための一覧。日誌から組み立てるので新しい状態は持たない。新しい順。`scanned` は人間との往復を何件遡ったか（マネージャーとの往復・内部ターンは数えない。issue #418）、`reachedStart` はその窓が日誌の先頭に届いたかで、遡り切れていないことが分かる（黙って打ち切らない）。`hiddenByLimit` は、その窓の**中で** `limit` に収まらず落とした会話の数（窓の外は数えていない）。続きが在る（`hiddenByLimit > 0` か `reachedStart` が偽）ときは `nextCursor` が載り、次の呼びの `cursor` へそのまま渡すと、その続き（窓の外も含む）から読める。`/approvals` と同じ形で、続きが無ければ `nextCursor` は無い。壊れた `cursor`・指す発言が見当たらない `cursor` は 400。**アーカイブ**: `archived` で絞る — `exclude`（既定。アーカイブ済みを隠す）・`only`（アーカイブ済みだけ）・`include`（すべて）。絞り込みは `limit` で切る前にかけるので、頁は `limit` までちゃんと埋まり、`hiddenByLimit`・`nextCursor` もずれない。各会話の `archived` は、いまの最新の発言がアーカイブした時点のものと同じときだけ true（新しい発言が来れば、人間の発言でも、クローンからの発言・失敗の知らせでも自動で false に戻り、既定の一覧へ戻る）。アーカイブの記録が読めないときはどれもアーカイブ済みでないとして扱い、`archiveStateUnreadable` に理由が載る。",
         "responses": {
           "200": {
             "description": "会話の一覧（新しい順）。",
@@ -3085,6 +3085,9 @@
                                 "type": "null"
                               }
                             ]
+                          },
+                          "archived": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -3094,7 +3097,8 @@
                           "messages",
                           "preview",
                           "unreadCount",
-                          "readThrough"
+                          "readThrough",
+                          "archived"
                         ],
                         "additionalProperties": false
                       }
@@ -3116,6 +3120,9 @@
                       "type": "string"
                     },
                     "readStateUnreadable": {
+                      "type": "string"
+                    },
+                    "archiveStateUnreadable": {
                       "type": "string"
                     }
                   },
@@ -3170,6 +3177,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "archived",
+            "schema": {
+              "default": "exclude",
+              "type": "string",
+              "enum": ["exclude", "only", "include"]
+            }
           }
         ]
       }
@@ -3214,7 +3230,7 @@
         "operationId": "getConversationsById",
         "tags": ["conversations"],
         "summary": "1つの会話の中身（古い順）",
-        "description": "1つの会話の中身（古い順）。器を替えても続きから話せるための口。**黙って打ち切らない** — `scanned`（この会話の人間との往復を何件遡ったか。他の会話・マネージャーとの往復・内部ターンは数えない。issue #418）でどこまで遡ったか、`reachedStart` で窓がこの会話の先頭に届いたかを返す。`404` は `reachedStart` が真のときだけ返る（「無い」と「遡り切れていない」を同じ応答にしないため）。**既定（`includeSuperseded` を渡さない）では、チャットで編集され既定ビューから畳まれた旧発言・その応答を除く。** 応答の `supersededCount` に畳まれた件数を常に含める（0件でも含める）。`includeSuperseded=true` を渡すと畳まれた分も含めて返し、各発言に編集の関係（`supersedes` / `supersededBy`）が付く。",
+        "description": "1つの会話の中身（古い順）。器を替えても続きから話せるための口。**黙って打ち切らない** — `scanned`（この会話の人間との往復を何件遡ったか。他の会話・マネージャーとの往復・内部ターンは数えない。issue #418）でどこまで遡ったか、`reachedStart` で窓がこの会話の先頭に届いたかを返す。`404` は `reachedStart` が真のときだけ返る（「無い」と「遡り切れていない」を同じ応答にしないため）。**既定（`includeSuperseded` を渡さない）では、チャットで編集され既定ビューから畳まれた旧発言・その応答を除く。** 応答の `supersededCount` に畳まれた件数を常に含める（0件でも含める）。`includeSuperseded=true` を渡すと畳まれた分も含めて返し、各発言に編集の関係（`supersedes` / `supersededBy`）が付く。`archived` は一覧と同じ判定（いまの最新の発言がアーカイブした時点のものと同じときだけ true）。アーカイブしていても読める（404 にならない）。記録が読めないときは `archiveStateUnreadable` が載る。",
         "responses": {
           "200": {
             "description": "会話の中身。`reachedStart` が偽なら、窓の外に続きが残っている可能性がある。`messages` が空でこれが偽の場合は「無い」ではなく**判定できない**。",
@@ -3330,6 +3346,12 @@
                     },
                     "readStateUnreadable": {
                       "type": "string"
+                    },
+                    "archived": {
+                      "type": "boolean"
+                    },
+                    "archiveStateUnreadable": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -3339,7 +3361,8 @@
                     "reachedStart",
                     "supersededCount",
                     "readThrough",
-                    "unreadCount"
+                    "unreadCount",
+                    "archived"
                   ],
                   "additionalProperties": false
                 }
@@ -3644,6 +3667,140 @@
                   }
                 },
                 "required": ["through"]
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ]
+      }
+    },
+    "/conversations/{id}/archive": {
+      "post": {
+        "operationId": "postConversationsByIdArchive",
+        "tags": ["conversations"],
+        "summary": "会話をアーカイブする（一覧から隠すだけ）",
+        "description": "会話を一覧（`GET /conversations`。既定の `archived=exclude`）から隠す。**中身は何も消さない**（削除 `DELETE /conversations/:id` とは別物。詳細・クローンの道具・日誌・未読数・蒸留は変わらない）。サーバがその会話の最新の人間との往復の発言を日誌から引いて記録し、会話が「アーカイブ済み」なのは**いまの最新の発言がその記録と同じときだけ**。アーカイブ後に新しい発言が来れば（人間の発言でも、クローンからの発言・失敗の知らせでも）自動で解除され、一覧へ戻る。**冪等** — 何度呼んでも同じ。会話が無い（削除済みを含む）ときは 404。",
+        "responses": {
+          "200": {
+            "description": "アーカイブした（すでにアーカイブ済みでも同じ）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "conversationId": {
+                      "type": "string"
+                    },
+                    "archived": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "archivedThrough": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "at": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                        }
+                      },
+                      "required": ["id", "at"],
+                      "additionalProperties": false
+                    },
+                    "archivedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                    }
+                  },
+                  "required": ["conversationId", "archived", "archivedThrough", "archivedAt"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "その会話は無い（削除済みを含む。`code: conversation_not_found`）。前方一致では引かない。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "会話は在るが、最新の発言が読めない（形が合わない壊れた行）。記録は動かしていない。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "deleteConversationsByIdArchive",
+        "tags": ["conversations"],
+        "summary": "アーカイブを解除する",
+        "description": "会話のアーカイブの記録を消し、一覧（`archived=exclude`）へ戻す。記録が無くても（アーカイブ済みでなくても・会話が無くても）成功する（冪等）。会話の中身は何も変わらない。",
+        "responses": {
+          "200": {
+            "description": "解除した（もともとアーカイブ済みでなくても同じ）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "conversationId": {
+                      "type": "string"
+                    },
+                    "archived": {
+                      "type": "boolean",
+                      "const": false
+                    }
+                  },
+                  "required": ["conversationId", "archived"],
+                  "additionalProperties": false
+                }
               }
             }
           }

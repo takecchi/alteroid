@@ -134,6 +134,128 @@ describe('ConversationList: もっと見る（#3404）', () => {
   });
 });
 
+describe('ConversationList: アーカイブ済みの表示', () => {
+  const renderLink = (_target: unknown, slot: { className: string; children: React.ReactNode }) => (
+    <a href="#x" className={slot.className}>
+      {slot.children}
+    </a>
+  );
+  const items = [
+    { id: 'c1', preview: '来週の資料', updatedLabel: '1 分前', messages: 1 },
+    { id: 'c2', preview: '旅行の相談', updatedLabel: '2 分前', messages: 2 },
+  ];
+
+  it('archivedView が無ければトグルを出さない', () => {
+    render(<ConversationList items={items} activeId={undefined} renderLink={renderLink} />);
+    expect(screen.queryByRole('button', { name: /アーカイブ/ })).toBeNull();
+  });
+
+  it('showing が偽なら「アーカイブ済みを表示」(aria-pressed=false) で、押すと onToggle を呼ぶ', () => {
+    const onToggle = vi.fn();
+    render(
+      <ConversationList
+        items={items}
+        activeId={undefined}
+        renderLink={renderLink}
+        archivedView={{ showing: false, onToggle }}
+        onUnarchiveItem={() => {}}
+      />,
+    );
+    const toggle = screen.getByRole('button', { name: 'アーカイブ済みを表示' });
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(toggle);
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('会話')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'アーカイブを解除' })).toBeNull();
+  });
+
+  it('showing が真なら見出しが「アーカイブ済み」になり、トグルは「隠す」(aria-pressed=true)', () => {
+    render(
+      <ConversationList
+        items={items}
+        activeId={undefined}
+        renderLink={renderLink}
+        archivedView={{ showing: true, onToggle: () => {} }}
+      />,
+    );
+    const toggle = screen.getByRole('button', { name: 'アーカイブ済みを隠す' });
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText('アーカイブ済み')).toBeTruthy();
+    expect(screen.queryByText('会話')).toBeNull();
+  });
+
+  it('空のとき、通常は「まだ会話がない。」、アーカイブ表示中は「アーカイブ済みの会話はない。」', () => {
+    const { rerender } = render(
+      <ConversationList
+        items={[]}
+        activeId={undefined}
+        renderLink={renderLink}
+        archivedView={{ showing: false, onToggle: () => {} }}
+      />,
+    );
+    expect(screen.getByText('まだ会話がない。')).toBeTruthy();
+    rerender(
+      <ConversationList
+        items={[]}
+        activeId={undefined}
+        renderLink={renderLink}
+        archivedView={{ showing: true, onToggle: () => {} }}
+      />,
+    );
+    expect(screen.getByText('アーカイブ済みの会話はない。')).toBeTruthy();
+    expect(screen.queryByText('まだ会話がない。')).toBeNull();
+  });
+
+  it('各行の「アーカイブを解除」は onUnarchiveItem(id) を呼び、リンクの外にある', () => {
+    const onUnarchiveItem = vi.fn();
+    render(
+      <ConversationList
+        items={items}
+        activeId={undefined}
+        renderLink={renderLink}
+        archivedView={{ showing: true, onToggle: () => {} }}
+        onUnarchiveItem={onUnarchiveItem}
+      />,
+    );
+    const buttons = screen.getAllByRole('button', { name: 'アーカイブを解除' });
+    expect(buttons).toHaveLength(2);
+    expect(buttons.every((button) => button.closest('a') === null)).toBe(true);
+    fireEvent.click(buttons[1] as HTMLElement);
+    expect(onUnarchiveItem).toHaveBeenCalledWith('c2');
+    expect(onUnarchiveItem).toHaveBeenCalledTimes(1);
+  });
+
+  it('onUnarchiveItem が無ければ解除ボタンを出さない', () => {
+    render(
+      <ConversationList
+        items={items}
+        activeId={undefined}
+        renderLink={renderLink}
+        archivedView={{ showing: true, onToggle: () => {} }}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'アーカイブを解除' })).toBeNull();
+  });
+
+  it('unarchivingId の行だけ押せない', () => {
+    render(
+      <ConversationList
+        items={items}
+        activeId={undefined}
+        renderLink={renderLink}
+        archivedView={{ showing: true, onToggle: () => {} }}
+        onUnarchiveItem={() => {}}
+        unarchivingId="c1"
+      />,
+    );
+    const [first, second] = screen.getAllByRole('button', {
+      name: 'アーカイブを解除',
+    }) as HTMLButtonElement[];
+    expect(first?.disabled).toBe(true);
+    expect(second?.disabled).toBe(false);
+  });
+});
+
 describe('ConversationList: 一覧の取得に失敗したとき', () => {
   const link = (_target: unknown, slot: { className: string; children: React.ReactNode }) => (
     <a href="#x" className={slot.className}>

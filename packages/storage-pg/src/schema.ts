@@ -598,6 +598,14 @@ export const conversationOutboundLatest = pgTable('conversation_outbound_latest'
   at: timestamp('at', { withTimezone: true, mode: 'date' }).notNull(),
 });
 
+// `throughId` が会話のいまの最新の行と一致するときだけ「アーカイブ済み」（`@alteroid/core` の `isConversationArchived`）。
+export const conversationArchive = pgTable('conversation_archive', {
+  conversationId: text('conversation_id').primaryKey(),
+  throughId: text('through_id').notNull(),
+  throughAt: timestamp('through_at', { withTimezone: true, mode: 'date' }).notNull(),
+  archivedAt: timestamp('archived_at', { withTimezone: true, mode: 'date' }).notNull(),
+});
+
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
   dataType() {
     return 'bytea';

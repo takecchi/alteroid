@@ -366,3 +366,21 @@ describe('DELETE /conversations/:id（#4218）', () => {
     expect(searched).not.toContain(SECRET);
   });
 });
+
+describe('削除とアーカイブ', () => {
+  it('削除した会話は archive できず（404）、アーカイブの記録が残っていても一覧に出ない', async () => {
+    const { app, stores } = setupApp();
+    await seedConversation(stores, 'conv-gone', '消す会話');
+    expect((await request(app, 'POST', '/conversations/conv-gone/archive')).status).toBe(200);
+
+    expect((await request(app, 'DELETE', '/conversations/conv-gone')).status).toBe(200);
+
+    const again = await request(app, 'POST', '/conversations/conv-gone/archive');
+    expect(again.status).toBe(404);
+    expect(await again.json()).toMatchObject({ code: 'conversation_not_found' });
+    const list = (await (await request(app, 'GET', '/conversations?archived=include')).json()) as {
+      conversations: { conversationId: string }[];
+    };
+    expect(list.conversations).toEqual([]);
+  });
+});

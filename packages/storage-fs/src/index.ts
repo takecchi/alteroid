@@ -11,6 +11,7 @@ import { FsCredentialVaultStore } from './credentials.js';
 import { FsEventReceiptStore } from './event-receipts.js';
 import { FsInboxStore } from './inbox.js';
 import { FsIntegrationKeyStore } from './integration-keys.js';
+import { FsConversationArchiveStore } from './conversation-archives.js';
 import { FsConversationReadStore } from './conversation-reads.js';
 import { FsJobStore } from './jobs.js';
 import { FsJournalStore } from './journal.js';
@@ -37,6 +38,7 @@ export { FsEventReceiptStore } from './event-receipts.js';
 export { FsInboxStore } from './inbox.js';
 export { FsIntegrationKeyStore } from './integration-keys.js';
 export { FsConversationReadStore } from './conversation-reads.js';
+export { FsConversationArchiveStore } from './conversation-archives.js';
 export { FsJobStore } from './jobs.js';
 export { FsJournalStore } from './journal.js';
 export { FsMcpServerStore } from './mcp-servers.js';
@@ -78,6 +80,7 @@ export function createFsStores(
     mcpServers: new FsMcpServerStore(paths.mcpServers),
     plugins: new FsPluginStore(paths.plugins),
     conversationReads: new FsConversationReadStore(paths.jobs),
+    conversationArchives: new FsConversationArchiveStore(paths.jobs),
     codexAuth: new FsCodexChatgptAuthStore(paths.codexAuth),
     tokens: new FsTokenPoolStore(paths.tokens),
     usage: new FsUsageStore(paths.usage),

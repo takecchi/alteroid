@@ -12,8 +12,10 @@ import type {
   AgentTokenView,
   AttachmentList,
   ApprovalSelection,
+  ConversationArchiveResult,
   ConversationDeleteResult,
   ConversationSummary,
+  ConversationUnarchiveResult,
   EnvVarScope,
   InboxEventType,
   InboxRemoveManyResult,
@@ -62,8 +64,9 @@ export function useRecordOwnMessage() {
     (conversationId: string, text: string) => {
       const now = new Date().toISOString();
       const shortened = roughPreview(text);
+      // アーカイブ済みだけの一覧には足さない: 新しい発言が来た会話はアーカイブから外れるので、そちらからは外す（下）
       void mutate(
-        (key) => isKeyOfType(key, 'conversations'),
+        (key) => isKeyOfType(key, 'conversations') && !isArchivedOnlyKey(key),
         (
           current:
             | {
@@ -90,6 +93,7 @@ export function useRecordOwnMessage() {
               preview: shortened,
               unreadCount: 0,
               readThrough: now,
+              archived: false,
             };
             return { ...current, conversations: [inserted, ...current.conversations] };
           }
@@ -107,9 +111,30 @@ export function useRecordOwnMessage() {
         },
         { revalidate: false },
       );
+      void mutate(
+        (key) => isKeyOfType(key, 'conversations') && isArchivedOnlyKey(key),
+        (current: { conversations: ConversationSummary[] } | undefined) =>
+          current === undefined
+            ? current
+            : {
+                ...current,
+                conversations: current.conversations.filter(
+                  (conversation) => conversation.conversationId !== conversationId,
+                ),
+              },
+        { revalidate: false },
+      );
+      // サーバの値（アーカイブ済みの判定は最新行 id の一致）が正本: 新しい発言が積まれるとサーバ側でアーカイブが外れるので、
+      // 開いている会話の詳細（ヘッダーの archived）を取り直す。推測だけだと、アーカイブ済みの会話へ送ってもヘッダーが「アーカイブを解除」のまま残る。
+      // 一覧は取り直さない: 上の書き換えが即座の見た目を持ち、日誌の購読が exchange で取り直す。ここで取り直すと、書き換えた抜粋を応答がまだ追いついていない一覧で上書きしうる（chat.test.tsx の「送ると、会話一覧にその抜粋が即座に現れる」）
+      void mutate((key) => isConversationKeyOf(key, conversationId));
     },
     [mutate],
   );
+}
+
+function isArchivedOnlyKey(key: unknown): boolean {
+  return (key as { archived?: unknown }).archived === 'only';
 }
 
 // サーバの `preview()`（`packages/core/src/conversation.ts`）の写し: 切り方がずれると、反映された瞬間に抜粋の見た目が飛ぶ
@@ -986,6 +1011,48 @@ export function useDeleteConversation() {
           (key) => isKeyOfType(key, 'conversation') && !isConversationKeyOf(key, conversationId),
         ),
       ]);
+      return result;
+    },
+    [api, mutate],
+  );
+}
+
+// アーカイブ（一覧から隠すだけ。中身は消えない）。楽観更新はしない（先頭の方針）: 成功してから、会話の一覧（既定・アーカイブ済みだけの両方）とその会話の詳細を取り直す。
+// 他の会話の詳細は取り直さない: アーカイブは他の会話の中身を何も変えない
+async function refreshAfterArchiveChange(
+  mutate: ReturnType<typeof useSWRConfig>['mutate'],
+  conversationId: string,
+): Promise<void> {
+  await Promise.all([
+    mutate((key) => isKeyOfType(key, 'conversations')),
+    mutate((key) => isConversationKeyOf(key, conversationId)),
+  ]);
+}
+
+export function useArchiveConversation() {
+  const api = useApi();
+  const { mutate } = useSWRConfig();
+  return useCallback(
+    async (conversationId: string): Promise<ConversationArchiveResult> => {
+      const result = await api.api
+        .POST('/conversations/{id}/archive', { params: { path: { id: conversationId } } })
+        .then(unwrap);
+      await refreshAfterArchiveChange(mutate, conversationId);
+      return result;
+    },
+    [api, mutate],
+  );
+}
+
+export function useUnarchiveConversation() {
+  const api = useApi();
+  const { mutate } = useSWRConfig();
+  return useCallback(
+    async (conversationId: string): Promise<ConversationUnarchiveResult> => {
+      const result = await api.api
+        .DELETE('/conversations/{id}/archive', { params: { path: { id: conversationId } } })
+        .then(unwrap);
+      await refreshAfterArchiveChange(mutate, conversationId);
       return result;
     },
     [api, mutate],

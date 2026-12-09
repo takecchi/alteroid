@@ -14,10 +14,12 @@ import {
 } from './access.js';
 import { localizeCommander } from './commander-ja.js';
 import {
+  conversationsArchiveCommand,
   conversationsDeleteCommand,
   conversationsListCommand,
   conversationsReadCommand,
   conversationsShowCommand,
+  conversationsUnarchiveCommand,
 } from './conversations.js';
 import * as daemon from './daemon.js';
 import { droppedCommand } from './dropped.js';
@@ -292,9 +294,15 @@ conversationsCommand
     '--cursor <cursor>',
     '続きの頁（前の一覧の最後に出た「続きを読むには」の値。上限 200 件や --scan の窓の外へも辿れる）',
   )
-  .action(async (options: { limit?: string; scan?: string; cursor?: string }) => {
-    await conversationsListCommand(options);
-  });
+  .option(
+    '--archived',
+    'アーカイブ済みの会話だけを出す（既定ではアーカイブ済みは一覧から隠れている）',
+  )
+  .action(
+    async (options: { limit?: string; scan?: string; cursor?: string; archived?: boolean }) => {
+      await conversationsListCommand(options);
+    },
+  );
 
 conversationsCommand
   .command('show <id>')
@@ -314,6 +322,22 @@ conversationsCommand
   .description('会話を、いちばん新しい発言まで既読にする（既読は Web の画面と共通）')
   .action(async (id: string) => {
     await conversationsReadCommand(id);
+  });
+
+conversationsCommand
+  .command('archive <id>')
+  .description(
+    '会話をアーカイブする（一覧から隠すだけ。中身は消えない。新しい発言が来ると一覧へ戻る）',
+  )
+  .action(async (id: string) => {
+    await conversationsArchiveCommand(id);
+  });
+
+conversationsCommand
+  .command('unarchive <id>')
+  .description('会話のアーカイブを解除する（一覧へ戻す）')
+  .action(async (id: string) => {
+    await conversationsUnarchiveCommand(id);
   });
 
 conversationsCommand
