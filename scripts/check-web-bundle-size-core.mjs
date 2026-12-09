@@ -10,7 +10,9 @@ export const SINGLE_CHUNK_MAX_BYTES = 262_144;
 // 2026-11-16、アクセストークンの発行画面（オーナーの依頼）で +約13 KB。画面は削らず +8 KiB（1_327_104 → 1_335_296）。
 // 2026-12-05、react-router 8.5.1 → 8.5.3（Renovate #6936 の一部）で +1,428 B（jsx-runtime-esm +986 B、lib +481 B）。
 // 原因を特定した上で上げるとオーナーが決めた。+2 KiB（1_335_296 → 1_337_344）。実測 1,336,051 B、残り 1,293 B。
-export const TOTAL_MAX_BYTES = 1_337_344;
+// 2026-12-09、発言の添付の画像・動画を1つの窓で送り、動画をその場で再生する（依頼者の決定）で +約4.4 KB（添付のチャンク 1,933 B → 約 5.3 KB）。
+// 機能は削らず +4 KiB（1_337_344 → 1_341_440）。+3 KiB では 153 B 足りない。実測 1,340,569 B、残り 871 B。
+export const TOTAL_MAX_BYTES = 1_341_440;
 
 export function judgeBundleSize(files) {
   const sorted = [...files].sort((a, b) => b.bytes - a.bytes);

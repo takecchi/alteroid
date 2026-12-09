@@ -41,6 +41,13 @@ export function isImageMediaType(mediaType: string): boolean {
 // サーバの画像の4種に揃える: svg など他の型は画像として描かない。
 export const isPreviewableImage = isImageMediaType;
 
+// 主要なブラウザが `<video>` で再生できる型だけ: mov・mkv は再生できないブラウザが在り、ダウンロードへ回すため。
+const PLAYABLE_VIDEO_TYPES = new Set(['video/mp4', 'video/webm', 'video/ogg']);
+
+export function isPlayableVideo(mediaType: string): boolean {
+  return PLAYABLE_VIDEO_TYPES.has(mediaType.toLowerCase());
+}
+
 // 型を言わないファイルは、サーバの既定に合わせて octet-stream とする。
 export function attachmentMediaType(file: { type: string }): string {
   return file.type === '' ? 'application/octet-stream' : file.type;

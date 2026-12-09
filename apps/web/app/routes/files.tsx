@@ -6,6 +6,7 @@ import { describeAttachmentFailure } from '~/lib/error-text';
 import { isNotFound } from '~/lib/is-not-found';
 import { saveBlob } from '~/lib/save-blob';
 import { useAttachmentObjectUrl } from '~/lib/use-attachment-object-url';
+import { useFirstVisible } from '~/lib/use-first-visible';
 import { useReplaceSearchParams } from '~/lib/use-replace-search-params';
 import { useSearchParamDraft } from '~/lib/use-search-param-draft';
 import {
@@ -555,27 +556,12 @@ function FileRow({
   );
 }
 
-// サムネは見えている行だけ取る（IntersectionObserver が無い環境では最初から見えている扱い）。
+// サムネは見えている行だけ取る（`useFirstVisible`）。
 // 取った `blob:` URL は行が外れたとき（アンマウント・取り直しで id が変わったとき）に解放する
 function Thumbnail({ item }: { item: AttachmentItem }) {
   const image = isPreviewableImage(item.mediaType);
-  const boxRef = useRef<HTMLSpanElement>(null);
-  const [visible, setVisible] = useState(typeof IntersectionObserver === 'undefined');
+  const [boxRef, visible] = useFirstVisible<HTMLSpanElement>(image);
   const state = useAttachmentObjectUrl(item.id, image && visible);
-
-  useEffect(() => {
-    if (!image || visible) return;
-    const box = boxRef.current;
-    if (box === null) return;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        setVisible(true);
-        observer.disconnect();
-      }
-    });
-    observer.observe(box);
-    return () => observer.disconnect();
-  }, [image, visible]);
 
   return (
     <span

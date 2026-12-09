@@ -10,6 +10,7 @@ import {
   attachmentMediaType,
   checkAttachments,
   isImageMediaType,
+  isPlayableVideo,
 } from './attachments.js';
 
 const file = (name: string, size: number, type = 'text/plain') => ({ name, size, type });
@@ -117,6 +118,15 @@ describe('型の判定', () => {
     expect(isImageMediaType('image/svg+xml')).toBe(false);
     expect(attachmentMediaType({ type: '' })).toBe('application/octet-stream');
     expect(attachmentMediaType({ type: 'text/csv' })).toBe('text/csv');
+  });
+
+  it('その場で再生する動画は mp4・webm・ogg だけ（大小文字は問わない）', () => {
+    expect(isPlayableVideo('video/mp4')).toBe(true);
+    expect(isPlayableVideo('VIDEO/WEBM')).toBe(true);
+    expect(isPlayableVideo('video/ogg')).toBe(true);
+    expect(isPlayableVideo('video/quicktime')).toBe(false);
+    expect(isPlayableVideo('video/x-matroska')).toBe(false);
+    expect(isPlayableVideo('audio/mpeg')).toBe(false);
   });
 });
 
