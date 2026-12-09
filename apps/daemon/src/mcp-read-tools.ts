@@ -437,6 +437,10 @@ export function registerReadTools(
       `\`sections\`（返す欄を選ぶ。${USAGE_SECTIONS.join(' / ')}。\`["totals"]\` なら合計だけ。既定は全部）で縮める。` +
       '切った・落とした一覧は `lists`（一覧ごとの total / returned / omitted）に出る（`breakdown.total` は切る前の全体の合計で、切った一覧の足し算とは一致しない）。' +
       '何も渡さずに上限（60000 字）を超えるときは断らず、top を減らし、最後は合計だけにして返す（`degraded` に元の大きさ・縮め方・再取得の引数の例）。' +
+      '`resets`（層 × managerId ごとの累積の数え直し）は、`resets` が 1 以上の行だけを返し、`from` / `to` を渡したときは最後の数え直し（`lastResetAt`）の日がその期間に入る行だけを返す' +
+      '（日は台帳の `date` と同じくデーモンのローカル時刻で切る）。`resets` の回数は期間内の回数ではなく、その基準の通算の回数である。' +
+      '行として返さなかった分は `resetsFolded` に件数だけ出る（`noReset`: 数え直しが0回の基準 / `lastResetOutsidePeriod`: 最後の数え直しが期間の外 / ' +
+      '`lastResetAtUnknown`: 回数はあるが最終時刻が無く期間の内外を判定できない）。' +
       '`beforeLedger` などの印が真なら、0 ではなく「記録が無い」と読むこと。' +
       'peer（Codex）の行の入力の読み方は `peerNotice`（peer の分が含まれるときだけ載る）。',
     usageReadInput,
@@ -463,7 +467,7 @@ export function registerReadTools(
             rowsNextOffset: Math.max(rows.length, turnRows.length) > to ? to : null,
           }
         : { rowsIncluded: false, rowsTotal: rows.length, turnRowsTotal: turnRows.length };
-      const requested = { top: args.top, sections: args.sections };
+      const requested = { top: args.top, sections: args.sections, from: args.from, to: args.to };
       const build = (options: UsageShapeOptions) => {
         const { data, lists } = shapeUsageAggregate(aggregate, options);
         return { ...data, ...rowsPart, ...(lists === undefined ? {} : { lists }) };
