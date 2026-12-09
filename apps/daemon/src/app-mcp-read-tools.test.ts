@@ -875,6 +875,76 @@ describe('読み取りの道具: 利用状況・クローンのプロンプト',
     expect(sc(plain).breakdown.byDate).toHaveLength(3);
   });
 
+  // 累積の読みを記録する。session id を替えて累積が減ると、その基準の数え直しとして数えられる
+  async function recordCumulative(
+    managerId: string,
+    at: string,
+    sessionId: string,
+    costUsd: number,
+  ) {
+    await stores.usage.record({
+      layer: 'manager',
+      site: 'session',
+      accumulation: 'cumulative',
+      managerId,
+      date: at.slice(0, 10),
+      at,
+      snapshot: {
+        sessionId,
+        models: {
+          'claude-opus-5': {
+            inputTokens: costUsd * 100,
+            outputTokens: 1,
+            cacheReadInputTokens: 0,
+            cacheCreationInputTokens: 0,
+            webSearchRequests: 0,
+            costUsd,
+          },
+        },
+      },
+    });
+  }
+
+  it('usage_read: resets は数え直しが1回以上で、最後の数え直しが期間に入る行だけ。0 回の行・期間の外の行は resetsFolded の件数だけ', async () => {
+    const app = buildApp();
+    // 時刻は UTC の昼: 台帳の日はデーモンのローカル時刻で切るので、日付の境目の近くだと器の TZ で結果が変わるため
+    for (let i = 0; i < 5; i += 1) {
+      await recordCumulative(`mgr-zero-${String(i)}`, '2026-12-09T03:00:00.000Z', 's1', 5);
+    }
+    await recordCumulative('mgr-sep', '2026-09-15T03:00:00.000Z', 's1', 10);
+    await recordCumulative('mgr-sep', '2026-09-15T04:00:00.000Z', 's2', 3);
+    await recordCumulative('mgr-dec', '2026-12-09T03:00:00.000Z', 's1', 10);
+    await recordCumulative('mgr-dec', '2026-12-09T04:00:00.000Z', 's2', 3);
+
+    const result = await callTool(app, OPERATOR, 'usage_read', {
+      from: '2026-12-09',
+      to: '2026-12-09',
+      sections: ['totals', 'byLayer', 'bySite', 'resets'],
+    });
+    expect(result.json.result?.isError).not.toBe(true);
+    const rows = sc(result).resets as { managerId: string; resets: number; lastResetAt: string }[];
+    expect(rows).toEqual([
+      {
+        layer: 'manager',
+        managerId: 'mgr-dec',
+        resets: 1,
+        lastResetAt: '2026-12-09T04:00:00.000Z',
+      },
+    ]);
+    expect(sc(result).resetsFolded).toEqual({
+      noReset: 5,
+      lastResetOutsidePeriod: 1,
+      lastResetAtUnknown: 0,
+    });
+    expect(sc(result).lists.resets).toEqual({ total: 7, returned: 1, omitted: 6 });
+
+    // 店と HTTP の契約は変えていない: GET /usage は 0 回の基準も期間の外の基準も全部返す
+    const http = (await (
+      await app.request('/usage?from=2026-12-09&to=2026-12-09', { headers: OPERATOR })
+    ).json()) as { resets: unknown[] };
+    expect(http.resets).toHaveLength(7);
+  });
+
   it('断りの文は、その道具に実在する引数だけを挙げる（memory_list に limit・fieldChars・length は無い）', async () => {
     const app = buildApp();
     // memory_list は頁送りになったので、既定の頁では溢れない。上限の頁（limit 100）に長い slug・題を詰めて溢れさせる
