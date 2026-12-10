@@ -2906,6 +2906,11 @@ class RunnerSession {
   readonly #sessionAllowRules = new SessionAllowRuleBook();
   // 置き直しを1本ずつ流す: `applyFlagSettings` は一覧を丸ごと置き換えるので、追い越すと古い一覧が後から勝つため
   #sessionAllowRulesPush: Promise<unknown> = Promise.resolve();
+  // 飛んでいる置き直しの本数: 「置けていない印」の置き直しを、飛んでいる1本に重ねないため
+  #sessionAllowRulesPushesInFlight = 0;
+  // 途中の置き直しが失敗して、セッションの規則が一覧とずれているおそれがある間の印（#4905・#4952）。成功・開き直しで下ろす。
+  // `since` は立った時刻（日誌のため。やり直しの間隔には使わない）、`toolCalls` は印が立っている間に走った道具呼び出しの数
+  #sessionAllowRulesUnplaced: { reason: string; since: number; toolCalls: number } | undefined;
   readonly #resumeState = new RunnerResumeState();
   /** 主の resume の材料を自分で置いた回の jsonl 本文の指紋。退避の出来事に添える（`#shipArchive`）。 */
   #seedFingerprint: { chars: number; md5: string } | undefined;
@@ -2989,7 +2994,7 @@ class RunnerSession {
     this.#denialJudge = new RunnerDenialJudge({
       settleSessionAllowRuleUse: (toolUseId, outcome) =>
         this.#settleSessionAllowRuleUse(toolUseId, outcome),
-      sweepExpiredSessionAllowRules: () => this.#sweepExpiredSessionAllowRules(),
+      sweepExpiredSessionAllowRules: () => this.#sweepExpiredSessionAllowRules({ repush: true }),
       denialStreaks: this.#denialStreaks,
       note: (text) => this.#note(text),
       managerId: this.#id,
@@ -3168,6 +3173,8 @@ class RunnerSession {
     this.#sdkSession.wakeInput();
     // 手が空いて CLI を畳んでいた担当は、ここで開き直す（背景処理の完了・peer の知らせもこの口を通る）
     this.#reopenAfterIdleRelease();
+    // ターンの頭: 置けていない印が立っていれば、置き直しを1本投げる（開き直した回は `#open` が印を下ろしているので何もしない）
+    this.#repushSessionAllowRulesIfUnplaced();
   }
 
   // 返事の宛先を推測しない（`requestId` で指す）: 取り違えは拒否を承認に変えるため
@@ -3705,9 +3712,12 @@ class RunnerSession {
     // 前のプロセスのターンの開きを持ち越さない（#6919 の案A）: 世代を進めてから畳んだ回は、古い読み手が `#read` の外し（世代が古い）を通らないため
     this.#owedWake.noteProcessEnded();
     const generation = this.#sdkSession.generation;
+    // `#buildSpec` より前に掃く: 期限切れの一時規則を、開く時点の一覧（`spec.sessionAllowRules`）へ載せないため。置き直しは投げない（掃いた後の一覧を spec に載せるので要らない）
+    this.#sweepExpiredSessionAllowRules({ repush: false });
     const session = this.#driver.open(this.#buildSpec(resume));
     this.#sdkSession.open(session, this.#read(session, generation));
-    this.#reapplySessionAllowRules();
+    // 開いた直後に `applyFlagSettings` で置き直さない（#4905・#4952）: 制御要求は CLI が initialize を処理し終えるのを待たずに期限を数え、resume の読み戻しが長いと負けて、人間が承認した許可が効かなくなったため。開く時点の一覧は `Options.settings` で渡してあり、それで揃う
+    this.#settleSessionAllowRulesUnplaced('開き直しで一覧を最初から載せた');
   }
 
   #peerMcpEntry(): McpServers[string] | undefined {
@@ -4106,6 +4116,15 @@ class RunnerSession {
       // runner に永続化の器を置かない: 記憶ストアの鍵を runner に置かないため
       sessionLog: this.#sessionLog(),
       ...(resume === undefined ? {} : { resume }),
+      ...(() => {
+        // peer（Codex）のセッションには載せない: 口が無く、載せても使われないため
+        if (forPeer) return {};
+        const rules = mergeSessionAllowRules(
+          this.#permissionRules(),
+          this.#sessionAllowRules.rules(),
+        );
+        return rules.length === 0 ? {} : { sessionAllowRules: rules };
+      })(),
       // 道具も preset も削らない: 変えるのは実行する主体だけのため
       ...(this.#childUser === undefined
         ? {}
@@ -5636,8 +5655,15 @@ class RunnerSession {
     this.#tryObservation('PreToolUse の入力の頭の控え', () => {
       this.#capturePreToolInputHead(record);
     });
+    // 置き直しの前に数える: この呼び出しは、置き直しが届く前に走るため。置き直しは投げっぱなし（フックの中で待たない）
+    this.#tryObservation('置けていない許可規則の置き直し', () => {
+      const marked = this.#sessionAllowRulesUnplaced;
+      if (marked === undefined) return;
+      marked.toolCalls += 1;
+      this.#repushSessionAllowRulesIfUnplaced();
+    });
     this.#tryObservation('期限切れの一時規則の掃除', () => {
-      this.#sweepExpiredSessionAllowRules();
+      this.#sweepExpiredSessionAllowRules({ repush: true });
     });
 
     const guard = this.#bashGuardInspector.decide(record);
@@ -5830,14 +5856,61 @@ class RunnerSession {
           this.#sessionAllowRulesTimeoutMs,
           'applyFlagSettings（一時規則の置き直し）',
         );
-        return undefined;
       } catch (error) {
-        return `規則の置き直しが失敗した: ${reasonOf(error)}`;
+        const failure = `規則の置き直しが失敗した: ${reasonOf(error)}`;
+        this.#markSessionAllowRulesUnplaced(failure);
+        return failure;
       }
+      this.#settleSessionAllowRulesUnplaced('置き直せた');
+      return undefined;
     };
-    const next = this.#sessionAllowRulesPush.then(run);
+    this.#sessionAllowRulesPushesInFlight += 1;
+    const next = this.#sessionAllowRulesPush.then(run).finally(() => {
+      this.#sessionAllowRulesPushesInFlight -= 1;
+    });
     this.#sessionAllowRulesPush = next;
     return next;
+  }
+
+  // どの呼び元の失敗でも立てる（口を持たない provider の「置けない」は立てない: 置き直す先が無いため）。立っている間は理由だけ新しくし、立った時刻と道具呼び出しの数は持ち越す
+  #markSessionAllowRulesUnplaced(reason: string): void {
+    const marked = this.#sessionAllowRulesUnplaced;
+    this.#sessionAllowRulesUnplaced = {
+      reason,
+      since: marked?.since ?? Date.now(),
+      toolCalls: marked?.toolCalls ?? 0,
+    };
+  }
+
+  // 失敗の note の末尾に足す。印が立っていないとき（口が無いなど）は何も足さない
+  #unplacedSuffix(): string {
+    return this.#sessionAllowRulesUnplaced === undefined
+      ? ''
+      : '置けていない印を立てた。次のターンの頭か次の道具呼び出しで置き直す（#4905・#4952）。';
+  }
+
+  // 印を下ろし、立っていたなら回復の note を1本出す。`how` は「どうして揃ったか」
+  #settleSessionAllowRulesUnplaced(how: string): void {
+    const marked = this.#sessionAllowRulesUnplaced;
+    if (marked === undefined) return;
+    this.#sessionAllowRulesUnplaced = undefined;
+    this.#note(
+      `セッションの許可規則が揃った（担当 ${this.#id}。${how}）。置けていなかった間に道具呼び出しが ${marked.toolCalls} 回走った` +
+        `（その間は人間が承認した許可が効いていなかったおそれ。印が立ったのは ${new Date(marked.since).toISOString()}・最初の失敗: ${marked.reason}）（#4905・#4952）。`,
+    );
+  }
+
+  /**
+   * 印が立っているなら、置き直しを1本だけ投げる（投げっぱなし。既存の鎖に乗る）。飛んでいる置き直しが在るときは重ねない。
+   * 呼ぶのは「ターンの頭」（`push`）と「担当の次の道具呼び出し」（`#onPreToolUse` の頭）だけで、時刻で間隔を置いたやり直しはしない。
+   * フックの中で待たない: CLI がフックの答えを待っている間に制御要求を処理できるかは確かめていないので、待つと詰まりうるため。
+   * 失敗の note は出さない: 次の機会ごとに同じ note が積まれるため。理由は印が持ち、回復の note と閉じの note に載る。
+   */
+  #repushSessionAllowRulesIfUnplaced(): void {
+    if (this.#sessionAllowRulesUnplaced === undefined) return;
+    if (this.#sessionAllowRulesPushesInFlight > 0) return;
+    if (this.#sdkSession.query?.setSessionAllowRules === undefined) return;
+    void this.#pushSessionAllowRules();
   }
 
   #sessionAllowRuleLabel(grant: SessionAllowRuleGrant): string {
@@ -5876,7 +5949,7 @@ class RunnerSession {
     const failure = await this.#pushSessionAllowRules();
     if (failure !== undefined) {
       this.#sessionAllowRules.remove(grant.rule);
-      refused(failure);
+      refused(`${failure}。${this.#unplacedSuffix()}`.replace(/。$/, ''));
       return false;
     }
     this.#note(
@@ -5893,11 +5966,12 @@ class RunnerSession {
     if (failure === undefined) return;
     this.#note(
       `一時規則を外したあと、セッションの規則の置き直しが失敗した（担当 ${this.#id}。${failure}）。` +
-        `外したはずの規則がセッションに残っているおそれがある。次に一覧を置き直せたときに消える（#4905）。`,
+        `外したはずの規則がセッションに残っているおそれがある。次に一覧を置き直せたときに消える（#4905）。${this.#unplacedSuffix()}`,
     );
   }
 
-  #sweepExpiredSessionAllowRules(): void {
+  // `repush: false` は開くとき: 掃いた後の一覧を spec に載せるので、置き直しは要らない（開く前は口も無い）
+  #sweepExpiredSessionAllowRules(options: { repush: boolean }): void {
     const expired = this.#sessionAllowRules.sweepExpired(Date.now());
     if (expired.length === 0) return;
     for (const grant of expired) {
@@ -5907,7 +5981,7 @@ class RunnerSession {
           `この note は期限後の次の道具呼び出しか次の拒否の時点で出る。入力の先頭（伏せ字）: ${grant.inputHead ?? '(取れなかった)'}`,
       );
     }
-    void this.#pushAfterSessionAllowRuleRemoval();
+    if (options.repush) void this.#pushAfterSessionAllowRuleRemoval();
   }
 
   /**
@@ -5937,6 +6011,15 @@ class RunnerSession {
 
   // 置き直しは呼ばない: セッションはこの後閉じ、閉じかけの control channel へ投げても届かないため（規則はセッションと一緒に消える）
   #dropSessionAllowRulesOnClose(): void {
+    const marked = this.#sessionAllowRulesUnplaced;
+    if (marked !== undefined) {
+      this.#sessionAllowRulesUnplaced = undefined;
+      this.#note(
+        `セッションが閉じたとき、許可規則の置き直しが済んでいなかった（担当 ${this.#id}。印が立ったのは ${new Date(marked.since).toISOString()}・` +
+          `置けていなかった間に道具呼び出しが ${marked.toolCalls} 回走った。最初の失敗: ${marked.reason}）。` +
+          `その間は人間が承認した許可が効いていなかったおそれがある（#4905・#4952）。`,
+      );
+    }
     for (const grant of this.#sessionAllowRules.drainAll()) {
       this.#note(
         `${this.#sessionAllowRuleLabel(grant)}は、セッションが閉じたので使われないまま外した（#4905）。` +
@@ -5945,26 +6028,10 @@ class RunnerSession {
     }
   }
 
-  // 開いた・開き直した CLI は flag 層を持ち越さないので、委譲先の許可規則と生きている一時規則を置き直す
-  // 口の無いセッション（Codex）では何もしない: 置けない理由を note にすると、開くたびに同じ断りが積まれるため
-  #reapplySessionAllowRules(): void {
-    this.#sweepExpiredSessionAllowRules();
-    const granted = this.#permissionRules().length;
-    if (this.#sessionAllowRules.size === 0 && granted === 0) return;
-    if (this.#sdkSession.query?.setSessionAllowRules === undefined) return;
-    void this.#pushSessionAllowRules().then((failure) => {
-      if (failure === undefined) return;
-      this.#note(
-        `セッションを開いた（開き直した）が、生きている一時規則（${this.#sessionAllowRules.size}件）と` +
-          `委譲先の許可規則（${granted}件）を置き直せなかった（担当 ${this.#id}。${failure}）。` +
-          `撃ち直しは、同じ担い手の1回だけの許可でしか通らず、人間が承認した許可もこのセッションには効かない（#4905・#4952）。`,
-      );
-    });
-  }
-
   /**
    * 委譲先の許可規則の一覧が変わったとき（#4952）に Host から呼ばれ、走行中のセッションへ置き直す。
-   * 口の無いセッション（Codex）・まだ開いていないセッションでは何もしない（開くときに `#reapplySessionAllowRules` が置く）。
+   * 口の無いセッション（Codex）・まだ開いていないセッションでは何もしない（開くときは `#buildSpec` が一覧を `sessionAllowRules` に載せる）。
+   * 開いた直後の置き直しは持たない: 開く時点の一覧は `Options.settings` で渡すため（`#open`）。
    */
   reapplyPermissionRules(): void {
     if (this.#sdkSession.query?.setSessionAllowRules === undefined) return;
@@ -5974,7 +6041,7 @@ class RunnerSession {
         `委譲先の許可規則（人間が承認した許可）の一覧が変わったが、このセッションへ置き直せなかった` +
           `（担当 ${this.#id}・いまの一覧は ${this.#permissionRules().length}件。${failure}）。` +
           `取り消された許可の規則がセッションに残っている、または足された許可がまだ効いていないおそれがある。` +
-          `次に一覧を置き直せたときに揃う（#4952）。`,
+          `次に一覧を置き直せたときに揃う（#4952）。${this.#unplacedSuffix()}`,
       );
     });
   }
