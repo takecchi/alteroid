@@ -69,6 +69,7 @@ exports[`clone.ts の振り分け（#handle・#apply）の各 case の中身を�
 [
   "session_started: if (this.#resumeState.observeSessionStarted(event.sessionId)) {this.#sdkSession.resetLiveBackgroundTasks(); this.#owedWake.resetLiveSet();} this.#owedWake.noteTurnActivity(); this.#emit({type: 'session', managerId: this.#id, sessionId: event.sessionId, ...(event.runtime.pluginLoad === null ? {} : {pluginLoad: event.runtime.pluginLoad}), ...(event.runtime.mcpServers === null ? {} : {mcpServers: event.runtime.mcpServers})}); return;",
   "rate_limit: this.#emit({type: 'rate_limit', managerId: this.#id, facts: event.facts}); return;",
+  "request_retry: （中括弧なし）",
   "permission_denied: this.#denialNotice.noteDenial(event.denial, 'live'); return;",
   "delegation_started: this.#onTaskStarted(event); return;",
   "delegation_notified: this.#onTaskNotification(event); return;",

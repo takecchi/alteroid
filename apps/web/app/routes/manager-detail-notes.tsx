@@ -11,6 +11,7 @@ import {
   CGROUP_EVENTS_UNKNOWN_NOTE,
   formatCgroupEventsNote,
 } from '@alteroid/core/cgroup-events-format';
+import { formatExitCauseNote, formatExitCauseStreakNote } from '@alteroid/core/exit-cause-format';
 import { maskUrl } from '@alteroid/core/mask-url';
 import {
   formatSystemErrorFacts,
@@ -307,6 +308,24 @@ function SystemErrorNote({ manager }: { manager: ManagerSummary }) {
   return <p className="border-t border-border px-4 py-3 text-xs text-destructive">⚠ {note}</p>;
 }
 
+// 文言は core と同じ正本（`@alteroid/core/exit-cause-format`）から引く。欄が無い回は出さない: 判定を試みていない回で「判定できなかった」と言わないため
+function exitCauseText(manager: ManagerSummary): string | null {
+  const cause = manager.lastExitCause;
+  if (cause === undefined) return null;
+  const streak = manager.exitCauseStreak;
+  const streakNote =
+    streak !== undefined && streak.count >= 2 && streak.kind === cause.kind
+      ? ` ${formatExitCauseStreakNote(streak)}。`
+      : '';
+  return `${formatExitCauseNote(cause)}（${formatDateTime(cause.at)}）。${streakNote}`;
+}
+
+function ExitCauseNote({ manager }: { manager: ManagerSummary }) {
+  const note = exitCauseText(manager);
+  if (note === null) return null;
+  return <p className="border-t border-border px-4 py-3 text-xs text-destructive">⚠ {note}</p>;
+}
+
 // `STALE_TOKEN_RESTART_ADVICE` を import しない: 文面がクローンの道具名（`manager_stop` の断り）を名指しするが、この画面にその道具は無い。核2つ（ターン途中かの確認・進行中の作業も失われる）は削らない。
 // 未push観測は主ではなく補助として、観測が在るときだけ一文を足す: 最後の1回であっていまの状態ではなく、無ければ指した先が画面に存在しない。
 // 未知の値でも落ちない: 版のずれで新しいデーモンが知らない値を返しても、画面ごと落ちないように。
@@ -494,6 +513,7 @@ export function DiagnosticsCard({ manager }: { manager: ManagerSummary }) {
       <FoldedTurnNote lastFoldedTurn={manager.lastFoldedTurn} />
       <CgroupEventsNote manager={manager} />
       <SystemErrorNote manager={manager} />
+      <ExitCauseNote manager={manager} />
       <ResetTimeSkewNote manager={manager} />
       <UnpushedWorkObservationNote manager={manager} />
     </Card>

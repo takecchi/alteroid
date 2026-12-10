@@ -127,18 +127,21 @@ export class ExitEvidence {
   }
 
   #observeTurnEnded(event: Extract<AgentEvent, { type: 'turn_ended' }>): void {
+    // `succeeded` だけで成功と読まない: API の失敗（401・429・529 など）の result は `subtype: success`・`is_error: true` で届き、
+    // `succeeded: true` に `failure` が付いた形になる（実 CLI 2.1.337 の録りを再生して観測。`sdk-failure.ts` の `isAnsweredResult` と同じ線）
+    const answered = event.succeeded && event.failure === undefined;
     const text = event.failure?.text || event.errorLines.join(' / ') || event.body;
     this.#lastTurn = {
-      succeeded: event.succeeded,
+      succeeded: answered,
       ...(event.outcome === undefined ? {} : { outcome: event.outcome }),
       ...(event.failure === undefined
         ? {}
         : { failureCode: event.failure.code, failureVia: event.failure.via }),
       ...(event.failure?.status === undefined ? {} : { status: event.failure.status }),
       ...(event.terminalReason === undefined ? {} : { terminalReason: event.terminalReason }),
-      ...(event.succeeded || text === '' ? {} : { text }),
+      ...(answered || text === '' ? {} : { text }),
     };
-    if (event.succeeded) {
+    if (answered) {
       this.#signal = undefined;
       this.#lastRetry = undefined;
       this.#retries = 0;
@@ -151,7 +154,14 @@ export class ExitEvidence {
       this.#raise(kind);
       return;
     }
-    this.#raise(signalOfStatus(event.failure?.status) ?? 'turn_error');
+    const byStatus = signalOfStatus(event.failure?.status);
+    if (byStatus !== undefined) {
+      this.#raise(byStatus);
+      return;
+    }
+    // 状態番号の無い失敗の result で、同じターンの手前の印（assistant.error など）を上書きしない: 資格が無い回は
+    // assistant.error=authentication_failed の後に状態番号の無い result が来る（実 CLI 2.1.337 で観測）ため
+    this.#signal ??= 'turn_error';
   }
 
   #raise(signal: Signal | undefined): void {
@@ -182,8 +192,13 @@ export class ExitEvidence {
   }): ExitCause {
     if (this.#generation !== input.generation) this.#reset(input.generation);
     const basis = this.#basis(input.redact);
+    // init の前の「一般の失敗の result」は起動の段の印として読む: resume の会話が見つからない・読めない jsonl の回は、
+    // init が来ないまま error_during_execution の result だけが届いて終わる（実 CLI 2.1.337 で観測）ため。状態番号の印はそちらを採る
+    const generic = this.#signal === undefined || this.#signal === 'turn_error';
+    if (!this.#initSeen && generic) {
+      return { kind: input.resumed ? 'resume' : 'before_init', basis };
+    }
     if (this.#signal !== undefined) return { kind: this.#signal, basis };
-    if (!this.#initSeen) return { kind: input.resumed ? 'resume' : 'before_init', basis };
     return { kind: 'unknown', basis };
   }
 

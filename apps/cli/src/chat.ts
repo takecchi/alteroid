@@ -42,6 +42,7 @@ import {
   CGROUP_EVENTS_UNKNOWN_NOTE,
   formatCgroupEventsNote,
 } from '@alteroid/core/cgroup-events-format';
+import { formatExitCauseNote, formatExitCauseStreakNote } from '@alteroid/core/exit-cause-format';
 import { JOURNAL_DIAGNOSTICS_TYPES } from '@alteroid/core/journal-diagnostics-format';
 import {
   formatSystemErrorFacts,
@@ -2891,6 +2892,21 @@ function cgroupEventsLine(
   return `      ${formatCgroupEventsNote(lastCgroupEvents)}（${lastCgroupEvents.at}）。`;
 }
 
+// 文言は core と同じ正本（`@alteroid/core/exit-cause-format`）から引く。欄が無い回は出さない: 判定を試みていない回で「判定できなかった」と言わないため
+function exitCauseLine(
+  lastExitCause: ManagerListItem['lastExitCause'],
+  exitCauseStreak: ManagerListItem['exitCauseStreak'],
+): string | null {
+  if (lastExitCause === undefined) return null;
+  const streakNote =
+    exitCauseStreak !== undefined &&
+    exitCauseStreak.count >= 2 &&
+    exitCauseStreak.kind === lastExitCause.kind
+      ? ` ${formatExitCauseStreakNote(exitCauseStreak)}。`
+      : '';
+  return `      ⚠ ${formatExitCauseNote(lastExitCause)}（${lastExitCause.at}）。${streakNote}`;
+}
+
 // 世代の生の番号は出さない: 人間の次の一手は増えない。`reattached-across-restart` の対処は CLI の語へ言い換える:
 // core の助言定数（`STALE_TOKEN_RESTART_ADVICE`）の逐語を複製すると `pnpm check:advice-single-source` に引っかかる。
 function tokenGenerationUnknownReasonLine(
@@ -3117,6 +3133,8 @@ export function renderManagerList(
     if (systemError !== null) lines.push(systemError);
     const cgroupEvents = cgroupEventsLine(manager.status, manager.lastCgroupEvents);
     if (cgroupEvents !== null) lines.push(cgroupEvents);
+    const exitCause = exitCauseLine(manager.lastExitCause, manager.exitCauseStreak);
+    if (exitCause !== null) lines.push(exitCause);
     // 失敗した回は「報告」と呼ばない。`lastFoldedTurn` が在る回の `lastReport` は畳まれる前の無関係な古いターンのままなので、
     // 直近届いた本文（`lastFoldedTurn.text`）を受信時刻つきで出す。
     if (manager.lastFoldedTurn !== undefined) {
