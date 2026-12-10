@@ -6,9 +6,9 @@ import type { Stores, TaskList } from './store.js';
 import { isTaskClosed } from './task.js';
 import { describeTaskQueueSummary } from './task-tools.js';
 import {
+  buildWaitingCounterpartLedger,
   isDelegationKeepingTaskWaiting,
   judgeWaitingCounterpart,
-  readWaitingCounterpartLedger,
   type WaitingCounterpartLedger,
 } from './task-waiting-counterpart.js';
 
@@ -189,15 +189,45 @@ async function readListedAt(
   }
 }
 
-async function readJobs(
-  stores: Pick<Stores, 'jobs'>,
-): Promise<{ entries: readonly DelegationJob[]; complete: boolean }> {
+interface TaskTidyLedgers {
+  ledger: WaitingCounterpartLedger;
+  jobs: { entries: readonly DelegationJob[]; complete: boolean };
+}
+
+/**
+ * 委譲の台帳は1回だけ読み、「待つ相手なし」の判定（`buildWaitingCounterpartLedger`）と「委譲は全部終わっている」の印の両方に渡す。
+ * `readWaitingCounterpartLedger` を使わない: あちらは委譲の台帳を中で読むので、印のためにもう1回読むことになるため。
+ * 読み失敗は投げず、その軸を読み切れなかった側へ倒す（`readWaitingCounterpartLedger` と同じ扱い）。
+ */
+async function readLedgers(stores: Pick<Stores, 'jobs'>, nowMs: number): Promise<TaskTidyLedgers> {
+  let jobs: readonly DelegationJob[] | null = null;
+  let jobsUnreadable = 0;
   try {
     const read = await stores.jobs.listJobsWithUnreadable();
-    return { entries: read.jobs, complete: read.unreadable.length === 0 };
+    jobs = read.jobs;
+    jobsUnreadable = read.unreadable.length;
   } catch {
-    return { entries: [], complete: false };
+    // null のまま（読み切れなかった側へ倒れる）
   }
+  let approvals: Awaited<ReturnType<Stores['jobs']['listApprovals']>>['entries'] | null = null;
+  let approvalsUnreadable = 0;
+  try {
+    const read = await stores.jobs.listApprovals({ pendingOnly: true });
+    approvals = read.entries;
+    approvalsUnreadable = read.unreadable.length;
+  } catch {
+    // 同上
+  }
+  return {
+    ledger: buildWaitingCounterpartLedger({
+      jobs,
+      jobsUnreadable,
+      approvals,
+      approvalsUnreadable,
+      nowMs,
+    }),
+    jobs: { entries: jobs ?? [], complete: jobs !== null && jobsUnreadable === 0 },
+  };
 }
 
 /** task の一覧が読めなければ `unreadable`（呼び手はターンを起こさず、日誌に失敗を残す）。台帳・日誌の読み失敗は `incomplete` で言う。 */
@@ -212,8 +242,7 @@ export async function readTaskTidy(
     return { kind: 'unreadable', reason: reasonOf(error) };
   }
   const open = list.entries.filter((task) => !isTaskClosed(task.status));
-  const ledger = await readWaitingCounterpartLedger(stores, nowMs);
-  const jobs = await readJobs(stores);
+  const { ledger, jobs } = await readLedgers(stores, nowMs);
   const listedAt = await readListedAt(stores.journal, nowMs);
   return {
     kind: 'read',
@@ -255,8 +284,14 @@ export function describeTaskTidyIncomplete(incomplete: TaskTidyIncomplete): stri
   return lines;
 }
 
-function wholeDays(elapsedMs: number): number {
-  return Math.max(0, Math.floor(elapsedMs / DAY_MS));
+/**
+ * 経過を日で言う。1日未満は「0日」と書かず `null` を返す: 「人間の発言なし 0日」は「発言が無い」と読めてしまい、実際は直近に発言があったことと逆に読まれるため。
+ * 時刻が読めなければ `undefined`（`NaN日` と書かない）。
+ */
+function elapsedWholeDays(elapsedMs: number): number | null | undefined {
+  if (Number.isNaN(elapsedMs)) return undefined;
+  const days = Math.floor(elapsedMs / DAY_MS);
+  return days < 1 ? null : days;
 }
 
 // 載せる行だけに引く。人間の発言（role inbound）の最新からの経過を言う。日誌が読めなければ読めなかったと言う（無いとは言わない）
@@ -277,7 +312,9 @@ async function humanSilenceMark(
     });
     const latest = entries.find((entry) => entry.type === 'exchange' && entry.role === 'inbound');
     if (latest !== undefined) {
-      return `人間の発言なし ${wholeDays(nowMs - Date.parse(latest.at))}日`;
+      const days = elapsedWholeDays(nowMs - Date.parse(latest.at));
+      if (days === undefined) return '人間の最後の発言の時刻が読めない';
+      return days === null ? '人間の発言 1日以内にあり' : `人間の発言なし ${days}日`;
     }
     // 窓が埋まっていて見つからないときは「無い」と言い切らない（器の返答だけで窓が埋まった可能性が残る）
     return entries.length >= TASK_TIDY_HUMAN_LOOKUP
@@ -294,9 +331,13 @@ function describeCandidateRow(
   nowMs: number,
 ): string {
   const { task, marks } = candidate;
-  const age = Number.isNaN(updatedAtMs(task))
-    ? '最終更新 不明'
-    : `最終更新 ${wholeDays(nowMs - updatedAtMs(task))}日前`;
+  const days = elapsedWholeDays(nowMs - updatedAtMs(task));
+  const age =
+    days === undefined
+      ? '最終更新 不明'
+      : days === null
+        ? '最終更新 1日以内'
+        : `最終更新 ${days}日前`;
   const shownSame = marks.sameTitleIds.slice(0, TASK_TIDY_SAME_TITLE_SHOWN).join(', ');
   const moreSame = marks.sameTitleIds.length - TASK_TIDY_SAME_TITLE_SHOWN;
   const tags = [

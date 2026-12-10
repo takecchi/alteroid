@@ -17,7 +17,8 @@ import {
 import { buildWaitingCounterpartLedger } from './task-waiting-counterpart.js';
 import { createMemoryStores } from './testing.js';
 
-const DAY = 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
 const NOW = Date.parse('2026-12-10T00:00:00.000Z');
 const iso = (ms: number): string => new Date(ms).toISOString();
 
@@ -343,6 +344,25 @@ describe('readTaskTidy: 読めなかったとき', () => {
     );
   });
 
+  it('委譲の台帳は1回だけ読む（「待つ相手なし」と「委譲は全部終わっている」で同じ読みを使う）', async () => {
+    const stores = createMemoryStores();
+    await stores.tasks.add(task('w', { status: 'waiting', updatedAt: iso(NOW - 10 * DAY) }));
+    let jobReads = 0;
+    const counting = {
+      ...stores,
+      jobs: {
+        ...stores.jobs,
+        listJobsWithUnreadable: () => {
+          jobReads += 1;
+          return stores.jobs.listJobsWithUnreadable();
+        },
+      },
+    } as Stores;
+    const reading = await read(counting);
+    expect(idsOf(reading.candidates)).toEqual(['w']);
+    expect(jobReads).toBe(1);
+  });
+
   it('読み取りは task の状態を1件も動かさない', async () => {
     const stores = createMemoryStores();
     for (let i = 0; i < 6; i += 1) {
@@ -455,6 +475,34 @@ describe('describeTaskTidyBody: 行の形・上限・人間の発言の印', () 
     expect(failing).toHaveLength(2);
     for (const line of failing) expect(line).toContain('[人間の発言は読めなかった]');
     expect(body.lines.join('\n')).not.toMatch(/- nocv.*人間の発言/u);
+  });
+
+  it('1日未満の経過は「0日」と書かない（人間の発言は「1日以内にあり」、最終更新は「1日以内」）', async () => {
+    const stores = createMemoryStores();
+    // 同じ題の2件は古さによらず候補になる（最終更新が1日未満の行を作るため）
+    await stores.tasks.add(
+      task('fresh1', {
+        title: '同じ仕事',
+        originConversationId: 'c-fresh',
+        updatedAt: iso(NOW - 3 * HOUR),
+      }),
+    );
+    await stores.tasks.add(task('fresh2', { title: '同じ仕事', updatedAt: iso(NOW - 2 * HOUR) }));
+    useClock(NOW - 5 * HOUR);
+    await stores.journal.append({
+      type: 'exchange',
+      with: 'human',
+      role: 'inbound',
+      text: 'まだ要る',
+      conversationId: 'c-fresh',
+    });
+    useClock(NOW);
+
+    const { text } = await bodyOf(stores);
+    const row = text.split('\n').find((line) => line.startsWith('- fresh1'));
+    expect(row).toContain('最終更新 1日以内');
+    expect(row).toContain('[人間の発言 1日以内にあり]');
+    expect(text).not.toContain('0日');
   });
 
   it('人間の発言の印を引くのは載せる行だけ（20 件を超えた分は日誌を引かない）', async () => {
