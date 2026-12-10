@@ -72,6 +72,11 @@ const EXCHANGE_HELPER_DEFINITIONS: Record<string, ExchangeHelper> = {
     callPattern: '#journalSelf',
     with: 'self',
   },
+  'clone-task-tidy.ts': {
+    definition: '#journalSelf',
+    callPattern: '#journalSelf',
+    with: 'self',
+  },
   'clone-denial-journal.ts': {
     definition: '#journalSelf',
     callPattern: '#journalSelf',
@@ -415,6 +420,10 @@ const KINDS_BY_ENCLOSING: Record<string, Record<string, string>> = {
   'clone-daily-report.ts': {
     run: 'decision,failure',
   },
+  // 待ち行列の棚卸し（定期ジョブ task_tidy）。公開メソッド `run` は `#` の付かない名前の行
+  'clone-task-tidy.ts': {
+    run: 'decision,failure',
+  },
   // ターン入力の組み立ての殻（旧 `Clone#withFreshMemory`）。公開メソッド `withFreshMemory` は `#` の付かない名前の行
   'clone-turn-input.ts': {
     withFreshMemory: 'gauge',
@@ -566,6 +575,10 @@ const EXCHANGE_LITERALS_OUTSIDE_JOURNAL_CALLS: Record<string, Record<string, str
     '#journalSelf':
       'type: exchange を書く helper の本体（`Clone` のものと同じ形）。呼び出し側（this.#journalSelf(…)）を走査が数える',
   },
+  'clone-task-tidy.ts': {
+    '#journalSelf':
+      'type: exchange を書く helper の本体（`Clone` のものと同じ形）。呼び出し側（this.#journalSelf(…)）を走査が数える',
+  },
   'clone-denial-journal.ts': {
     '#journalSelf':
       'type: exchange を書く helper の本体（`Clone` のものと同じ形）。呼び出し側（this.#journalSelf(…)）を走査が数える',
@@ -650,6 +663,7 @@ const EXCHANGE_SOURCES = [
   'clone-denial-journal.ts',
   'clone-graves.ts',
   'clone-task-intake.ts',
+  'clone-task-tidy.ts',
   'clone-turn-input.ts',
   'clone-usage-ledger.ts',
   'clone.ts',

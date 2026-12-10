@@ -138,7 +138,9 @@ describe('印', () => {
 
   it('委譲は全部終わっている: 結び付いた委譲が1本以上あり、全部が線の外', () => {
     const t = task('t');
-    const [hit] = select([t], { jobs: { entries: [job('j1', 't'), job('j2', 't')], complete: true } });
+    const [hit] = select([t], {
+      jobs: { entries: [job('j1', 't'), job('j2', 't')], complete: true },
+    });
     expect(hit?.marks.delegationsFinished).toBe(true);
   });
 
@@ -156,9 +158,9 @@ describe('印', () => {
   });
 
   it('委譲は全部終わっている: 読めない行が1つでもあれば（complete が偽）付けない', () => {
-    expect(
-      select([task('t')], { jobs: { entries: [job('j1', 't')], complete: false } }),
-    ).toEqual([]);
+    expect(select([task('t')], { jobs: { entries: [job('j1', 't')], complete: false } })).toEqual(
+      [],
+    );
   });
 
   it('同じ題: trim・空白の連続・大文字小文字を畳んで一致する他の開いた task の id が付く', () => {
@@ -203,9 +205,9 @@ describe('後ろへ回す（記録の時刻は listedAt。過去 7 日の分だ�
   it('記録の時刻ちょうどから動いていない task は後ろ（その時刻「より後」に動いたものだけが前）', () => {
     const at = iso(NOW - 5 * DAY);
     const t = task('a', { updatedAt: at });
-    expect(select([t, old('z', 30)], { listedAt: new Map([['a', at]]) }).map((c) => c.deferred)).toEqual(
-      [false, true],
-    );
+    expect(
+      select([t, old('z', 30)], { listedAt: new Map([['a', at]]) }).map((c) => c.deferred),
+    ).toEqual([false, true]);
   });
 });
 
@@ -279,7 +281,9 @@ describe('readTaskTidy: 過去の「載せた」記録から後ろへ回す', ()
   });
 
   it('載せた id の行は文頭 + id 列で、読み戻せる', () => {
-    expect(taskTidyListedText(['x', 'y'])).toBe(`${EXCHANGE_KIND_DECISION_PREFIX}棚卸しの候補に載せた: x, y`);
+    expect(taskTidyListedText(['x', 'y'])).toBe(
+      `${EXCHANGE_KIND_DECISION_PREFIX}棚卸しの候補に載せた: x, y`,
+    );
     expect(parseTaskTidyListedText(taskTidyListedText(['x', 'y']))).toEqual(['x', 'y']);
     expect(parseTaskTidyListedText('棚卸しの候補に載せた: x')).toBeNull();
   });
@@ -305,11 +309,18 @@ describe('readTaskTidy: 読めなかったとき', () => {
     await stores.tasks.add(task('w', { status: 'waiting' }));
     const broken = {
       ...stores,
-      jobs: { ...stores.jobs, listJobsWithUnreadable: () => Promise.reject(new Error('jobs 不可')) },
+      jobs: {
+        ...stores.jobs,
+        listJobsWithUnreadable: () => Promise.reject(new Error('jobs 不可')),
+      },
     } as Stores;
     const reading = await read(broken);
     expect(reading.candidates).toEqual([]);
-    expect(reading.incomplete).toEqual({ counterpart: true, delegations: true, listedRecords: false });
+    expect(reading.incomplete).toEqual({
+      counterpart: true,
+      delegations: true,
+      listedRecords: false,
+    });
     const body = await describeTaskTidyBody(reading, broken.journal, NOW);
     const text = body.lines.join('\n');
     expect(text).toContain('「待つ相手なし」の印: 判定できなかった');
@@ -327,7 +338,9 @@ describe('readTaskTidy: 読めなかったとき', () => {
     expect(idsOf(reading.candidates)).toEqual(['a']);
     expect(reading.incomplete.listedRecords).toBe(true);
     const body = await describeTaskTidyBody(reading, broken.journal, NOW);
-    expect(body.lines.join('\n')).toContain('日誌を読めなかったので、後ろへ回す並べ替えはしていない');
+    expect(body.lines.join('\n')).toContain(
+      '日誌を読めなかったので、後ろへ回す並べ替えはしていない',
+    );
   });
 
   it('読み取りは task の状態を1件も動かさない', async () => {
@@ -385,19 +398,46 @@ describe('describeTaskTidyBody: 行の形・上限・人間の発言の印', () 
 
   it('人間の発言の印: 最新の発言からの日数・発言なし・起点なし・読めなかった', async () => {
     const stores = createMemoryStores();
-    await stores.tasks.add(task('said', { originConversationId: 'c-said', updatedAt: iso(NOW - 9 * DAY) }));
-    await stores.tasks.add(task('mute', { originConversationId: 'c-mute', updatedAt: iso(NOW - 8 * DAY) }));
+    await stores.tasks.add(
+      task('said', { originConversationId: 'c-said', updatedAt: iso(NOW - 9 * DAY) }),
+    );
+    await stores.tasks.add(
+      task('mute', { originConversationId: 'c-mute', updatedAt: iso(NOW - 8 * DAY) }),
+    );
     await stores.tasks.add(task('nocv', { updatedAt: iso(NOW - 7 * DAY) }));
 
     useClock(NOW - 12 * DAY);
-    await stores.journal.append({ type: 'exchange', with: 'human', role: 'inbound', text: '頼む', conversationId: 'c-said' });
+    await stores.journal.append({
+      type: 'exchange',
+      with: 'human',
+      role: 'inbound',
+      text: '頼む',
+      conversationId: 'c-said',
+    });
     // 器の返答（outbound）は人間の発言ではない
     useClock(NOW - 2 * DAY);
-    await stores.journal.append({ type: 'exchange', with: 'human', role: 'outbound', text: '了解', conversationId: 'c-said' });
-    await stores.journal.append({ type: 'exchange', with: 'human', role: 'outbound', text: '了解', conversationId: 'c-mute' });
+    await stores.journal.append({
+      type: 'exchange',
+      with: 'human',
+      role: 'outbound',
+      text: '了解',
+      conversationId: 'c-said',
+    });
+    await stores.journal.append({
+      type: 'exchange',
+      with: 'human',
+      role: 'outbound',
+      text: '了解',
+      conversationId: 'c-mute',
+    });
     useClock(NOW);
 
-    const rows = (await bodyOf(stores)).text.split('\n').filter((line) => line.startsWith('- said') || line.startsWith('- mute') || line.startsWith('- nocv'));
+    const rows = (await bodyOf(stores)).text
+      .split('\n')
+      .filter(
+        (line) =>
+          line.startsWith('- said') || line.startsWith('- mute') || line.startsWith('- nocv'),
+      );
     expect(rows).toHaveLength(3);
     expect(rows[0]).toContain('[人間の発言なし 12日]');
     expect(rows[1]).toContain('[起点の会話に人間の発言なし]');
@@ -408,7 +448,10 @@ describe('describeTaskTidyBody: 行の形・上限・人間の発言の印', () 
       list: () => Promise.reject(new Error('日誌 不可')),
     } as unknown as Stores['journal'];
     const body = await describeTaskTidyBody(reading, unreadable, NOW);
-    const failing = body.lines.join('\n').split('\n').filter((line) => line.startsWith('- said') || line.startsWith('- mute'));
+    const failing = body.lines
+      .join('\n')
+      .split('\n')
+      .filter((line) => line.startsWith('- said') || line.startsWith('- mute'));
     expect(failing).toHaveLength(2);
     for (const line of failing) expect(line).toContain('[人間の発言は読めなかった]');
     expect(body.lines.join('\n')).not.toMatch(/- nocv.*人間の発言/u);

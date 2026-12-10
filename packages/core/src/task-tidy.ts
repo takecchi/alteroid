@@ -331,7 +331,11 @@ export async function describeTaskTidyBody(
   const rows: string[] = [];
   for (const candidate of top) {
     rows.push(
-      describeCandidateRow(candidate, await humanSilenceMark(journal, candidate.task, nowMs), nowMs),
+      describeCandidateRow(
+        candidate,
+        await humanSilenceMark(journal, candidate.task, nowMs),
+        nowMs,
+      ),
     );
   }
   const fill = fillListingBudget(rows, TASK_TIDY_BUDGET);

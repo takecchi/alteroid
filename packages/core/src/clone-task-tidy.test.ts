@@ -58,7 +58,9 @@ describe('クローン — 定期ジョブ task_tidy（待ち行列の棚卸し�
     await waitFor(() => s.calls.length >= 1, '後続の合図のターンが起きる');
     expect(s.calls).toHaveLength(1);
     expect((s.calls[0]?.inputs ?? []).join('\n')).not.toContain(TASK_TIDY_REF);
-    expect((await selfLines(s)).filter((line) => line.includes('ターンの入力: timer kind=task_tidy'))).toEqual([]);
+    expect(
+      (await selfLines(s)).filter((line) => line.includes('ターンの入力: timer kind=task_tidy')),
+    ).toEqual([]);
     await s.clone.stop();
   });
 
@@ -76,7 +78,8 @@ describe('クローン — 定期ジョブ task_tidy（待ち行列の棚卸し�
     expect(input).toContain('[system] 定期ジョブ task_tidy の時刻になった。');
     expect(input).toContain('開いている 5 件のうち候補 5 件。ここに 5 件');
     expect(input).toContain(TASK_TIDY_REF);
-    for (const id of ['a', 'b', 'c', 'd', 'e']) expect(input).toContain(`- ${id}（queued / origin: self / 最終更新`);
+    for (const id of ['a', 'b', 'c', 'd', 'e'])
+      expect(input).toContain(`- ${id}（queued / origin: self / 最終更新`);
     expect(input).not.toContain(TASK_TIDY_INSTRUCTIONS);
     expect(input).not.toContain('1件ずつ決めよ');
 
@@ -89,9 +92,13 @@ describe('クローン — 定期ジョブ task_tidy（待ち行列の棚卸し�
     const listed = lines.findIndex((line) =>
       line.startsWith(`${EXCHANGE_KIND_DECISION_PREFIX}棚卸しの候補に載せた: `),
     );
-    const turnInput = lines.findIndex((line) => line.startsWith('ターンの入力: timer kind=task_tidy'));
+    const turnInput = lines.findIndex((line) =>
+      line.startsWith('ターンの入力: timer kind=task_tidy'),
+    );
     expect(listed).toBeGreaterThanOrEqual(0);
-    expect(lines[listed]).toBe(`${EXCHANGE_KIND_DECISION_PREFIX}棚卸しの候補に載せた: a, b, c, d, e`);
+    expect(lines[listed]).toBe(
+      `${EXCHANGE_KIND_DECISION_PREFIX}棚卸しの候補に載せた: a, b, c, d, e`,
+    );
     // ターンの直前に載せた id を残し、その後に入力を残す
     expect(turnInput).toBeGreaterThan(listed);
     expect(lines.some((line) => line.includes('見送った'))).toBe(false);
@@ -109,7 +116,9 @@ describe('クローン — 定期ジョブ task_tidy（待ち行列の棚卸し�
     s.clone.post(timerEvent());
     await waitFor(
       async () =>
-        (await selfLines(s)).some((line) => line.includes('task の一覧を読めなかったので行わなかった')),
+        (await selfLines(s)).some((line) =>
+          line.includes('task の一覧を読めなかったので行わなかった'),
+        ),
       '失敗の行が日誌に残る',
     );
     const line = (await selfLines(s)).find((text) => text.includes('task の一覧を読めなかった'));
