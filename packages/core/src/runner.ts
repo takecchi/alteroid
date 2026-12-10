@@ -106,6 +106,7 @@ import {
 } from './context-usage.js';
 import { controlRequestWithin, SESSION_ALLOW_RULES_TIMEOUT_MS } from './control-deadline.js';
 import { excerptLine } from './excerpt.js';
+import { ExitEvidence, type ExitCause } from './exit-evidence.js';
 import {
   RunnerInputReceipts,
   UNTAKEN_INPUT_NOTICE_MS,
@@ -405,6 +406,11 @@ export const TOOL_USE_FAILURE_NOTE_PREFIX = 'tool_use_failure:';
 
 // 日誌の1行を埋め尽くさない長さで、落ちた理由（最後の数行）が収まる長さ
 const DELEGATION_STDERR_TAIL_CHARS = 2000;
+
+// 判定の材料をこの行に添えない: この口は担当の CLI と peer の CLI の両方を起こし、どちらの子かをここでは見分けられないため（取り違えた材料を出さない）
+const DELEGATION_STDERR_EMPTY_NOTE =
+  'stderr には何も出ていなかった（担当のセッションが落ちた回なら、落ちる直前のストリームに残っていた印からの判定は' +
+  '「マネージャーのセッションが落ちた」の行と lastExitCause に載る）。';
 
 // 止めた側の合図どおりの終わり方: SIGTERM・SIGKILL と、シェルや tini（`-s`）を挟んだときに exit code へ写った 128+15・128+9
 function isStopTermination(code: number | null, signal: NodeJS.Signals | null): boolean {
@@ -2914,6 +2920,8 @@ class RunnerSession {
   readonly #resumeState = new RunnerResumeState();
   /** 主の resume の材料を自分で置いた回の jsonl 本文の指紋。退避の出来事に添える（`#shipArchive`）。 */
   #seedFingerprint: { chars: number; md5: string } | undefined;
+  // CLI が stderr に何も書かずに落ちた回の判定の材料（落ちる直前に読めていた印）。世代ごとに捨てる
+  readonly #exitEvidence = new ExitEvidence();
   #tokenFingerprint: string | undefined;
   readonly #nonWorkerTaskIds = new Set<string>();
   // `task_notification` に tool_use_id を載せない古い CLI のために、`task_started` で見た対応を覚える（#4996）
@@ -4381,7 +4389,7 @@ class RunnerSession {
         );
         this.#note(
           `委譲の CLI（pid ${String(child.pid ?? '?')}）が ${how} で終わった。` +
-            (shown.length === 0 ? 'stderr には何も出ていなかった。' : `stderr の末尾: ${shown}`),
+            (shown.length === 0 ? DELEGATION_STDERR_EMPTY_NOTE : `stderr の末尾: ${shown}`),
         );
       };
       if ((stderr as { readableEnded?: boolean }).readableEnded === true) {
@@ -4687,6 +4695,8 @@ class RunnerSession {
       // `reasonOf` を使わず `String(error)` に伏せ字だけ通す: 構造化の欄を足すと `reason` の一文が変わるため。素のままだと値を運ぶ例外が日誌と受信箱へ出る
       const systemError = systemErrorFactsOf(error);
       const reason = redactErrorText(String(error), process.env, this.#vaultValues());
+      // 回復の判断（`takeAttempt` で resume の試みを下ろす）より前に取る: 後だと resume で開いた CLI だったかが読めなくなるため
+      const exitCause = this.#classifyExit(generation);
       // `#stopped` ならここから下は何もしない: `#finish('failed', …)` を呼ぶと `stop()` の畳みと二重に走り、人間が止めたセッションが `failed` として記録されるため
       if (!this.#sdkSession.stopped) {
         switch (this.#recoverFromFailedResume(reason)) {
@@ -4695,16 +4705,26 @@ class RunnerSession {
           // `failed` にしない: 話しかければ直るかもしれない失敗に見えるが、戻れなかったことは確定しているため
           case 'unresumable':
             // `lost` にも同じ分類を付ける: 片方にだけ付けると同じ例外が経路によって見えたり見えなかったりするため
-            await this.#finish('lost', reason, { systemError });
+            await this.#finish('lost', reason, { systemError, exitCause });
             return;
           default:
             break;
         }
         await this.#finish('failed', `マネージャーのセッションが落ちた: ${reason}`, {
           systemError,
+          exitCause,
         });
       }
     }
+  }
+
+  // 伏せ字は `reason` と同じもの（`#read` の catch）を通す: 材料は provider の文言の頭で、同じ出所の値を運びうるため
+  #classifyExit(generation: number): ExitCause {
+    return this.#exitEvidence.classify({
+      generation,
+      resumed: this.#resumeState.attemptPending,
+      redact: (text) => redactErrorText(text, process.env, this.#vaultValues()),
+    });
   }
 
   // `#resumeAttempt` も立てる: 無いと、まだ一度も進んでいないセッションで開き直しの resume が効かなかったとき `done` に化けるため
@@ -4794,6 +4814,8 @@ class RunnerSession {
   };
 
   async #apply(event: AgentEvent): Promise<void> {
+    // 枝の前で控える: どの枝が早く return しても、落ちたときの材料から抜けないため
+    this.#exitEvidence.observe(this.#sdkSession.generation, event);
     switch (event.type) {
       case 'session_started': {
         this.#applySessionStarted(event);
@@ -4804,6 +4826,10 @@ class RunnerSession {
         this.#emit({ type: 'rate_limit', managerId: this.#id, facts: event.facts });
         return;
       }
+
+      // 再試行の合図は落ちた理由の材料（上の `#exitEvidence`）にだけ使う。デーモンへは流さない: 1ターンで十数本出うるうえ、成功すれば意味を持たないため
+      case 'request_retry':
+        return;
 
       case 'permission_denied': {
         // 両方読む: `auto` ではこの合図が唯一の生の合図で、SDK 曰く best-effort のため authoritative な `result.permission_denials` と併読する
@@ -5469,7 +5495,7 @@ class RunnerSession {
   async #finish(
     status: JobStatus,
     reason: string,
-    options: { selfFenced?: true; systemError?: SystemErrorFacts } = {},
+    options: { selfFenced?: true; systemError?: SystemErrorFacts; exitCause?: ExitCause } = {},
   ): Promise<void> {
     await this.#sdkSession.trackClosing(() => this.#finishBody(status, reason, options));
   }
@@ -5477,7 +5503,7 @@ class RunnerSession {
   async #finishBody(
     status: JobStatus,
     reason: string,
-    options: { selfFenced?: true; systemError?: SystemErrorFacts } = {},
+    options: { selfFenced?: true; systemError?: SystemErrorFacts; exitCause?: ExitCause } = {},
   ): Promise<void> {
     this.#sdkSession.markStopped();
     this.#inputReceipts.clear();
@@ -5526,6 +5552,7 @@ class RunnerSession {
       reason,
       ...(options.selfFenced === undefined ? {} : { selfFenced: options.selfFenced }),
       ...(options.systemError === undefined ? {} : { systemError: options.systemError }),
+      ...(options.exitCause === undefined ? {} : { exitCause: options.exitCause }),
       ...(cgroupEvents === undefined ? {} : { cgroupEvents }),
       unpushedWork,
     });

@@ -435,6 +435,8 @@ describe('managerSummarySchema と ManagerSummary のキーの一致（再発防
       lastFoldedTurn: true,
       lastSystemError: true,
       lastCgroupEvents: true,
+      lastExitCause: true,
+      exitCauseStreak: true,
       usageStoppedAt: true,
       supersededBy: true,
       supersedes: true,
@@ -4589,6 +4591,44 @@ describe('HTTP API', () => {
     };
     expect(single.manager.lastCgroupEvents).toBeDefined();
     expect(single.manager.lastUnpushedWorkObservation).toBeDefined();
+  });
+
+  it('落ちた理由の判定（lastExitCause）と続きの数え（exitCauseStreak）が GET /managers と GET /managers/:id の応答まで届く', async () => {
+    const lastExitCause = {
+      kind: 'auth',
+      basis: 'assistant.error=authentication_failed',
+      at: '2026-12-10T09:04:00.000Z',
+    };
+    const exitCauseStreak = {
+      kind: 'auth',
+      count: 3,
+      firstAt: '2026-12-10T08:56:00.000Z',
+      lastAt: '2026-12-10T09:04:00.000Z',
+    };
+    fake.managerList.push({
+      managerId: 'mgr-exit-cause',
+      status: 'failed',
+      live: false,
+      cwd: '/work',
+      request: '調べて',
+      startedAt: '2026-12-10T08:00:00.000Z',
+      updatedAt: '2026-12-10T09:04:00.000Z',
+      waiting: [],
+      lastExitCause,
+      exitCauseStreak,
+    });
+    const listed = (await (await app.request('/managers')).json()) as {
+      managers: { managerId: string; lastExitCause?: unknown; exitCauseStreak?: unknown }[];
+    };
+    const found = listed.managers.find((m) => m.managerId === 'mgr-exit-cause');
+    expect(found?.lastExitCause).toEqual(lastExitCause);
+    expect(found?.exitCauseStreak).toEqual(exitCauseStreak);
+
+    const single = (await (await app.request('/managers/mgr-exit-cause')).json()) as {
+      manager: { lastExitCause?: unknown; exitCauseStreak?: unknown };
+    };
+    expect(single.manager.lastExitCause).toEqual(lastExitCause);
+    expect(single.manager.exitCauseStreak).toEqual(exitCauseStreak);
   });
 
   it('未 push の観測の「打ち切った／読めなかった」の4欄（#1885）が GET /managers と GET /managers/:id の応答まで届く', async () => {

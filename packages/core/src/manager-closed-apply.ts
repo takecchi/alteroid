@@ -1,3 +1,4 @@
+import { nextExitCauseStreak } from './exit-cause.js';
 import { releaseLease } from './lease.js';
 import type { ManagerRecord } from './manager.js';
 import type { RunnerEvent, RunnerRegistry } from './runner-protocol.js';
@@ -64,6 +65,17 @@ export class ManagerClosedApply {
         ...event.cgroupEvents,
         at: this.#ports.nowIso(),
       };
+    }
+    // 同じ理由で先に下ろす。`status` では絞らない: runner が判定を付けるのは CLI が例外で終わった回（`failed` / `lost`）だけで、欄が在ること自体がその印のため
+    delete record.job.lastExitCause;
+    if (event.exitCause !== undefined) {
+      const at = this.#ports.nowIso();
+      record.job.lastExitCause = { ...event.exitCause, at };
+      record.job.exitCauseStreak = nextExitCauseStreak(
+        record.job.exitCauseStreak,
+        event.exitCause.kind,
+        at,
+      );
     }
     // `unpushedWork` は `status` で絞らない: 「どの枝を見ればよいか」は失敗特有の事実ではない。同じ上書きガードを通す: `report` / `tool_use` の fire-and-forget が非同期に競走し、`closed` の処理より後に解決しうる。
     // `#recordUnpushedWorkObservation` を直接呼ばない: 自分で `#persist` するので、直後の `#persist` と二重に書き込む。

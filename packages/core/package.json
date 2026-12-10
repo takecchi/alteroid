@@ -92,6 +92,10 @@
       "types": "./dist/system-error-format.d.ts",
       "import": "./dist/system-error-format.js"
     },
+    "./exit-cause-format": {
+      "types": "./dist/exit-cause-format.d.ts",
+      "import": "./dist/exit-cause-format.js"
+    },
     "./unpushed-work-observation-format": {
       "types": "./dist/unpushed-work-observation-format.d.ts",
       "import": "./dist/unpushed-work-observation-format.js"

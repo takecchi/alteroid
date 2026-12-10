@@ -17,6 +17,7 @@ import type { ToolContext } from './clone-tools-context.js';
 import {
   describeDenials,
   describeManagerCgroupEvents,
+  describeManagerExitCause,
   describeManagerFailure,
   describeManagerSystemError,
   describeRunnerVanished,
@@ -221,6 +222,7 @@ interface ManagerReportNotes {
   runnerVanished: string | null;
   systemError: string | null;
   cgroupEvents: string | null;
+  exitCause: string | null;
   denied: string | null;
   unobserved: string | null;
   unpushedWork: string | null;
@@ -232,6 +234,7 @@ const NO_MANAGER_REPORT_NOTES: ManagerReportNotes = {
   runnerVanished: null,
   systemError: null,
   cgroupEvents: null,
+  exitCause: null,
   denied: null,
   unobserved: null,
   unpushedWork: null,
@@ -312,6 +315,7 @@ function readManagerReportNotes(
   const runnerVanished = describeRunnerVanished(found);
   const systemError = describeManagerSystemError(found);
   const cgroupEvents = describeManagerCgroupEvents(found);
+  const exitCause = describeManagerExitCause(found);
   const denied = describeDenials(pool.denials(found.managerId), deniedSince);
   // 報告が無い枝でも出す: `manager_list` で「何も届いていない」と読んだクローンが掘りに来る先で、黙ると順位を付けた意味が掘った先で消えるため
   const unobserved = describeUnobservedOutcome(found);
@@ -322,6 +326,7 @@ function readManagerReportNotes(
     runnerVanished,
     systemError,
     cgroupEvents,
+    exitCause,
     denied,
     unobserved,
     unpushedWork,
@@ -329,13 +334,14 @@ function readManagerReportNotes(
   };
 }
 
-// 注記の並び: 使用量・runner 消失・システムエラー・cgroup・拒否・観測できていない・未 push・配られていない報告
+// 注記の並び: 使用量・runner 消失・システムエラー・cgroup・落ちた理由の判定・拒否・観測できていない・未 push・配られていない報告
 function listManagerReportNotes(notes: ManagerReportNotes): string[] {
   return [
     notes.usageStopped,
     notes.runnerVanished,
     notes.systemError,
     notes.cgroupEvents,
+    notes.exitCause,
     notes.denied,
     notes.unobserved,
     notes.unpushedWork,

@@ -186,6 +186,7 @@ import { markRescueGoneWhileAlive } from './rescue-cleanup.js';
 import type { RescueSweeper } from './rescue-sweeper.js';
 import type { ManagerRescueStash } from './manager-rescue-stash.js';
 import { withCgroupEventsNote } from './cgroup-events.js';
+import { withExitCauseNote } from './exit-cause.js';
 import { withSystemErrorNote } from './system-error.js';
 import type { NoticeResetMatch } from './token-reset-match.js';
 import { resolveTokenSavingExcerpt } from './token-saving-switches.js';
@@ -484,6 +485,10 @@ export interface ManagerSummary {
   lastSystemError?: NonNullable<Job['lastSystemError']>;
   /** `lastSystemError` と軸が違う（`schema.ts` の `lastCgroupEvents` の doc）。 */
   lastCgroupEvents?: NonNullable<Job['lastCgroupEvents']>;
+  /** `lastFailure` と軸が違う（`schema.ts` の `lastExitCause` の doc）。 */
+  lastExitCause?: NonNullable<Job['lastExitCause']>;
+  /** 同じ判定で続けて落ちた数え（`schema.ts` の `exitCauseStreak` の doc）。 */
+  exitCauseStreak?: NonNullable<Job['exitCauseStreak']>;
   /**
    * `record.job.usageStoppedAt` を素通しにしない: `#usageStopped`（`Set`）が真の参照で、
    * Pool 側が `this.#usageStopped.has(managerId)` で門を通した値だけを引数で渡す。
@@ -5781,9 +5786,14 @@ class Pool implements ManagerPool {
     // 枠の文言で落ちた回に、枠の印を新しく立てたか（下の `failed` の枝）。
     let markedByClosed: string | undefined;
     // 本文を日誌へ先に書く: 合流窓の flush の日誌は内訳の1行だけで個々の本文を含まないので、flush 前にプロセスが落ちると本文がどこにも残らない。
-    const body = withCgroupEventsNote(
-      withSystemErrorNote(event.reason, event.systemError),
-      event.cgroupEvents,
+    // 判定の行は最後に足す: 既存の2行（器の資源・cgroup）の位置を変えないため。続きの数えは `applyClosedToJob` が台帳へ写した後の値を読む
+    const body = withExitCauseNote(
+      withCgroupEventsNote(
+        withSystemErrorNote(event.reason, event.systemError),
+        event.cgroupEvents,
+      ),
+      event.exitCause,
+      record.job.exitCauseStreak,
     );
     await this.#journalExchange(
       'inbound',

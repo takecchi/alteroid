@@ -667,6 +667,8 @@ export const managerSummarySchema = z.object({
   lastFoldedTurn: jobSchema.shape.lastFoldedTurn,
   lastSystemError: jobSchema.shape.lastSystemError,
   lastCgroupEvents: jobSchema.shape.lastCgroupEvents,
+  lastExitCause: jobSchema.shape.lastExitCause,
+  exitCauseStreak: jobSchema.shape.exitCauseStreak,
   usageStoppedAt: jobSchema.shape.usageStoppedAt,
   supersededBy: jobSchema.shape.supersededBy,
   supersedes: jobSchema.shape.supersedes,

@@ -98,6 +98,19 @@ interface AgentRateLimitEvent {
   facts: RateLimitFacts;
 }
 
+/**
+ * provider がモデルへの要求に失敗し、間を置いてやり直すと名乗った合図（Claude の `system/api_retry`）。
+ * `status` は HTTP の状態番号で、応答が無かった（接続の失敗・時間切れ）回は null。`error` は provider が付けた失敗の種類の語で、言い換えない。
+ * 読めない欄は省く（作り物を載せない）。
+ */
+interface AgentRequestRetryEvent {
+  type: 'request_retry';
+  status: number | null;
+  error?: string;
+  attempt?: number;
+  maxRetries?: number;
+}
+
 interface AgentTextDelta {
   type: 'text_delta';
   text: string;
@@ -213,6 +226,7 @@ export type AgentEvent =
   | AgentPermissionDeniedEvent
   | AgentUsageNoticeEvent
   | AgentRateLimitEvent
+  | AgentRequestRetryEvent
   | AgentTextDelta
   | AgentAssistantMessage
   | AgentToolResult

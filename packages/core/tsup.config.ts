@@ -27,6 +27,7 @@ export default defineConfig({
     'src/manager-activity.ts',
     'src/cgroup-events-format.ts',
     'src/system-error-format.ts',
+    'src/exit-cause-format.ts',
     'src/unpushed-work-observation-format.ts',
     'src/journal-diagnostics-format.ts',
     'src/approval-questions-format.ts',

@@ -5427,6 +5427,10 @@ class Clone implements CloneHost {
         return this.#applyRateLimit(event);
       }
 
+      // クローン層では見ない: 再試行の合図は担当（runner）の落ちた理由の手がかりとして足したもので、クローンのターンの失敗は `turn_ended` の構造化した欄で読むため
+      case 'request_retry':
+        return;
+
       case 'text_delta': {
         const turn = this.#sdkSession.turn;
         if (turn) {
