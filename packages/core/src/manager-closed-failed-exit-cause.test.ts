@@ -127,6 +127,20 @@ async function listedOf(pool: ManagerPool, managerId: string) {
   return found;
 }
 
+// 起こし直しの代わり: 落ちた担当へ送り直す（`send()` が台帳を `running` へ戻す。report では終端の `failed` は動かない）
+async function sendAgain(pool: ManagerPool, fake: ManualRunner, managerId: string): Promise<void> {
+  fake.alive.push({
+    liveBackgroundTasks: 0,
+    managerId,
+    status: 'running',
+    cwd: '/work/project',
+    request: '調べて',
+    waiting: [],
+  });
+  await pool.send(managerId, '続けて');
+  expect((await listedOf(pool, managerId)).status).not.toBe('failed');
+}
+
 const EXITED = 'マネージャーのセッションが落ちた: Error: Claude Code process exited with code 1';
 const AUTH: ExitCauseFacts = {
   kind: 'auth',
@@ -164,20 +178,20 @@ describe('closed.exitCause が、[障害] の行と台帳まで届く', () => {
     expect(firstAt).toBeDefined();
 
     for (const round of [2, 3]) {
-      fake.revived('mgr-loop');
-      await vi.waitFor(async () => {
-        expect((await listedOf(pool, 'mgr-loop')).status).not.toBe('failed');
-      });
+      await sendAgain(pool, fake, 'mgr-loop');
       fake.closed('mgr-loop', EXITED, AUTH);
       await vi.waitFor(async () => {
         expect(await failureLinesOf(stores, 'mgr-loop')).toHaveLength(round);
       });
     }
 
+    // 日誌の並びは同じ時刻の行どうしで前後しうるので、行の位置ではなく中身で探す
     const lines = await failureLinesOf(stores, 'mgr-loop');
-    expect(lines[1]).toContain('続けて 2 回目');
-    expect(lines[2]).toContain('続けて 3 回目');
-    expect(lines[2]).toContain(`最初は ${firstAt ?? ''}`);
+    expect(lines.filter((line) => !line.includes('続けて'))).toHaveLength(1);
+    expect(lines.filter((line) => line.includes('続けて 2 回目'))).toHaveLength(1);
+    const third = lines.filter((line) => line.includes('続けて 3 回目'));
+    expect(third).toHaveLength(1);
+    expect(third[0]).toContain(`最初は ${firstAt ?? ''}`);
     expect((await listedOf(pool, 'mgr-loop')).exitCauseStreak).toMatchObject({
       kind: 'auth',
       count: 3,
@@ -192,17 +206,15 @@ describe('closed.exitCause が、[障害] の行と台帳まで届く', () => {
     await vi.waitFor(async () => {
       expect(await failureLinesOf(stores, 'mgr-switch')).toHaveLength(1);
     });
-    fake.revived('mgr-switch');
-    await vi.waitFor(async () => {
-      expect((await listedOf(pool, 'mgr-switch')).status).not.toBe('failed');
-    });
+    await sendAgain(pool, fake, 'mgr-switch');
     fake.closed('mgr-switch', EXITED, { kind: 'quota', basis: '最後の api_retry: status=429' });
     await vi.waitFor(async () => {
       expect(await failureLinesOf(stores, 'mgr-switch')).toHaveLength(2);
     });
     const lines = await failureLinesOf(stores, 'mgr-switch');
-    expect(lines[1]).toContain('枠');
-    expect(lines[1]).not.toContain('続けて');
+    const quota = lines.filter((line) => line.includes('枠（利用上限・429）'));
+    expect(quota).toHaveLength(1);
+    expect(quota[0]).not.toContain('続けて');
     expect((await listedOf(pool, 'mgr-switch')).exitCauseStreak).toMatchObject({
       kind: 'quota',
       count: 1,
