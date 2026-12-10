@@ -146,6 +146,12 @@ export interface AgentManagerSession {
    * 持たない provider は口ごと省く（省いた provider では、分類器の拒否への allow は今までどおり1回だけの許可だけになる）。
    */
   setSessionAllowRules?(rules: readonly string[]): Promise<void>;
+  /**
+   * CLI が initialize に答えるまで待つ。拒否・失敗なら投げる。持たない provider は口ごと省く（待たずに今までどおり進む）。
+   * 開くときの規則の置き直し（`setSessionAllowRules`）は、これが解けた後に投げる: 制御要求は CLI の起動・resume の読み戻しを待たずに期限を数えるため、
+   * 開いた直後に投げると、重い resume では期限に負けて人間が承認した許可が効かなくなる。
+   */
+  initialized?(): Promise<void>;
 }
 
 export interface AgentManagerSessionSpec {
@@ -173,13 +179,6 @@ export interface AgentManagerSessionSpec {
    * Codex の駆動役は渡さない（渡していないことを note に残す）。作業者（`agents`）には足さない。
    */
   plugins?: readonly AgentClonePlugin[];
-  /**
-   * 開いた時点で効かせる許可規則（`Bash(<command>)` の形。委譲先の許可規則 #4952 と生きている一時規則 #4905 をまとめたもの）。
-   * `setSessionAllowRules` を持つ provider は、開くときにこの一覧を最初から効かせる（Claude は `Options.settings.permissions.allow`）。
-   * 開いた直後に `setSessionAllowRules` で置き直さない: 制御要求は CLI の起動・resume の読み戻しを待たずに期限を数え始め、
-   * 重い resume では期限に負けて、人間が承認した許可がそのセッションに効かなくなるため。省く・空なら何も載せない。
-   */
-  sessionAllowRules?: readonly string[];
   sessionLog: AgentSessionLog;
   spawnProcess?: AgentSpawnProcess;
   onPermission: AgentPermissionHandler;

@@ -13,10 +13,11 @@ import { BASH_GUARD_ENV } from './bash-guard-mode.js';
 import { createRunnerHost, type RunnerHost } from './runner.js';
 import type { RunnerEvent } from './runner-protocol.js';
 
-// 開くときの許可規則（委譲先の許可規則 #4952・一時規則 #4905）は `Options.settings.permissions.allow` で渡し、
-// 開いた直後に `applyFlagSettings` で置き直さない。途中の置き直しが失敗したら「置けていない」印を持ち、
-// 次のターンの頭（`send`）か次の道具呼び出し（PreToolUse）で置き直す。
-// 開いた直後の置き直しは、CLI の起動・resume の読み戻しも含めて 10 秒を数え、ControlRequestTimeoutError で負けていた。
+// 開くときの許可規則（委譲先の許可規則 #4952・一時規則 #4905）は、CLI が initialize に答えてから `applyFlagSettings` で置く。
+// 置き直しが済むか失敗が決まるまで、最初の入力は CLI へ流さない（関門）。`Options.settings.permissions.allow` には載せない:
+// 実 CLI で、そちらの規則は後の `applyFlagSettings` でも消えず、取り消した許可も1回だけのはずの一時規則も残ると実測したため。
+// 置き直しが失敗したら入力を止め続けず、「置けていない」印を持って、次のターンの頭（`send`）か次の道具呼び出し（PreToolUse）で置き直す。
+// 開いた直後に投げていた置き直しは、CLI の起動・resume の読み戻しも含めて 10 秒を数え、ControlRequestTimeoutError で負けていた。
 
 const DENY_ENV = { [BASH_GUARD_ENV]: 'deny' };
 
@@ -27,6 +28,15 @@ interface Started {
   flagAllows: string[][];
   /** `applyFlagSettings` が呼ばれた回数（失敗・答えない回も数える）。 */
   applyCalls: () => number;
+  /** 'apply'（置き直しが呼ばれた）と 'input'（入力が CLI へ流れた）を、起きた順に並べる。 */
+  log: string[];
+  /** CLI へ流れた入力。 */
+  inputs: string[];
+  /** 入力の流れ（spec.input）が終わった。 */
+  inputEnded: () => boolean;
+  /** `manualInit` のとき、initialize を解く・拒否する。 */
+  resolveInit: () => void;
+  rejectInit: (error: Error) => void;
 }
 
 interface FakeOptions {
@@ -36,20 +46,54 @@ interface FakeOptions {
   hangApplyAt?: ReadonlySet<number>;
   /** 置き直しを待つ期限（ms）。省けば既定。 */
   sessionAllowRulesTimeoutMs?: number;
+  /** true なら `initializationResult` は試験が解くまで解けない。省けば最初から解けている。 */
+  manualInit?: boolean;
 }
 
 function fakeRunnerSdk(fake: FakeOptions = {}): { fn: typeof sdkQuery; started: Started[] } {
   const started: Started[] = [];
-  const fn = ((input: { options: Options }) => {
+  const fn = ((input: { prompt: unknown; options: Options }) => {
     let finish: (() => void) | undefined;
     let applyCount = 0;
+    let ended = false;
+    let resolveInit: () => void = () => undefined;
+    let rejectInit: (error: Error) => void = () => undefined;
+    const initPromise =
+      fake.manualInit === true
+        ? new Promise<void>((resolve, reject) => {
+            resolveInit = resolve;
+            rejectInit = reject;
+          })
+        : Promise.resolve();
+    // 拒否を誰も待たない回で未処理の拒否にならないよう、副の枝を付けておく
+    initPromise.catch(() => undefined);
     const record: Started = {
       options: input.options,
       finish: () => finish?.(),
       flagAllows: [],
       applyCalls: () => applyCount,
+      log: [],
+      inputs: [],
+      inputEnded: () => ended,
+      resolveInit: () => resolveInit(),
+      rejectInit: (error) => rejectInit(error),
     };
     started.push(record);
+    // 入力の流れを読み続ける（本物の SDK は initialize を書いた後に読む）。読まないと関門が見えない
+    void (async () => {
+      try {
+        for await (const message of input.prompt as AsyncIterable<{
+          message: { content: unknown };
+        }>) {
+          record.log.push('input');
+          record.inputs.push(String(message.message.content));
+        }
+      } catch {
+        // 読み手が落ちても、この fake では何もしない
+      } finally {
+        ended = true;
+      }
+    })();
     async function* generate(): AsyncGenerator<SDKMessage, void> {
       yield {
         type: 'system',
@@ -64,6 +108,7 @@ function fakeRunnerSdk(fake: FakeOptions = {}): { fn: typeof sdkQuery; started: 
     const applyFlagSettings = async (settings: { permissions?: { allow?: string[] } }) => {
       const at = applyCount;
       applyCount += 1;
+      record.log.push('apply');
       if (fake.failApplyAt?.has(at) === true)
         throw new Error('control channel が閉じている（テスト）');
       if (fake.hangApplyAt?.has(at) === true) await new Promise<never>(() => undefined);
@@ -73,6 +118,10 @@ function fakeRunnerSdk(fake: FakeOptions = {}): { fn: typeof sdkQuery; started: 
       close: () => record.finish(),
       interrupt: async () => undefined,
       applyFlagSettings,
+      initializationResult: async () => {
+        await initPromise;
+        return {} as never;
+      },
     }) as unknown as Query;
   }) as unknown as typeof sdkQuery;
   return { fn, started };
@@ -96,18 +145,16 @@ type NoteEvent = Extract<RunnerEvent, { type: 'note' }>;
 const notesOf = (events: readonly RunnerEvent[]) =>
   events.filter((event): event is NoteEvent => event.type === 'note').map((n) => n.text);
 
-// 開いた時点の規則（`Options.settings.permissions.allow`）。`permissions` キーごと無ければ undefined
 function settingsOf(options: Options | undefined): Record<string, unknown> {
   const settings = options?.settings;
   if (settings === undefined || typeof settings === 'string') return {};
   return settings as Record<string, unknown>;
 }
-const allowOf = (options: Options | undefined) =>
-  (settingsOf(options).permissions as { allow?: string[] } | undefined)?.allow;
 
 const UNPLACED = '置けていない印を立てた';
 const RECOVERED = 'セッションの許可規則が揃った';
 const CLOSED_UNPLACED = 'セッションが閉じたとき、許可規則の置き直しが済んでいなかった';
+const OPEN_FAILED = '置けないまま最初の入力を流した';
 
 let dir: string;
 let host: RunnerHost | undefined;
@@ -137,6 +184,13 @@ function makeHost(fake: FakeOptions = {}) {
   return { host, events, started };
 }
 
+// 開くときの置き直しが決着し、最初の入力が流れるまで待つ
+async function untilFirstInput(s: Started) {
+  await vi.waitFor(() => {
+    if (!s.log.includes('input')) throw new Error('最初の入力待ち');
+  });
+}
+
 async function denyThenAllow(started: Started, h: RunnerHost, command: string, id: string) {
   const denial = fire(started.options, 'PermissionDenied', {
     tool_name: 'Bash',
@@ -156,23 +210,35 @@ const preToolUse = (started: Started, id: string, command = 'echo other') =>
     tool_use_id: id,
   });
 
-describe('開くときの規則は Options.settings で渡す', () => {
-  it('開いたとき、規則が settings.permissions.allow に載り、開いた直後に applyFlagSettings は呼ばれない', async () => {
-    const { host: h, started, events } = makeHost();
+describe('開くときの規則は、initialize が答えてから applyFlagSettings で置き、その後で最初の入力を流す', () => {
+  it('initialize が解ける前は置かず、入力も流さない。解けた後に置き、その後で入力が流れる', async () => {
+    const { host: h, started, events } = makeHost({ manualInit: true });
     h.setPermissionRules(['Bash(gh pr view 1)', 'Bash(make test)']);
     await h.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
     await tick();
-    expect(allowOf(started[0]?.options)).toEqual(['Bash(gh pr view 1)', 'Bash(make test)']);
-    expect(started[0]?.applyCalls()).toBe(0);
+    await tick();
+    const s = started[0] as Started;
+    expect(s.log).toEqual([]);
+    expect(s.applyCalls()).toBe(0);
+
+    s.resolveInit();
+    await untilFirstInput(s);
+    expect(s.log).toEqual(['apply', 'input']);
+    expect(s.flagAllows).toEqual([['Bash(gh pr view 1)', 'Bash(make test)']]);
+    // settings には載せない（載せると後から消せない）
+    expect(settingsOf(s.options)).not.toHaveProperty('permissions');
     // 規則の本文を note に出さない
     expect(notesOf(events).some((n) => n.includes('gh pr view'))).toBe(false);
+    // 置けたので印は立たない
+    expect(notesOf(events).some((n) => n.includes(UNPLACED))).toBe(false);
   });
 
-  it('resume（開き直し）でも、規則が settings.permissions.allow に載り、applyFlagSettings は呼ばれない', async () => {
-    const { host: h, started } = makeHost();
+  it('resume（開き直し）でも、同じ関門を通る', async () => {
+    const { host: h, started } = makeHost({ manualInit: true });
     h.setPermissionRules(['Bash(gh pr view 1)']);
     await h.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
-    await tick();
+    (started[0] as Started).resolveInit();
+    await untilFirstInput(started[0] as Started);
     await h.stop('mgr-1');
     await h.resume({
       managerId: 'mgr-1',
@@ -182,27 +248,141 @@ describe('開くときの規則は Options.settings で渡す', () => {
       message: '続きです',
     });
     await tick();
-    expect(started).toHaveLength(2);
-    expect(started[1]?.options.resume).toBe('sess-1');
-    expect(allowOf(started[1]?.options)).toEqual(['Bash(gh pr view 1)']);
-    expect(started[1]?.applyCalls()).toBe(0);
-  });
-
-  it('規則が無いとき、settings に permissions キーが無い（今までの settings のまま）', async () => {
-    const { host: h, started } = makeHost();
-    await h.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
     await tick();
-    expect(settingsOf(started[0]?.options)).not.toHaveProperty('permissions');
-    expect(started[0]?.applyCalls()).toBe(0);
+    const s = started[1] as Started;
+    expect(s.options.resume).toBe('sess-1');
+    expect(s.log).toEqual([]);
+    expect(settingsOf(s.options)).not.toHaveProperty('permissions');
+
+    s.resolveInit();
+    await untilFirstInput(s);
+    expect(s.log).toEqual(['apply', 'input']);
+    expect(s.flagAllows).toEqual([['Bash(gh pr view 1)']]);
   });
 
-  it('規則を空にした後の開き直しでも、permissions キーは載らない', async () => {
-    const { host: h, started } = makeHost();
+  it('規則が0件なら関門を置かず、applyFlagSettings も呼ばず、settings に permissions も載せない', async () => {
+    // initialize が解けないままでも、入力は流れる
+    const { host: h, started } = makeHost({ manualInit: true });
+    await h.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
+    const s = started[0] as Started;
+    await untilFirstInput(s);
+    expect(s.log).toEqual(['input']);
+    expect(s.applyCalls()).toBe(0);
+    expect(settingsOf(s.options)).not.toHaveProperty('permissions');
+  });
+
+  it('規則を空にした後の開き直しでも、関門を置かず permissions も載せない', async () => {
+    const { host: h, started } = makeHost({ manualInit: true });
     h.setPermissionRules(['Bash(gh pr view 1)']);
     h.setPermissionRules([]);
     await h.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
+    const s = started[0] as Started;
+    await untilFirstInput(s);
+    expect(s.applyCalls()).toBe(0);
+    expect(settingsOf(s.options)).not.toHaveProperty('permissions');
+  });
+});
+
+describe('開くときの置き直しが失敗しても、入力を止め続けない', () => {
+  it('置き直しが答えなければ期限で諦め、印を立てて入力を流し、次の PreToolUse で置けて回復する', async () => {
+    const {
+      host: h,
+      started,
+      events,
+    } = makeHost({
+      hangApplyAt: new Set([0]),
+      sessionAllowRulesTimeoutMs: 1,
+    });
+    h.setPermissionRules(['Bash(gh pr view 1)']);
+    await h.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
+    const s = started[0] as Started;
+    await untilFirstInput(s);
+    // 置き直しを投げた後で、入力が流れる
+    expect(s.log).toEqual(['apply', 'input']);
+    await vi.waitFor(() => {
+      if (!notesOf(events).some((n) => n.includes(OPEN_FAILED))) throw new Error('note 待ち');
+    });
+    const note = notesOf(events).find((n) => n.includes(OPEN_FAILED));
+    expect(note).toContain('以内に返らなかった');
+    expect(note).toContain('印が下りるまで、人間が承認した許可は効かない');
+    expect(note).toContain(UNPLACED);
+    expect(note).toContain('担当 mgr-1');
+    expect(note).not.toContain('gh pr view');
+    expect(s.flagAllows).toEqual([]);
+
+    await preToolUse(s, 'tu-1');
     await tick();
-    expect(settingsOf(started[0]?.options)).not.toHaveProperty('permissions');
+    expect(s.flagAllows).toEqual([['Bash(gh pr view 1)']]);
+    const recovered = notesOf(events).filter((n) => n.includes(RECOVERED));
+    expect(recovered).toHaveLength(1);
+    expect(recovered[0]).toContain('道具呼び出しが 1 回走った');
+  });
+
+  it('置き直しが例外で失敗しても、印を立てて入力を流し、次の入力（send）で置けて回復する', async () => {
+    const { host: h, started, events } = makeHost({ failApplyAt: new Set([0]) });
+    h.setPermissionRules(['Bash(gh pr view 1)']);
+    await h.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
+    const s = started[0] as Started;
+    await untilFirstInput(s);
+    await vi.waitFor(() => {
+      if (!notesOf(events).some((n) => n.includes(OPEN_FAILED))) throw new Error('note 待ち');
+    });
+
+    expect(await h.send('mgr-1', '次の入力です')).toBe(true);
+    await vi.waitFor(() => {
+      if (s.flagAllows.length !== 1) throw new Error('置き直し待ち');
+    });
+    expect(s.flagAllows).toEqual([['Bash(gh pr view 1)']]);
+    await vi.waitFor(() => {
+      if (!notesOf(events).some((n) => n.includes(RECOVERED))) throw new Error('回復の note 待ち');
+    });
+    const recovered = notesOf(events).filter((n) => n.includes(RECOVERED));
+    expect(recovered).toHaveLength(1);
+    expect(recovered[0]).toContain('道具呼び出しが 0 回走った');
+  });
+
+  it('initialize が拒否されたら、置かずに関門を開け、入力は止まり続けない', async () => {
+    const { host: h, started } = makeHost({ manualInit: true });
+    h.setPermissionRules(['Bash(gh pr view 1)']);
+    await h.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
+    const s = started[0] as Started;
+    await tick();
+    expect(s.log).toEqual([]);
+
+    s.rejectInit(new Error('initialize が拒否された（テスト）'));
+    await untilFirstInput(s);
+    expect(s.log).toEqual(['input']);
+    expect(s.applyCalls()).toBe(0);
+  });
+
+  it('initialize が解けないまま読み手が終わっても、入力の流れは止まり続けない', async () => {
+    const { host: h, started } = makeHost({ manualInit: true });
+    h.setPermissionRules(['Bash(gh pr view 1)']);
+    await h.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
+    const s = started[0] as Started;
+    await tick();
+    expect(s.inputEnded()).toBe(false);
+
+    s.finish();
+    await vi.waitFor(() => {
+      if (!s.inputEnded()) throw new Error('入力の流れが終わるのを待つ');
+    });
+    expect(s.applyCalls()).toBe(0);
+  });
+
+  it('initialize が解けないまま stop しても、stop は戻り、入力の流れは止まり続けない', async () => {
+    const { host: h, started } = makeHost({ manualInit: true });
+    h.setPermissionRules(['Bash(gh pr view 1)']);
+    await h.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
+    const s = started[0] as Started;
+    await tick();
+    expect(s.log).toEqual([]);
+
+    await h.stop('mgr-1');
+    await vi.waitFor(() => {
+      if (!s.inputEnded()) throw new Error('入力の流れが終わるのを待つ');
+    });
+    expect(s.applyCalls()).toBe(0);
   });
 });
 
@@ -231,19 +411,24 @@ describe('途中の置き直しが失敗したら、印を持って次の機会�
       started,
       events,
     } = makeHost({
-      hangApplyAt: new Set([0]),
+      // 0: 開くときの置き直し、1: 一時規則を足す回（答えない）
+      hangApplyAt: new Set([1]),
       sessionAllowRulesTimeoutMs: 1,
     });
     h.setPermissionRules(['Bash(gh pr view 1)']);
     await h.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
     const s = started[0] as Started;
+    await untilFirstInput(s);
+    await vi.waitFor(() => {
+      if (s.flagAllows.length !== 1) throw new Error('開くときの置き直し待ち');
+    });
     await denyThenAllow(s, h, 'echo apply-hangs', 'tu-1');
-    expect(s.flagAllows).toEqual([]);
+    expect(s.flagAllows).toEqual([['Bash(gh pr view 1)']]);
 
     await preToolUse(s, 'tu-2');
     await tick();
     // 外れた一時規則を含まない、いまの一覧が丸ごと置かれる
-    expect(s.flagAllows).toEqual([['Bash(gh pr view 1)']]);
+    expect(s.flagAllows).toEqual([['Bash(gh pr view 1)'], ['Bash(gh pr view 1)']]);
     const recovered = notesOf(events).filter((n) => n.includes(RECOVERED));
     expect(recovered).toHaveLength(1);
     expect(recovered[0]).toContain('置き直せた');
@@ -255,7 +440,7 @@ describe('途中の置き直しが失敗したら、印を持って次の機会�
     // 置けたので印は下りている: 以後の道具呼び出しでは置き直さず、回復の note も増えない
     await preToolUse(s, 'tu-3');
     await tick();
-    expect(s.applyCalls()).toBe(2);
+    expect(s.applyCalls()).toBe(3);
     expect(notesOf(events).filter((n) => n.includes(RECOVERED))).toHaveLength(1);
   });
 
@@ -265,17 +450,20 @@ describe('途中の置き直しが失敗したら、印を持って次の機会�
       started,
       events,
     } = makeHost({
-      hangApplyAt: new Set([0]),
+      hangApplyAt: new Set([1]),
       sessionAllowRulesTimeoutMs: 1,
     });
     h.setPermissionRules(['Bash(gh pr view 1)']);
     await h.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
     const s = started[0] as Started;
+    await vi.waitFor(() => {
+      if (s.flagAllows.length !== 1) throw new Error('開くときの置き直し待ち');
+    });
     await denyThenAllow(s, h, 'echo apply-hangs', 'tu-1');
 
     expect(await h.send('mgr-1', '次の入力です')).toBe(true);
     await tick();
-    expect(s.flagAllows).toEqual([['Bash(gh pr view 1)']]);
+    expect(s.flagAllows).toEqual([['Bash(gh pr view 1)'], ['Bash(gh pr view 1)']]);
     const recovered = notesOf(events).filter((n) => n.includes(RECOVERED));
     expect(recovered).toHaveLength(1);
     expect(recovered[0]).toContain('道具呼び出しが 0 回走った');
@@ -287,22 +475,25 @@ describe('途中の置き直しが失敗したら、印を持って次の機会�
       started,
       events,
     } = makeHost({
-      // 0: 一時規則を足す回（失敗）、1: 1回目の PreToolUse の置き直し（失敗）、2: 2回目の PreToolUse の置き直し（成功）
-      failApplyAt: new Set([0, 1]),
+      // 0: 開くときの置き直し（成功）、1: 一時規則を足す回（失敗）、2: 1回目の PreToolUse の置き直し（失敗）、3: 2回目（成功）
+      failApplyAt: new Set([1, 2]),
     });
     h.setPermissionRules(['Bash(gh pr view 1)']);
     await h.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
     const s = started[0] as Started;
+    await vi.waitFor(() => {
+      if (s.flagAllows.length !== 1) throw new Error('開くときの置き直し待ち');
+    });
     await denyThenAllow(s, h, 'echo apply-fails', 'tu-1');
 
     await preToolUse(s, 'tu-2');
     await tick();
-    expect(s.flagAllows).toEqual([]);
+    expect(s.flagAllows).toEqual([['Bash(gh pr view 1)']]);
     expect(notesOf(events).some((n) => n.includes(RECOVERED))).toBe(false);
 
     await preToolUse(s, 'tu-3');
     await tick();
-    expect(s.flagAllows).toEqual([['Bash(gh pr view 1)']]);
+    expect(s.flagAllows).toEqual([['Bash(gh pr view 1)'], ['Bash(gh pr view 1)']]);
     const recovered = notesOf(events).filter((n) => n.includes(RECOVERED));
     expect(recovered).toHaveLength(1);
     expect(recovered[0]).toContain('道具呼び出しが 2 回走った');
@@ -318,35 +509,42 @@ describe('途中の置き直しが失敗したら、印を持って次の機会�
         started,
         events,
       } = makeHost({
-        // 一覧の変更の置き直し（0 回目）を失敗させて印を立て、PreToolUse の置き直し（1 回目）を答えさせない
-        failApplyAt: new Set([0]),
-        hangApplyAt: new Set([1]),
+        // 0: 開くときの置き直し（成功）、1: 一覧の変更の置き直し（失敗して印が立つ）、2: PreToolUse の置き直し（答えない）
+        failApplyAt: new Set([1]),
+        hangApplyAt: new Set([2]),
         sessionAllowRulesTimeoutMs: 3000,
       });
       h.setPermissionRules(['Bash(gh pr view 1)']);
       await h.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
       const s = started[0] as Started;
+      await vi.waitFor(() => {
+        if (s.flagAllows.length !== 1) throw new Error('開くときの置き直し待ち');
+      });
       h.setPermissionRules(['Bash(make test)']);
       await tick();
-      expect(s.applyCalls()).toBe(1);
+      expect(s.applyCalls()).toBe(2);
       expect(notesOf(events).some((n) => n.includes(UNPLACED))).toBe(true);
 
       await preToolUse(s, 'tu-1');
       await tick();
-      expect(s.applyCalls()).toBe(2);
+      expect(s.applyCalls()).toBe(3);
       // 飛んでいる間の道具呼び出し・入力は重ねない
       await preToolUse(s, 'tu-2');
       await h.send('mgr-1', '入力');
       await tick();
-      expect(s.applyCalls()).toBe(2);
+      expect(s.applyCalls()).toBe(3);
     },
   );
 
   it('一覧の変更の置き直し（reapplyPermissionRules）の失敗でも印を立て、次の入力で置き直す', async () => {
-    const { host: h, started, events } = makeHost({ failApplyAt: new Set([0]) });
+    // 0: 開くときの置き直し（成功）、1: 一覧の変更の置き直し（失敗）
+    const { host: h, started, events } = makeHost({ failApplyAt: new Set([1]) });
     h.setPermissionRules(['Bash(gh pr view 1)']);
     await h.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
     const s = started[0] as Started;
+    await vi.waitFor(() => {
+      if (s.flagAllows.length !== 1) throw new Error('開くときの置き直し待ち');
+    });
     h.setPermissionRules(['Bash(make test)']);
     await tick();
     const note = notesOf(events).find((n) => n.includes('委譲先の許可規則'));
@@ -355,7 +553,7 @@ describe('途中の置き直しが失敗したら、印を持って次の機会�
 
     await h.send('mgr-1', '次の入力です');
     await tick();
-    expect(s.flagAllows).toEqual([['Bash(make test)']]);
+    expect(s.flagAllows).toEqual([['Bash(gh pr view 1)'], ['Bash(make test)']]);
     expect(notesOf(events).filter((n) => n.includes(RECOVERED))).toHaveLength(1);
   });
 
@@ -387,11 +585,15 @@ describe('途中の置き直しが失敗したら、印を持って次の機会�
     h.setPermissionRules(['Bash(gh pr view 1)']);
     await h.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
     const s = started[0] as Started;
+    await vi.waitFor(() => {
+      if (s.flagAllows.length !== 1) throw new Error('開くときの置き直し待ち');
+    });
     await preToolUse(s, 'tu-1');
     await h.send('mgr-1', '入力');
     await preToolUse(s, 'tu-2');
     await tick();
-    expect(s.applyCalls()).toBe(0);
+    // 開くときの1回だけ
+    expect(s.applyCalls()).toBe(1);
     expect(notesOf(events).some((n) => n.includes(RECOVERED))).toBe(false);
   });
 

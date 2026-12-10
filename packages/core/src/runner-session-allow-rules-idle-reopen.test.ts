@@ -17,8 +17,9 @@ import { createRunnerHost, type RunnerHost } from './runner.js';
 import type { RunnerEvent } from './runner-protocol.js';
 
 // 手が空いて畳んだ CLI を次の入力で開き直す回は、セッションの規則の帳面（一時規則 #4905）が生きたまま `#open` を通る。
-// 開き直しは、期限切れの一時規則を spec に載せる前に掃き（置き直しは投げない）、生きている分と委譲先の許可規則（#4952）を
-// `Options.settings.permissions.allow` で渡す。置けていない印が立っていたら、それで揃うので下ろす。
+// 開き直しは、期限切れの一時規則を先に掃き（置き直しは投げない）、生きている分と委譲先の許可規則（#4952）を
+// `applyFlagSettings` で置く（`Options.settings.permissions.allow` には載せない: そちらの規則は後から消せず、
+// 取り消した許可も1回だけのはずの一時規則も残るため）。置けていない印が立っていたら、置けたところで下ろす。
 
 const TTL = 10 * 60 * 1000;
 const RELEASE_AFTER_MS = 400;
@@ -102,7 +103,7 @@ function fakeSdk(fake: { failApplyAt?: ReadonlySet<number> } = {}) {
 
 async function fire(
   options: Options,
-  hookName: 'PermissionDenied',
+  hookName: 'PermissionDenied' | 'PreToolUse' | 'PostToolUse',
   input: Record<string, unknown>,
 ): Promise<HookJSONOutput> {
   const hook = options.hooks?.[hookName]?.[0]?.hooks?.[0];
@@ -116,10 +117,11 @@ type NoteEvent = Extract<RunnerEvent, { type: 'note' }>;
 const notesOf = (events: readonly RunnerEvent[]) =>
   events.filter((event): event is NoteEvent => event.type === 'note').map((n) => n.text);
 
-function allowOf(options: Options | undefined): string[] | undefined {
+// 開き直しの settings に `permissions` が載っていないこと（載ると後から消せない）
+function hasPermissionsInSettings(options: Options | undefined): boolean {
   const settings = options?.settings;
-  if (settings === undefined || typeof settings === 'string') return undefined;
-  return settings.permissions?.allow;
+  if (settings === undefined || typeof settings === 'string') return false;
+  return 'permissions' in settings;
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -209,14 +211,18 @@ async function finishAnotherTurn(h: RunnerHost, events: readonly RunnerEvent[]):
   );
 }
 
-describe('手が空いて畳んだ CLI の開き直しでも、開く時点の規則は Options.settings で渡す', () => {
-  it('生きている一時規則と委譲先の許可規則が settings.permissions.allow に載り、開いた直後に置き直さない', async () => {
+describe('手が空いて畳んだ CLI の開き直しでも、開く時点の規則は applyFlagSettings で置く', () => {
+  it('生きている一時規則と委譲先の許可規則は applyFlagSettings で置かれ、settings には載らない', async () => {
     const { host: h, events, started } = setup();
     h.setPermissionRules(['Bash(gh pr view 1)']);
     await h.start({ managerId: 'mgr-1', request: '調べて', cwd: '/work/project' });
     await firstReport(events);
     await denyThenAllow(started[0] as Started, h, 'echo live-rule', 'tu-1');
-    expect(started[0]?.flagAllows).toEqual([['Bash(gh pr view 1)', 'Bash(echo live-rule)']]);
+    // 0 回目: 開くときの置き直し、1 回目: 一時規則を足す回
+    expect(started[0]?.flagAllows).toEqual([
+      ['Bash(gh pr view 1)'],
+      ['Bash(gh pr view 1)', 'Bash(echo live-rule)'],
+    ]);
     await finishAnotherTurn(h, events);
     await waitForRelease(started);
 
@@ -224,12 +230,54 @@ describe('手が空いて畳んだ CLI の開き直しでも、開く時点の�
     await vi.waitFor(() => {
       if (started[1] === undefined) throw new Error('開き直していない');
     });
-    expect(allowOf(started[1]?.options)).toEqual(['Bash(gh pr view 1)', 'Bash(echo live-rule)']);
-    await tick();
-    expect(started[1]?.applyCalls()).toBe(0);
+    expect(hasPermissionsInSettings(started[1]?.options)).toBe(false);
+    await vi.waitFor(() => {
+      if (started[1]?.flagAllows.length !== 1) throw new Error('開き直しの置き直し待ち');
+    });
+    expect(started[1]?.flagAllows).toEqual([['Bash(gh pr view 1)', 'Bash(echo live-rule)']]);
+    // 置いた後で最初の入力が流れる
+    await vi.waitFor(() => {
+      if (started[1]?.inputs.includes('つづけて') !== true) throw new Error('入力待ち');
+    });
   });
 
-  it('期限切れの一時規則は spec に載らない（期限切れの note は出し、置き直しは投げない）', async () => {
+  it('使った後の置き直しで一時規則が一覧から消え、開き直しでも戻らない', async () => {
+    const { host: h, events, started } = setup();
+    h.setPermissionRules(['Bash(gh pr view 1)']);
+    await h.start({ managerId: 'mgr-1', request: '調べて', cwd: '/work/project' });
+    await firstReport(events);
+    const s = started[0] as Started;
+    await denyThenAllow(s, h, 'echo rule-use', 'tu-1');
+    await fire(s.options, 'PreToolUse', {
+      tool_name: 'Bash',
+      tool_input: { command: 'echo rule-use' },
+      tool_use_id: 'tu-2',
+    });
+    await fire(s.options, 'PostToolUse', {
+      tool_name: 'Bash',
+      tool_input: { command: 'echo rule-use' },
+      tool_use_id: 'tu-2',
+      tool_response: {},
+    });
+    await vi.waitFor(() => {
+      if (s.flagAllows.length < 3) throw new Error('使った後の置き直し待ち');
+    });
+    expect(s.flagAllows.at(-1)).toEqual(['Bash(gh pr view 1)']);
+    await finishAnotherTurn(h, events);
+    await waitForRelease(started);
+
+    expect(await h.send('mgr-1', 'つづけて')).toBe(true);
+    await vi.waitFor(() => {
+      if (started[1] === undefined) throw new Error('開き直していない');
+    });
+    expect(hasPermissionsInSettings(started[1]?.options)).toBe(false);
+    await vi.waitFor(() => {
+      if (started[1]?.flagAllows.length !== 1) throw new Error('開き直しの置き直し待ち');
+    });
+    expect(started[1]?.flagAllows).toEqual([['Bash(gh pr view 1)']]);
+  });
+
+  it('期限切れの一時規則は置かれない（期限切れの note は出し、掃いたことによる置き直しは投げない）', async () => {
     const { host: h, events, started } = setup();
     h.setPermissionRules(['Bash(gh pr view 1)']);
     await h.start({ managerId: 'mgr-1', request: '調べて', cwd: '/work/project' });
@@ -244,16 +292,20 @@ describe('手が空いて畳んだ CLI の開き直しでも、開く時点の�
     await vi.waitFor(() => {
       if (started[1] === undefined) throw new Error('開き直していない');
     });
-    expect(allowOf(started[1]?.options)).toEqual(['Bash(gh pr view 1)']);
-    await tick();
-    expect(started[1]?.applyCalls()).toBe(0);
+    expect(hasPermissionsInSettings(started[1]?.options)).toBe(false);
+    await vi.waitFor(() => {
+      if (started[1]?.flagAllows.length !== 1) throw new Error('開き直しの置き直し待ち');
+    });
+    // 掃いた後の一覧だけを1回置く（期限切れの一時規則は含まない）
+    expect(started[1]?.flagAllows).toEqual([['Bash(gh pr view 1)']]);
+    expect(started[1]?.applyCalls()).toBe(1);
     expect(started[0]?.applyCalls()).toBe(appliedBefore);
     const expired = notesOf(events).filter((n) => n.includes('分の期限が切れたので外した'));
     expect(expired).toHaveLength(1);
     expect(expired[0]).toContain('担当 mgr-1');
   });
 
-  it('規則が1本も無い開き直しでは、settings に permissions キーが無い', async () => {
+  it('規則が1本も無い開き直しでは、settings に permissions キーが無く、applyFlagSettings も呼ばれない', async () => {
     const { host: h, events, started } = setup();
     await h.start({ managerId: 'mgr-1', request: '調べて', cwd: '/work/project' });
     await firstReport(events);
@@ -263,10 +315,15 @@ describe('手が空いて畳んだ CLI の開き直しでも、開く時点の�
       if (started[1] === undefined) throw new Error('開き直していない');
     });
     expect(started[1]?.options.settings).not.toHaveProperty('permissions');
+    await vi.waitFor(() => {
+      if (started[1]?.inputs.includes('つづけて') !== true) throw new Error('入力待ち');
+    });
+    expect(started[1]?.applyCalls()).toBe(0);
   });
 
-  it('置けていない印が立っていた担当は、開き直しで一覧を最初から載せて揃い、回復の note が出る', async () => {
-    const { host: h, events, started } = setup({ failApplyAt: new Set([0]) });
+  it('置けていない印が立っていた担当は、開き直しの置き直しが成功して揃い、回復の note が出る', async () => {
+    // 0 回目: 開くときの置き直し（成功）、1 回目: 一覧の変更の置き直し（失敗）
+    const { host: h, events, started } = setup({ failApplyAt: new Set([1]) });
     h.setPermissionRules(['Bash(gh pr view 1)']);
     await h.start({ managerId: 'mgr-1', request: '調べて', cwd: '/work/project' });
     await firstReport(events);
@@ -280,11 +337,13 @@ describe('手が空いて畳んだ CLI の開き直しでも、開く時点の�
     await vi.waitFor(() => {
       if (started[1] === undefined) throw new Error('開き直していない');
     });
-    expect(allowOf(started[1]?.options)).toEqual(['Bash(make test)']);
-    await tick();
-    expect(started[1]?.applyCalls()).toBe(0);
+    expect(hasPermissionsInSettings(started[1]?.options)).toBe(false);
+    await vi.waitFor(() => {
+      if (started[1]?.flagAllows.length !== 1) throw new Error('開き直しの置き直し待ち');
+    });
+    expect(started[1]?.flagAllows).toEqual([['Bash(make test)']]);
     const recovered = notesOf(events).filter((n) => n.includes('セッションの許可規則が揃った'));
     expect(recovered).toHaveLength(1);
-    expect(recovered[0]).toContain('開き直しで一覧を最初から載せた');
+    expect(recovered[0]).toContain('置き直せた');
   });
 });

@@ -34,8 +34,7 @@ export function toClaudePermissionResult(decision: AgentPermissionDecision): Per
 /**
  * flag 層の `permissions` を、alteroid が足した一時規則（#4905）だけで丸ごと置き直す。
  * 差分で足し引きしない: 2回目の呼び出しは `permissions` を丸ごと置き換えるので、毎回一覧の全部を渡すほかないため。
- * マネージャーの `Options.settings`（`buildManagerSessionOptions`）は、開く時点の規則を `permissions.allow` で持つ（`spec.sessionAllowRules`）。
- * 置き直しは `permissions` を丸ごと置き換えるので、runner は開いた時点の分も含めた一覧の全部を渡す（`mergeSessionAllowRules`）。そうしないと開く時点の規則が消える。
+ * マネージャーの `Options.settings`（`buildManagerSessionOptions`）は `permissions` を持たないので、置き直しで消える規則は無い。
  * user/project/local の設定ファイルの規則は別の層なので、ここでは触らない。
  */
 // [sdk-verbatim Query.applyFlagSettings]
@@ -111,6 +110,10 @@ export class ClaudeManagerDriver implements AgentManagerDriver {
       ...(typeof (q as Partial<Query>).applyFlagSettings === 'function'
         ? { setSessionAllowRules: (rules: readonly string[]) => setFlagAllowRules(q, rules) }
         : {}),
+      // `initializationResult` を持たない Query（テストの fake）では口ごと省く: 待たずに今までどおり進むため
+      ...(typeof (q as Partial<Query>).initializationResult === 'function'
+        ? { initialized: async () => void (await q.initializationResult()) }
+        : {}),
     };
   }
 
@@ -130,9 +133,6 @@ export class ClaudeManagerDriver implements AgentManagerDriver {
       ...(spec.mcpServers === undefined ? {} : { mcpServers: spec.mcpServers }),
       ...(file === undefined ? {} : { mcpConfigPath: file.path }),
       ...(spec.plugins === undefined ? {} : { plugins: spec.plugins }),
-      ...(spec.sessionAllowRules === undefined
-        ? {}
-        : { sessionAllowRules: spec.sessionAllowRules }),
       sessionStore: toSessionStore(spec.sessionLog),
       ...(spec.resume === undefined ? {} : { resume: spec.resume }),
       ...(spawnProcess === undefined

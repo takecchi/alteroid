@@ -687,11 +687,6 @@ interface ManagerSessionOptionsRequest {
    * `AgentDefinition.skills` は名前の配列しか取れず、列挙すると増えた分に追いつかない。
    */
   plugins?: readonly ClonePluginRequest[];
-  /**
-   * 開いた時点の許可規則（`Bash(<command>)` の形）。在って空でなければ `settings.permissions.allow` に載せる。
-   * 省く・空なら `permissions` キーごと載せない（規則を置いていない構成の `settings` を動かさない）。
-   */
-  sessionAllowRules?: readonly string[];
 }
 
 // 空なら載せない: 登録を置いていない構成の挙動を動かさないため
@@ -750,7 +745,6 @@ export function buildManagerSessionOptions(request: ManagerSessionOptionsRequest
     mcpServers,
     mcpConfigPath,
     plugins,
-    sessionAllowRules,
   } = request;
   const sdkLanguage = reportLanguage === undefined ? undefined : SDK_LANGUAGE_OF[reportLanguage];
 
@@ -800,10 +794,6 @@ export function buildManagerSessionOptions(request: ManagerSessionOptionsRequest
       ...NO_ATTRIBUTION_SETTINGS,
       ...(managerAutoMemoryEnabled ? {} : { autoMemoryEnabled: false }),
       ...(sdkLanguage === undefined ? {} : { language: sdkLanguage }),
-      // initialize で送られ、CLI が受けるまで最初のプロンプトを送らない（`applyFlagSettings` と同じ flag 層）: 開いた直後の置き直しは CLI の起動を待たずに期限を数えるため
-      ...(sessionAllowRules === undefined || sessionAllowRules.length === 0
-        ? {}
-        : { permissions: { allow: [...sessionAllowRules] } }),
     },
     ...(resume === undefined ? {} : { resume }),
     ...(spawnClaudeCodeProcess === undefined ? {} : { spawnClaudeCodeProcess }),

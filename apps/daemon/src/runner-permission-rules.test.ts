@@ -14,7 +14,7 @@ import {
 } from '@alteroid/core';
 import { createRunnerApp, Outbox } from '@alteroid/runner';
 import { runnerAppDefaults } from './runner-app-defaults.test-support.js';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createHash } from 'node:crypto';
 
@@ -38,21 +38,10 @@ function grant(id: string, rule: string, extra: Partial<PermissionGrant> = {}): 
   };
 }
 
-function fakeSdk(): {
-  fn: typeof sdkQuery;
-  flagAllows: string[][];
-  openedAllows: (string[] | undefined)[];
-} {
+function fakeSdk(): { fn: typeof sdkQuery; flagAllows: string[][] } {
   const flagAllows: string[][] = [];
-  const openedAllows: (string[] | undefined)[] = [];
   const fn = ((input: { options: Options }) => {
-    // 開いた時点の規則（`Options.settings.permissions.allow`）を控える
-    const settings = input.options.settings;
-    openedAllows.push(
-      settings === undefined || typeof settings === 'string'
-        ? undefined
-        : settings.permissions?.allow,
-    );
+    void input;
     let finish: (() => void) | undefined;
     async function* generate(): AsyncGenerator<SDKMessage, void> {
       yield {
@@ -73,7 +62,7 @@ function fakeSdk(): {
       },
     }) as unknown as Query;
   }) as unknown as typeof sdkQuery;
-  return { fn, flagAllows, openedAllows };
+  return { fn, flagAllows };
 }
 
 interface Rig {
@@ -83,7 +72,6 @@ interface Rig {
   client: RunnerClient;
   posted: string[];
   flagAllows: string[][];
-  openedAllows: (string[] | undefined)[];
   close(): Promise<void>;
 }
 
@@ -93,7 +81,7 @@ afterEach(async () => {
 });
 
 async function rig(options: { stores?: Stores; oldRunner?: boolean } = {}): Promise<Rig> {
-  const { fn, flagAllows, openedAllows } = fakeSdk();
+  const { fn, flagAllows } = fakeSdk();
   const outbox = new Outbox();
   const host = createRunnerHost({
     runnerId: 'runner-primary',
@@ -128,7 +116,6 @@ async function rig(options: { stores?: Stores; oldRunner?: boolean } = {}): Prom
     client,
     posted,
     flagAllows,
-    openedAllows,
     async close() {
       await pool.stop();
       await host.shutdown();
@@ -154,10 +141,11 @@ describe('委譲先の許可規則を HTTP の runner へ降ろす（#4952）', 
     for (const body of r.posted) {
       expect(JSON.parse(body)).toEqual({ rules: ['Bash(gh pr view 1)', 'Bash(gh pr view:*)'] });
     }
-    // 反転: 元の期待は `r.flagAllows` が `[['Bash(gh pr view 1)', 'Bash(gh pr view:*)']]`（開いた直後の applyFlagSettings）。
-    // 開く時点の規則は `Options.settings.permissions.allow` で渡すようになったので、そちらで確かめ、開いた直後の置き直しが無いことも確かめる
-    expect(r.openedAllows).toEqual([['Bash(gh pr view 1)', 'Bash(gh pr view:*)']]);
-    expect(r.flagAllows).toEqual([]);
+    // 開くときの置き直しは、CLI が initialize に答えた後に投げる（開いた直後ではない）ので、置かれるのを待つ。期待する中身は変えない
+    await vi.waitFor(() => {
+      if (r.flagAllows.length === 0) throw new Error('開くときの置き直し待ち');
+    });
+    expect(r.flagAllows).toEqual([['Bash(gh pr view 1)', 'Bash(gh pr view:*)']]);
     expect(r.pool.pushHealthOf('runner-primary')?.permissionRules?.status).toBe('ok');
 
     // 「配った」は一覧が変わった1回だけ日誌に残る（件数と許可の id。規則の本文は書かない）

@@ -1587,49 +1587,6 @@ describe('観測専用フックの包み直し（#486 中立の口2本目）', (
     });
   });
 
-  describe('buildManagerSessionOptions: sessionAllowRules（開いた時点の許可規則）', () => {
-    const request = () => ({
-      model: 'opus',
-      permissionMode: DEFAULT_PERMISSION_MODE,
-      systemPromptAppend: '追記',
-      workerAgentName: WORKER_AGENT_NAME,
-      workerPrompt: '作業者のプロンプト',
-      workerModel: 'sonnet',
-      cwd: '/work',
-      env: {},
-      sessionStore,
-      canUseTool,
-      onPostToolUse: () => ({ kind: 'continue' as const }),
-      onPostToolUseFailure: () => {},
-      onPreCompact: () => {},
-      onSubagentStop: () => ({ kind: 'continue' as const }),
-      onStop: () => {},
-      onPreToolUse: () => ({ kind: 'continue' as const }),
-      onPermissionDenied: async () => ({ kind: 'no-retry' as const }),
-      managerAutoMemoryEnabled: false,
-    });
-
-    it('省略・空なら settings に permissions キーごと無い', () => {
-      expect(buildManagerSessionOptions(request()).settings).not.toHaveProperty('permissions');
-      expect(
-        buildManagerSessionOptions({ ...request(), sessionAllowRules: [] }).settings,
-      ).not.toHaveProperty('permissions');
-    });
-
-    it('載るときは settings.permissions.allow に写り、他の settings（帰属を消す設定）は残る', () => {
-      const rules = ['Bash(gh pr view 1)', 'Bash(make test)'];
-      const options = buildManagerSessionOptions({ ...request(), sessionAllowRules: rules });
-      expect(options.settings).toMatchObject({
-        permissions: { allow: ['Bash(gh pr view 1)', 'Bash(make test)'] },
-        attribution: { commit: '', pr: '' },
-      });
-      // 渡した配列そのものを持たない: 後から呼び元が書き換えても、開いたセッションの設定は動かない
-      expect((options.settings as { permissions: { allow: string[] } }).permissions.allow).not.toBe(
-        rules,
-      );
-    });
-  });
-
   // 元の名前は「PreCompact も同じ中立の記録として渡り、{ continue: true } を返す」。マネージャーにも窓（350k）を入れて要約が起きるようになったので、
   // 依頼の決まりを逐語で残させる指示を返すように期待を反転した（2026-11-24）。中立の記録として渡ることは変えていない。
   it('buildManagerSessionOptions: PreCompact も同じ中立の記録として渡り、マネージャー用の要約の指示を返す', async () => {

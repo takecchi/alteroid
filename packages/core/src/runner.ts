@@ -3714,10 +3714,50 @@ class RunnerSession {
     const generation = this.#sdkSession.generation;
     // `#buildSpec` より前に掃く: 期限切れの一時規則を、開く時点の一覧（`spec.sessionAllowRules`）へ載せないため。置き直しは投げない（掃いた後の一覧を spec に載せるので要らない）
     this.#sweepExpiredSessionAllowRules({ repush: false });
-    const session = this.#driver.open(this.#buildSpec(resume));
+    // 開くときに置く規則が1件も無ければ、関門も置き直しも置かない（今までどおり）
+    const placeAtOpen =
+      mergeSessionAllowRules(this.#permissionRules(), this.#sessionAllowRules.rules()).length > 0;
+    // 関門を `#buildSpec` より前に張る: 入力の流れ（`spec.input`）が最初の入力を取り出す前に、規則を置くため
+    const gate = placeAtOpen ?this.#sdkSession.armInputGate() : undefined;
+    const session = this.#driver.open(this.#buildSpec(resume, false, gate));
     this.#sdkSession.open(session, this.#read(session, generation));
-    // 開いた直後に `applyFlagSettings` で置き直さない（#4905・#4952）: 制御要求は CLI が initialize を処理し終えるのを待たずに期限を数え、resume の読み戻しが長いと負けて、人間が承認した許可が効かなくなったため。開く時点の一覧は `Options.settings` で渡してあり、それで揃う
-    this.#settleSessionAllowRulesUnplaced('開き直しで一覧を最初から載せた');
+    if (placeAtOpen) {
+      void this.#placeSessionAllowRulesAtOpen(session, generation);
+    } else {
+      // 開いたセッションは flag 層に何も持たず、一覧も空なので揃っている
+      this.#settleSessionAllowRulesUnplaced('開き直したセッションに載せる規則が無い');
+    }
+  }
+
+  /**
+   * 開くときの規則を、CLI が initialize に答えてから置き、置き直しが済むか失敗が決まったら最初の入力の関門を開ける。
+   * 開いた直後に投げない（#4905・#4952）: 制御要求は CLI の起動・resume の読み戻しを待たずに期限を数え、重い resume では負けて、人間が承認した許可が効かなくなったため。
+   * `Options.settings.permissions.allow` で渡さない: そちらの規則は後の `applyFlagSettings` でも消えず、取り消した許可も1回だけのはずの一時規則もセッションの間ずっと残るため（実 CLI で実測）。
+   * 失敗しても入力を止め続けない: 担当を固めないほうを優先し、印と note で見えるようにする。
+   */
+  async #placeSessionAllowRulesAtOpen(
+    session: AgentManagerSession,
+    generation: number,
+  ): Promise<void> {
+    try {
+      try {
+        // initialize が拒否されたら置かずに関門を開ける: 失敗の通知は読み手（`#read`）の既存の経路に任せる
+        await session.initialized?.();
+      } catch {
+        return;
+      }
+      if (generation !== this.#sdkSession.generation || this.#sdkSession.stopped) return;
+      if (session.setSessionAllowRules === undefined) return;
+      const failure = await this.#pushSessionAllowRules();
+      if (failure === undefined) return;
+      this.#note(
+        `セッションを開いた（開き直した）が、委譲先の許可規則と生きている一時規則を置けなかった（担当 ${this.#id}。${failure}）。` +
+          `置けないまま最初の入力を流した。印が下りるまで、人間が承認した許可は効かない（#4905・#4952）。${this.#unplacedSuffix('。')}`,
+      );
+    } finally {
+      // 世代が替わっていたら開けない: 開き直した新しいセッションの関門を、古い置き直しが開けてしまうため
+      if (generation === this.#sdkSession.generation) this.#sdkSession.openInputGate();
+    }
   }
 
   #peerMcpEntry(): McpServers[string] | undefined {
@@ -4050,7 +4090,8 @@ class RunnerSession {
     );
   }
 
-  #buildSpec(resume?: string, forPeer = false): AgentManagerSessionSpec {
+  // `inputGate` は最初の入力を流す前に待つ関門（`#open` が張る。peer には無い）
+  #buildSpec(resume?: string, forPeer = false, inputGate?: Promise<void>): AgentManagerSessionSpec {
     // `#childEnv()` より先に用意する: 用意できた後だけ `CLAUDE_CODE_TMPDIR` を渡すため
     this.#prepareClaudeTmpDir();
     // プロファイルが上書きした後の値から指紋を控える: 子が実際に掴む鍵を見るため（peer のセッションは別物なので控えない）
@@ -4065,7 +4106,7 @@ class RunnerSession {
     const reportLanguage = this.#sessionReportLanguage();
     const bashGuards = this.#sessionBashGuards();
     return {
-      input: this.#inputStream(),
+      input: this.#inputStream(inputGate),
       model: resolveManagerModel(this.#env),
       modelPlaced: placedEnvValue(this.#env, MANAGER_MODEL_ENV_KEY) !== null,
       permissionMode: this.#permissionMode,
@@ -4116,15 +4157,6 @@ class RunnerSession {
       // runner に永続化の器を置かない: 記憶ストアの鍵を runner に置かないため
       sessionLog: this.#sessionLog(),
       ...(resume === undefined ? {} : { resume }),
-      ...(() => {
-        // peer（Codex）のセッションには載せない: 口が無く、載せても使われないため
-        if (forPeer) return {};
-        const rules = mergeSessionAllowRules(
-          this.#permissionRules(),
-          this.#sessionAllowRules.rules(),
-        );
-        return rules.length === 0 ? {} : { sessionAllowRules: rules };
-      })(),
       // 道具も preset も削らない: 変えるのは実行する主体だけのため
       ...(this.#childUser === undefined
         ? {}
@@ -4513,8 +4545,10 @@ class RunnerSession {
   }
 
   // 待っているストリームを1本だけ覚えない: 世代が重なるため
-  async *#inputStream(): AsyncGenerator<AgentUserInput> {
+  async *#inputStream(gate?: Promise<void>): AsyncGenerator<AgentUserInput> {
     const generation = this.#sdkSession.generation;
+    // 関門が開くまで最初の入力を取り出さない（開くときの規則の置き直しが先）。開いた後は下の世代・停止の確認で畳まれた回を抜ける
+    if (gate !== undefined) await gate;
     for (;;) {
       // 世代の確認を `shift` より先にする: 逆にすると畳まれる直前の死んだストリームが新しいセッション宛の1通を引き抜くため
       if (generation !== this.#sdkSession.generation) return;
@@ -4613,7 +4647,11 @@ class RunnerSession {
       } finally {
         // CLI のプロセスが終わった: そのターンも終わっている（#6919 の案A）。`turn_ended` を出さずに落ちた・閉じた回でも開きを外す。
         // 世代が古ければ外さない: 新しい世代のプロセスがもう開いていて、その開きを消すため
-        if (generation === this.#sdkSession.generation) this.#owedWake.noteProcessEnded();
+        if (generation === this.#sdkSession.generation) {
+          this.#owedWake.noteProcessEnded();
+          // 読み手が終わった（initialize の拒否を含む）: 関門が残っていれば入力の流れを止め続けない
+          this.#sdkSession.openInputGate();
+        }
       }
       if (this.#sdkSession.stopped || generation !== this.#sdkSession.generation) return;
       // `#recycleForToken` で判定しない: あれは意図でしかなく、SDK 自身の閉じを畳み直しと誤認して嘘の `note` を出し、答えていない確認を道連れに開き直すため
