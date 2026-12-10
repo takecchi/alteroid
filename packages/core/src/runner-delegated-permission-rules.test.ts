@@ -195,10 +195,7 @@ describe('委譲先の許可規則をセッションへ置く（#4952）', () =>
     await tick();
     // 反転: 元の期待は `flagAllows` が `[['gh pr view 1', 'make test'], ['make test']]`（開いたときの1回目と置き直しの2回目）。
     // 開いたときの1回目は `Options.settings` に移ったので、`flagAllows` に残るのは置き直しの1回だけになる
-    expect(allowOfSettings(started[0]?.options)).toEqual([
-      'Bash(gh pr view 1)',
-      'Bash(make test)',
-    ]);
+    expect(allowOfSettings(started[0]?.options)).toEqual(['Bash(gh pr view 1)', 'Bash(make test)']);
     expect(h.setPermissionRules(['Bash(make test)'])).toEqual({ count: 1, changed: true });
     await tick();
     expect(started[0]?.flagAllows).toEqual([['Bash(make test)']]);

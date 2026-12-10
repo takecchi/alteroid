@@ -5952,7 +5952,8 @@ class RunnerSession {
     const failure = await this.#pushSessionAllowRules();
     if (failure !== undefined) {
       this.#sessionAllowRules.remove(grant.rule);
-      refused(`${failure}。${this.#unplacedSuffix()}`.replace(/。$/, ''));
+      const unplaced = this.#unplacedSuffix();
+      refused(unplaced === '' ? failure : `${failure}。${unplaced}`);
       return false;
     }
     this.#note(

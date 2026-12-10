@@ -130,7 +130,9 @@ export class ClaudeManagerDriver implements AgentManagerDriver {
       ...(spec.mcpServers === undefined ? {} : { mcpServers: spec.mcpServers }),
       ...(file === undefined ? {} : { mcpConfigPath: file.path }),
       ...(spec.plugins === undefined ? {} : { plugins: spec.plugins }),
-      ...(spec.sessionAllowRules === undefined ? {} : { sessionAllowRules: spec.sessionAllowRules }),
+      ...(spec.sessionAllowRules === undefined
+        ? {}
+        : { sessionAllowRules: spec.sessionAllowRules }),
       sessionStore: toSessionStore(spec.sessionLog),
       ...(spec.resume === undefined ? {} : { resume: spec.resume }),
       ...(spawnProcess === undefined
