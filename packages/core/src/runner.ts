@@ -3718,7 +3718,7 @@ class RunnerSession {
     const placeAtOpen =
       mergeSessionAllowRules(this.#permissionRules(), this.#sessionAllowRules.rules()).length > 0;
     // 関門を `#buildSpec` より前に張る: 入力の流れ（`spec.input`）が最初の入力を取り出す前に、規則を置くため
-    const gate = placeAtOpen ?this.#sdkSession.armInputGate() : undefined;
+    const gate = placeAtOpen ? this.#sdkSession.armInputGate() : undefined;
     const session = this.#driver.open(this.#buildSpec(resume, false, gate));
     this.#sdkSession.open(session, this.#read(session, generation));
     if (placeAtOpen) {
