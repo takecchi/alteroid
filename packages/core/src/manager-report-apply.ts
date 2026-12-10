@@ -71,6 +71,8 @@ export class ManagerReportApply {
     // `event.failure` の有無で条件を付けない: `report` が届いたこと自体が「セッションは生きて出力している」を確定させ、`lastSystemError` / `lastCgroupEvents` は過去になる。
     delete record.job.lastSystemError;
     delete record.job.lastCgroupEvents;
+    // 落ちた回の判定も同じ理由で過去になる。続きの数え（`exitCauseStreak`）は下ろさない（`schema.ts` の doc）
+    delete record.job.lastExitCause;
     // この報告で枠の印を新しく立てたか（下の失敗の枝）。立てた回だけ、使える鍵が在れば今すぐ回すよう回し手へ頼む。
     let markedByFailure = false;
     // 失敗として終わった回は台帳にもそう残す: 包んだ文字列だけに頼ると、一覧を出す側は「報告が来た」と「エラーで死んだ」を本文の先頭を読んで判定することになる（＝ 表示のたびに文言の判定が要る）。

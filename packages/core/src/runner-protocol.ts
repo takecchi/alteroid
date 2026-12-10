@@ -7,6 +7,7 @@ import { cgroupEventsDeltaSchema } from './cgroup-events.js';
 import type { ClassifierDenialOverLimit } from './classifier-denial-streak.js';
 import { CREDENTIAL_NAME_MAX_LENGTH } from './credentials.js';
 import { excerptLine } from './excerpt.js';
+import { exitCauseSchema } from './exit-cause.js';
 import { isPidsUnderPressure } from './manager-auto-fold.js';
 import type { McpServers } from './mcp-servers.js';
 import type { RunnerPlugin as RunnerPluginPush } from './plugins.js';
@@ -1269,6 +1270,12 @@ export const runnerEventSchema = z.discriminatedUnion('type', [
      * 読めない・開いたときの値が無い回は欄ごと出さない（0 と混ぜない）。
      */
     cgroupEvents: cgroupEventsDeltaSchema.optional(),
+    /**
+     * CLI が例外で終わった回（`failed` / `lost`）に、落ちる直前に読めていたストリームの印から runner が付けた判定と材料。
+     * `systemError` とも `cgroupEvents` とも別の軸: あちらは器（OS）の事実で、こちらは provider のストリームの事実。
+     * 例外で終わらなかった回と、この欄を送らない古い runner では欄ごと無い（判定できなかった回は `kind: 'unknown'` で付く）。
+     */
+    exitCause: exitCauseSchema.optional(),
     /**
      * `closed` を emit する直前に runner が自分で取る: `RunnerSession#finish()` は `closed` を emit した同じ同期区間で `#onClosed()` を呼ぶので、
      * デーモンが `closed` を受けてから `pool.unpushedWork()` を呼んでも、セッションは消えていて空振りする。
