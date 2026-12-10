@@ -169,7 +169,7 @@ catalog:
   #
   # `radix-ui` は統合パッケージ（`@radix-ui/react-*` を個別に入れない）。shadcn の
   # radix 系スタイルが `import { Dialog } from 'radix-ui'` の形で吐くので、これに揃える。
-  'radix-ui': ^1.6.7
+  'radix-ui': 1.8.1
   # shadcn が吐く部品の variant 定義（`cva`）。
   'class-variance-authority': ^0.7.1
   # `animate-in` / `slide-in-from-left-*`（sheet の出入り）。**色は1つも持たない**
