@@ -5885,11 +5885,11 @@ class RunnerSession {
     };
   }
 
-  // 失敗の note の末尾に足す。印が立っていないとき（口が無いなど）は何も足さない
-  #unplacedSuffix(): string {
+  // 失敗の note の末尾に足す。印が立っていないとき（口が無いなど）は何も足さない。`end` は文末に付ける句点（括弧の中では付けない）
+  #unplacedSuffix(end = ''): string {
     return this.#sessionAllowRulesUnplaced === undefined
       ? ''
-      : '置けていない印を立てた。次のターンの頭か次の道具呼び出しで置き直す（#4905・#4952）。';
+      : `置けていない印を立てた。次のターンの頭か次の道具呼び出しで置き直す（#4905・#4952）${end}`;
   }
 
   // 印を下ろし、立っていたなら回復の note を1本出す。`how` は「どうして揃ったか」
@@ -5970,7 +5970,7 @@ class RunnerSession {
     if (failure === undefined) return;
     this.#note(
       `一時規則を外したあと、セッションの規則の置き直しが失敗した（担当 ${this.#id}。${failure}）。` +
-        `外したはずの規則がセッションに残っているおそれがある。次に一覧を置き直せたときに消える（#4905）。${this.#unplacedSuffix()}`,
+        `外したはずの規則がセッションに残っているおそれがある。次に一覧を置き直せたときに消える（#4905）。${this.#unplacedSuffix('。')}`,
     );
   }
 
@@ -6045,7 +6045,7 @@ class RunnerSession {
         `委譲先の許可規則（人間が承認した許可）の一覧が変わったが、このセッションへ置き直せなかった` +
           `（担当 ${this.#id}・いまの一覧は ${this.#permissionRules().length}件。${failure}）。` +
           `取り消された許可の規則がセッションに残っている、または足された許可がまだ効いていないおそれがある。` +
-          `次に一覧を置き直せたときに揃う（#4952）。${this.#unplacedSuffix()}`,
+          `次に一覧を置き直せたときに揃う（#4952）。${this.#unplacedSuffix('。')}`,
       );
     });
   }

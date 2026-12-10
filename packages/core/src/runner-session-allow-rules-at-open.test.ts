@@ -5,7 +5,7 @@ import type {
   SDKMessage,
   query as sdkQuery,
 } from '@anthropic-ai/claude-agent-sdk';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { makeTempDirSync } from '../../../vitest.tmpdir.js';
 
@@ -401,17 +401,21 @@ describe('途中の置き直しが失敗したら、印を持って次の機会�
       started,
       events,
     } = makeHost({
-      // 0: 一時規則を足す回、1: PreToolUse の置き直し。どちらも答えず、期限で諦める
-      hangApplyAt: new Set([0, 1]),
+      // 0: 一時規則を足す回、1: PreToolUse の置き直し、2: 一覧の変更の置き直し。どれも答えず、期限で諦める
+      hangApplyAt: new Set([0, 1, 2]),
       sessionAllowRulesTimeoutMs: 1,
     });
     await h.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
     const s = started[0] as Started;
     await denyThenAllow(s, h, 'echo apply-hangs', 'tu-1');
     await preToolUse(s, 'tu-2');
-    // 1ms の期限が切れて、置き直しが失敗として決着するのを待つ
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(s.applyCalls()).toBe(2);
+    // 置き直しは1本ずつ流れる: 一覧の変更の置き直し（2 回目。これも答えない）の失敗の note が出た時点で、
+    // その前の PreToolUse の置き直しも失敗として決着している（実時間では待たない）
+    h.setPermissionRules(['Bash(make test)']);
+    await vi.waitFor(() => {
+      if (!notesOf(events).some((n) => n.includes('委譲先の許可規則'))) throw new Error('待ち');
+    });
+    expect(s.applyCalls()).toBe(3);
     expect(notesOf(events).some((n) => n.includes(CLOSED_UNPLACED))).toBe(false);
 
     await h.stop('mgr-1');
