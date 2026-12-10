@@ -5788,7 +5788,10 @@ class Pool implements ManagerPool {
     // 本文を日誌へ先に書く: 合流窓の flush の日誌は内訳の1行だけで個々の本文を含まないので、flush 前にプロセスが落ちると本文がどこにも残らない。
     // 判定の行は最後に足す: 既存の2行（器の資源・cgroup）の位置を変えないため。続きの数えは `applyClosedToJob` が台帳へ写した後の値を読む
     const body = withExitCauseNote(
-      withCgroupEventsNote(withSystemErrorNote(event.reason, event.systemError), event.cgroupEvents),
+      withCgroupEventsNote(
+        withSystemErrorNote(event.reason, event.systemError),
+        event.cgroupEvents,
+      ),
       event.exitCause,
       record.job.exitCauseStreak,
     );

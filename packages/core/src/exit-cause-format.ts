@@ -25,11 +25,13 @@ const EXIT_CAUSE_LABELS: Readonly<Record<string, string>> = {
   forbidden: '権限（403）の印が最後に残っていた',
   api_error: 'API の一時的な失敗（5xx・過負荷・接続の失敗）の印が最後に残っていた',
   turn_error: 'ターンが失敗で終わった印（result が成功以外）が最後に残っていた',
-  resume: 'resume で開いたが、会話が始まった合図（init）が来ないまま終わった（resume の材料が読めなかったおそれ）',
+  resume:
+    'resume で開いたが、会話が始まった合図（init）が来ないまま終わった（resume の材料が読めなかったおそれ）',
   before_init: '会話が始まった合図（init）が来ないまま終わった（起動の段で終わった）',
 };
 
-export const EXIT_CAUSE_UNKNOWN_LABEL = '落ちた理由は、落ちる直前のストリームからは判定できなかった';
+export const EXIT_CAUSE_UNKNOWN_LABEL =
+  '落ちた理由は、落ちる直前のストリームからは判定できなかった';
 
 export function describeExitCauseKind(kind: string): string {
   return Object.prototype.hasOwnProperty.call(EXIT_CAUSE_LABELS, kind)

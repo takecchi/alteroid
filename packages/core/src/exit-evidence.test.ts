@@ -87,7 +87,12 @@ describe('ExitEvidence — 落ちる直前に読めていた印から、落ち�
   it('assistant.error が authentication_failed なら認証（auth）と判定する', () => {
     const cause = classify([
       init,
-      { type: 'assistant_message', parentToolUseId: null, blocks: [], errorCode: 'authentication_failed' },
+      {
+        type: 'assistant_message',
+        parentToolUseId: null,
+        blocks: [],
+        errorCode: 'authentication_failed',
+      },
     ]);
     expect(cause.kind).toBe('auth');
     expect(cause.basis).toContain('assistant.error=authentication_failed');
@@ -145,8 +150,17 @@ describe('ExitEvidence — 落ちる直前に読めていた印から、落ち�
   it('資格が無い回（assistant.error=authentication_failed の後に状態番号の無い result）は auth のまま', () => {
     const cause = classify([
       init,
-      { type: 'assistant_message', parentToolUseId: null, blocks: [], errorCode: 'authentication_failed' },
-      failedTurn({ via: 'result_is_error', code: 'success', text: 'Not logged in · Please run /login' }),
+      {
+        type: 'assistant_message',
+        parentToolUseId: null,
+        blocks: [],
+        errorCode: 'authentication_failed',
+      },
+      failedTurn({
+        via: 'result_is_error',
+        code: 'success',
+        text: 'Not logged in · Please run /login',
+      }),
     ]);
     expect(cause.kind).toBe('auth');
     expect(cause.basis).toContain('Not logged in');
@@ -274,7 +288,10 @@ describe('withExitCauseNote — [障害] の行の末尾に判定と続きの数
   const base = 'マネージャーのセッションが落ちた: Error: Claude Code process exited with code 1';
 
   it('base は1文字も変えず、判定と材料の1行を足す', () => {
-    const text = withExitCauseNote(base, { kind: 'auth', basis: 'assistant.error=authentication_failed' });
+    const text = withExitCauseNote(base, {
+      kind: 'auth',
+      basis: 'assistant.error=authentication_failed',
+    });
     expect(text.startsWith(`${base}\n`)).toBe(true);
     expect(text).toContain('落ちた理由の判定（確認ではない）');
     expect(text).toContain('認証');

@@ -141,7 +141,9 @@ describe('CLI が exit code 1 で落ちた回、落ちる直前のストリー�
   it('api_retry（system/api_retry）の 429 が最後なら quota と判定する', async () => {
     const closed = await closedAfter([initMessage, apiRetry(429, 'rate_limit')]);
     expect(closed.exitCause?.kind).toBe('quota');
-    expect(closed.exitCause?.basis).toContain('最後の api_retry: status=429 error=rate_limit 2/10 回目');
+    expect(closed.exitCause?.basis).toContain(
+      '最後の api_retry: status=429 error=rate_limit 2/10 回目',
+    );
   });
 
   it('何も届かないまま落ちたら before_init と判定し、材料に「出来事 0 件」を載せる', async () => {
