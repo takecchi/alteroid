@@ -12,7 +12,12 @@ export const SINGLE_CHUNK_MAX_BYTES = 262_144;
 // 原因を特定した上で上げるとオーナーが決めた。+2 KiB（1_335_296 → 1_337_344）。実測 1,336,051 B、残り 1,293 B。
 // 2026-12-09、発言の添付の画像・動画を1つの窓で送り、動画をその場で再生する（依頼者の決定）で +約4.4 KB（添付のチャンク 1,933 B → 約 5.3 KB）。
 // 機能は削らず +4 KiB（1_337_344 → 1_341_440）。+3 KiB では 153 B 足りない。実測 1,340,569 B、残り 871 B。
-export const TOTAL_MAX_BYTES = 1_341_440;
+// 2026-12-10、radix-ui 1.8.1 → 1.8.4（Renovate #6936 の一部）で +2,785 B。#6936 から radix-ui だけを 1.8.1 に戻した
+// ビルドとの比較で、他の更新の合計は -450 B（#6936 全体で +2,335 B）。増えたのは Dialog（id の受け付け・説明の複数対応）と
+// DismissableLayer（IME 変換中の Esc で閉じない・iOS Safari のタップ）のチャンク。総量は遅延読み込みのチャンクも数えるので
+// 遅延化では減らず、IME の修正を捨てる固定もしない。+2 KiB（1_341_440 → 1_343_488）。+1 KiB では 440 B 足りない。
+// 実測 1,342,904 B、残り 584 B。
+export const TOTAL_MAX_BYTES = 1_343_488;
 
 export function judgeBundleSize(files) {
   const sorted = [...files].sort((a, b) => b.bytes - a.bytes);
