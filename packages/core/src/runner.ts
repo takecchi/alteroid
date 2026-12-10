@@ -5843,31 +5843,34 @@ class RunnerSession {
    */
   #pushSessionAllowRules(): Promise<string | undefined> {
     const run = async (): Promise<string | undefined> => {
-      const session = this.#sdkSession.query;
-      if (session?.setSessionAllowRules === undefined) {
-        return 'このセッションは規則を置く口を持たない';
-      }
+      // 本数は `run` の中で戻す（`.finally` の鎖を足さない）: 足すと分類器の拒否のフックが解ける周回数が動き、既存の周回数の歯が崩れるため
       try {
-        // 期限を掛ける: 分類器の拒否のフックの中で待つので、答えない control channel に、フックと後に続く置き直しの鎖ごと止められないため
-        await controlRequestWithin(
-          session.setSessionAllowRules(
-            mergeSessionAllowRules(this.#permissionRules(), this.#sessionAllowRules.rules()),
-          ),
-          this.#sessionAllowRulesTimeoutMs,
-          'applyFlagSettings（一時規則の置き直し）',
-        );
-      } catch (error) {
-        const failure = `規則の置き直しが失敗した: ${reasonOf(error)}`;
-        this.#markSessionAllowRulesUnplaced(failure);
-        return failure;
+        const session = this.#sdkSession.query;
+        if (session?.setSessionAllowRules === undefined) {
+          return 'このセッションは規則を置く口を持たない';
+        }
+        try {
+          // 期限を掛ける: 分類器の拒否のフックの中で待つので、答えない control channel に、フックと後に続く置き直しの鎖ごと止められないため
+          await controlRequestWithin(
+            session.setSessionAllowRules(
+              mergeSessionAllowRules(this.#permissionRules(), this.#sessionAllowRules.rules()),
+            ),
+            this.#sessionAllowRulesTimeoutMs,
+            'applyFlagSettings（一時規則の置き直し）',
+          );
+        } catch (error) {
+          const failure = `規則の置き直しが失敗した: ${reasonOf(error)}`;
+          this.#markSessionAllowRulesUnplaced(failure);
+          return failure;
+        }
+        this.#settleSessionAllowRulesUnplaced('置き直せた');
+        return undefined;
+      } finally {
+        this.#sessionAllowRulesPushesInFlight -= 1;
       }
-      this.#settleSessionAllowRulesUnplaced('置き直せた');
-      return undefined;
     };
     this.#sessionAllowRulesPushesInFlight += 1;
-    const next = this.#sessionAllowRulesPush.then(run).finally(() => {
-      this.#sessionAllowRulesPushesInFlight -= 1;
-    });
+    const next = this.#sessionAllowRulesPush.then(run);
     this.#sessionAllowRulesPush = next;
     return next;
   }

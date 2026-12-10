@@ -23,9 +23,15 @@ function grant(id: string, rule: string): PermissionGrant {
   };
 }
 
-function fakeSdk(flagAllows: string[][]): typeof sdkQuery {
+function fakeSdk(flagAllows: string[][], openedAllows: (string[] | undefined)[]): typeof sdkQuery {
   return ((input: { options: Options }) => {
-    void input;
+    // 開いた時点の規則（`Options.settings.permissions.allow`）を控える
+    const settings = input.options.settings;
+    openedAllows.push(
+      settings === undefined || typeof settings === 'string'
+        ? undefined
+        : settings.permissions?.allow,
+    );
     let finish: (() => void) | undefined;
     async function* generate(): AsyncGenerator<SDKMessage, void> {
       yield {
@@ -51,10 +57,11 @@ function fakeSdk(flagAllows: string[][]): typeof sdkQuery {
 function setup() {
   const stores = createMemoryStores();
   const flagAllows: string[][] = [];
+  const openedAllows: (string[] | undefined)[] = [];
   const runner = createLocalRunner({
     runnerId: 'runner-test',
     workspacePath: '/work/project',
-    queryFn: fakeSdk(flagAllows),
+    queryFn: fakeSdk(flagAllows, openedAllows),
     env: { PATH: '/usr/bin' },
   });
   const registry = createRunnerRegistry([runner]);
@@ -65,7 +72,7 @@ function setup() {
     runners: registry,
     permissionRules,
   });
-  return { stores, runner, pool, permissionRules, flagAllows };
+  return { stores, runner, pool, permissionRules, flagAllows, openedAllows };
 }
 
 const flush = async () => {
@@ -96,7 +103,10 @@ describe('委譲先の許可規則の配布（#4952）', () => {
     await flush();
 
     expect(calls[0]).toEqual(['Bash(make test)']);
-    expect(s.flagAllows[0]).toEqual(['Bash(make test)']);
+    // 反転: 元の期待は `s.flagAllows[0]` が `['Bash(make test)']`（開いた直後の applyFlagSettings）。
+    // 開く時点の規則は `Options.settings.permissions.allow` で渡すようになったので、そちらで確かめ、置き直しは呼ばれないことも確かめる
+    expect(s.openedAllows[0]).toEqual(['Bash(make test)']);
+    expect(s.flagAllows).toEqual([]);
     expect(s.pool.pushHealthOf('runner-test')?.permissionRules?.status).toBe('ok');
     await s.pool.stop();
   });
