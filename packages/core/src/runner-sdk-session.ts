@@ -33,7 +33,28 @@ export class RunnerSdkSession {
   }
 
   /** `#query` / `#reader` は null に戻さない（畳んだ後は破棄するだけで作り直さない）。 */
+  #openInputGate: (() => void) | undefined;
+
+  /**
+   * 最初の入力を CLI へ流す前の関門を張る（開くときに置く規則が在る回だけ。規則の置き直しが済むか失敗が決まるまで入力を止める）。
+   * 前の関門が残っていれば開けてから張る。返した Promise は `openInputGate` で解ける。
+   * 関門は、閉じ（`closeQuery`）・停止（`markStopped`）・畳み直し（`teardownForRecreate`）でも開く: 入力の流れを永久に止めないため。
+   */
+  armInputGate(): Promise<void> {
+    this.openInputGate();
+    return new Promise<void>((resolve) => {
+      this.#openInputGate = resolve;
+    });
+  }
+
+  openInputGate(): void {
+    const open = this.#openInputGate;
+    this.#openInputGate = undefined;
+    open?.();
+  }
+
   closeQuery(): void {
+    this.openInputGate();
     try {
       this.#query?.close();
     } catch {
@@ -58,6 +79,7 @@ export class RunnerSdkSession {
 
   markStopped(): void {
     this.#stopped = true;
+    this.openInputGate();
     this.#backgroundWaiters.releaseAll();
   }
 
