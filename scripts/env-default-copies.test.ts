@@ -28,6 +28,7 @@ const READER_DEFAULTS: Record<string, (() => string) | null> = {
   TZ: null,
   ALTEROID_DAILY_REPORT_AT: () => JSON.stringify(readScheduleConfig(NO_ENV).dailyReportAt),
   ALTEROID_MEMORY_TIDY_AT: () => JSON.stringify(readScheduleConfig(NO_ENV).memoryTidyAt),
+  ALTEROID_TASK_TIDY_AT: () => JSON.stringify(readScheduleConfig(NO_ENV).taskTidyAt),
   ALTEROID_INITIATIVE_EVERY: () => String(readScheduleConfig(NO_ENV).initiativeEveryMinutes),
   ALTEROID_REPORT_LOOKBACK_DAYS: () => String(readScheduleConfig(NO_ENV).reportLookbackDays),
   ALTEROID_ACCESS_TOKEN_TTL_DAYS: () => String(planAuth(NO_ENV).tokenTtlDays),
@@ -39,7 +40,9 @@ const READER_DEFAULTS: Record<string, (() => string) | null> = {
 
 // 時刻は `TimeOfDay` の形で比べる（文字列の綴りの違いで割れないように）
 const expectedReaderValue = (name: string): string =>
-  name === 'ALTEROID_DAILY_REPORT_AT' || name === 'ALTEROID_MEMORY_TIDY_AT'
+  name === 'ALTEROID_DAILY_REPORT_AT' ||
+  name === 'ALTEROID_MEMORY_TIDY_AT' ||
+  name === 'ALTEROID_TASK_TIDY_AT'
     ? JSON.stringify(parseTimeOfDay(defaultOf(name)))
     : defaultOf(name);
 

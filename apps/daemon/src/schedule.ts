@@ -7,6 +7,7 @@ import {
   readNumberEnv,
   SCHEDULE_EVERY_MINUTES_MAX,
   selfInitiativeEntry,
+  taskTidyEntry,
   type ScheduleEntry,
   type TimeOfDay,
 } from '@alteroid/core';
@@ -18,6 +19,8 @@ interface ScheduleConfig {
   initiativeEveryMinutes: number | null;
   // 日報と別の時刻にする: 同じ時刻だと片方が受信箱で待ち、日報の中身が棚卸しの報告で薄まるため。
   memoryTidyAt: TimeOfDay | null;
+  // 記憶の整理（03:00）とも別の時刻にする: 同じ時刻だと両方のターンが受信箱で順番待ちになり、整理の開始が遅れるため。
+  taskTidyAt: TimeOfDay | null;
   reportLookbackDays: number;
   notes: string[];
 }
@@ -25,6 +28,7 @@ interface ScheduleConfig {
 const DEFAULT_DAILY_REPORT_AT = '22:00';
 // 人間が話しかけてくる時間帯を避ける: 棚卸しは記憶を書き換えるターンで、走っている間は受信箱の他の仕事が待つため。
 export const DEFAULT_MEMORY_TIDY_AT = '03:00';
+export const DEFAULT_TASK_TIDY_AT = '04:00';
 /**
  * 発意 tick の既定間隔（分）。
  *
@@ -71,6 +75,7 @@ export function readScheduleConfig(env: NodeJS.ProcessEnv = process.env): Schedu
     DEFAULT_MEMORY_TIDY_AT,
     notes,
   );
+  const taskTidyAt = readTimeOfDayEnv(env, 'ALTEROID_TASK_TIDY_AT', DEFAULT_TASK_TIDY_AT, notes);
 
   // 上限はクローンの道具の `every` と揃える（#4723）: 上限が無いと次の発火時刻が Invalid Date になり、tick が約1ms周期で連射されるため。
   // 整数でない値は起動側（`selfInitiativeEntry`）が切り捨てる: 黙って別の周期で動かさず、実際に使う値を言う。
@@ -99,7 +104,14 @@ export function readScheduleConfig(env: NodeJS.ProcessEnv = process.env): Schedu
     },
   });
 
-  return { dailyReportAt, initiativeEveryMinutes, memoryTidyAt, reportLookbackDays, notes };
+  return {
+    dailyReportAt,
+    initiativeEveryMinutes,
+    memoryTidyAt,
+    taskTidyAt,
+    reportLookbackDays,
+    notes,
+  };
 }
 
 export function buildSchedule(config: ScheduleConfig): ScheduleEntry[] {
@@ -112,6 +124,9 @@ export function buildSchedule(config: ScheduleConfig): ScheduleEntry[] {
   }
   if (config.memoryTidyAt !== null) {
     entries.push(memoryTidyEntry({ at: config.memoryTidyAt }));
+  }
+  if (config.taskTidyAt !== null) {
+    entries.push(taskTidyEntry({ at: config.taskTidyAt }));
   }
   return entries;
 }

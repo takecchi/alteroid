@@ -199,13 +199,14 @@ x-shared-env: &shared-env
   # 静かに無効になる。
   ALTEROID_DAILY_REPORT_AT: ${ALTEROID_DAILY_REPORT_AT:-22:00}
   ALTEROID_INITIATIVE_EVERY: ${ALTEROID_INITIATIVE_EVERY:-55}
-  # **ここから3つはフォールバック値を書かない。** 空・空白のみは「未設定」として
+  # **ここから4つはフォールバック値を書かない。** 空・空白のみは「未設定」として
   # コード側の既定へ落ちる（`apps/daemon/src/schedule.ts` の `value()` が
   # `raw.trim().length > 0` で切る）ので、既定値をここへ書き写す必要が無い
   # ＝ 上2つが負っている「揃え続ける義務」がここには生まれない。**空で渡して
   # 安全なのは `ALTEROID_CLONE_MODEL` と同じ理由**で、空が未設定より悪くなる
   # `GIT_*` とは事情が違う。
   ALTEROID_MEMORY_TIDY_AT: ${ALTEROID_MEMORY_TIDY_AT:-}
+  ALTEROID_TASK_TIDY_AT: ${ALTEROID_TASK_TIDY_AT:-}
   ALTEROID_REPORT_LOOKBACK_DAYS: ${ALTEROID_REPORT_LOOKBACK_DAYS:-}
   # `packages/core/src/manager.ts` の `WITHHELD_REPORT_FLUSH_MS`（既定30分）を
   # 差し替える。**未設定なら既定を使う**——読むのは `env[WITHHELD_REPORT_FLUSH_MS_ENV_KEY]`
