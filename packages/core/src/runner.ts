@@ -3712,7 +3712,7 @@ class RunnerSession {
     // 前のプロセスのターンの開きを持ち越さない（#6919 の案A）: 世代を進めてから畳んだ回は、古い読み手が `#read` の外し（世代が古い）を通らないため
     this.#owedWake.noteProcessEnded();
     const generation = this.#sdkSession.generation;
-    // `#buildSpec` より前に掃く: 期限切れの一時規則を、開く時点の一覧（`spec.sessionAllowRules`）へ載せないため。置き直しは投げない（掃いた後の一覧を spec に載せるので要らない）
+    // 先に掃く: 開くときの置き直し（`#placeSessionAllowRulesAtOpen`）に期限切れの一時規則を載せないため。掃いたことによる置き直しは投げない（開くときの置き直しが掃いた後の一覧を置くので要らない）
     this.#sweepExpiredSessionAllowRules({ repush: false });
     // 開くときに置く規則が1件も無ければ、関門も置き直しも置かない（今までどおり）
     const placeAtOpen =
@@ -6012,7 +6012,7 @@ class RunnerSession {
     );
   }
 
-  // `repush: false` は開くとき: 掃いた後の一覧を spec に載せるので、置き直しは要らない（開く前は口も無い）
+  // `repush: false` は開くとき: 開くときの置き直し（`#placeSessionAllowRulesAtOpen`）が掃いた後の一覧を置くので、ここでの置き直しは要らない（開く前は口も無い）
   #sweepExpiredSessionAllowRules(options: { repush: boolean }): void {
     const expired = this.#sessionAllowRules.sweepExpired(Date.now());
     if (expired.length === 0) return;
@@ -6072,8 +6072,7 @@ class RunnerSession {
 
   /**
    * 委譲先の許可規則の一覧が変わったとき（#4952）に Host から呼ばれ、走行中のセッションへ置き直す。
-   * 口の無いセッション（Codex）・まだ開いていないセッションでは何もしない（開くときは `#buildSpec` が一覧を `sessionAllowRules` に載せる）。
-   * 開いた直後の置き直しは持たない: 開く時点の一覧は `Options.settings` で渡すため（`#open`）。
+   * 口の無いセッション（Codex）・まだ開いていないセッションでは何もしない（開くときは `#open` が initialize の後に置く）。
    */
   reapplyPermissionRules(): void {
     if (this.#sdkSession.query?.setSessionAllowRules === undefined) return;
