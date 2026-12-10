@@ -3,6 +3,7 @@
 // このファイルから道具のファイルを import しない（一方向）。
 
 import { CGROUP_EVENTS_UNKNOWN_NOTE, formatCgroupEventsNote } from './cgroup-events.js';
+import { formatExitCauseNote, formatExitCauseStreakNote } from './exit-cause.js';
 import { formatSystemErrorFacts, SYSTEM_ERROR_UNKNOWN_NOTE } from './system-error.js';
 import { isManagerOutcomeUnobserved } from './digest.js';
 import { denialActorTag, describeDenialFollowUp } from './denial-format.js';
@@ -266,6 +267,19 @@ export function describeManagerCgroupEvents(manager: ManagerSummary): string | n
     return `⚠ ${CGROUP_EVENTS_UNKNOWN_NOTE}。`;
   }
   return `${formatCgroupEventsNote(manager.lastCgroupEvents)}（${manager.lastCgroupEvents.at}）。`;
+}
+
+// 欄が無い回は何も出さない: 判定は CLI が例外で終わった回にだけ付き、無いことは「判定を試みていない」であって「判定できなかった」ではないため（判定できなかった回は `kind: 'unknown'` で付く）
+// `status` で絞らない: `failed` と `lost` の両方に付き、`report` が届いた回に台帳から下ろされるため
+export function describeManagerExitCause(manager: ManagerSummary): string | null {
+  const cause = manager.lastExitCause;
+  if (cause === undefined) return null;
+  const streak = manager.exitCauseStreak;
+  const streakNote =
+    streak !== undefined && streak.count >= 2 && streak.kind === cause.kind
+      ? ` ${formatExitCauseStreakNote(streak)}。`
+      : '';
+  return `⚠ ${formatExitCauseNote(cause)}（${cause.at}）。${streakNote}`;
 }
 
 function unpushedWorkObservationIncompleteSuffix(

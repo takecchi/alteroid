@@ -59,6 +59,7 @@ import type { ToolContext } from './clone-tools-context.js';
 import {
   describeDenials,
   describeManagerCgroupEvents,
+  describeManagerExitCause,
   describeManagerFailure,
   describeManagerSystemError,
   describeRunnerVanished,
@@ -261,6 +262,11 @@ function systemErrorLine(manager: ManagerSummary): string | null {
 
 function cgroupEventsLine(manager: ManagerSummary): string | null {
   const note = describeManagerCgroupEvents(manager);
+  return note === null ? null : `  ${note}`;
+}
+
+function exitCauseLine(manager: ManagerSummary): string | null {
+  const note = describeManagerExitCause(manager);
   return note === null ? null : `  ${note}`;
 }
 
@@ -978,6 +984,7 @@ function managerRowReportLines(
     treeTasksLine(manager),
     systemErrorLine(manager),
     cgroupEventsLine(manager),
+    exitCauseLine(manager),
     manager.lastReport === undefined
       ? null
       : // 時刻は既存の行に添えるだけ: 行を1本増やすと予算に張り付いた一覧では出る件数が減るため、`lastReportAt` が無い行には「未受信」のような行を作らない

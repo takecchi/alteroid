@@ -125,6 +125,8 @@ export function summaryOf(record: ManagerRecord, facts: SummaryFacts): ManagerSu
     ...(job.lastFoldedTurn === undefined ? {} : { lastFoldedTurn: job.lastFoldedTurn }),
     ...(job.lastSystemError === undefined ? {} : { lastSystemError: job.lastSystemError }),
     ...(job.lastCgroupEvents === undefined ? {} : { lastCgroupEvents: job.lastCgroupEvents }),
+    ...(job.lastExitCause === undefined ? {} : { lastExitCause: job.lastExitCause }),
+    ...(job.exitCauseStreak === undefined ? {} : { exitCauseStreak: job.exitCauseStreak }),
     ...(usageStoppedAt === undefined ? {} : { usageStoppedAt }),
     ...(job.supersededBy === undefined ? {} : { supersededBy: job.supersededBy }),
     ...(job.supersedes === undefined ? {} : { supersedes: job.supersedes }),

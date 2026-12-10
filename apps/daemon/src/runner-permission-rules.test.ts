@@ -14,7 +14,7 @@ import {
 } from '@alteroid/core';
 import { createRunnerApp, Outbox } from '@alteroid/runner';
 import { runnerAppDefaults } from './runner-app-defaults.test-support.js';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createHash } from 'node:crypto';
 
@@ -141,6 +141,10 @@ describe('委譲先の許可規則を HTTP の runner へ降ろす（#4952）', 
     for (const body of r.posted) {
       expect(JSON.parse(body)).toEqual({ rules: ['Bash(gh pr view 1)', 'Bash(gh pr view:*)'] });
     }
+    // 開くときの置き直しは、CLI が initialize に答えた後に投げる（開いた直後ではない）ので、置かれるのを待つ。期待する中身は変えない
+    await vi.waitFor(() => {
+      if (r.flagAllows.length === 0) throw new Error('開くときの置き直し待ち');
+    });
     expect(r.flagAllows).toEqual([['Bash(gh pr view 1)', 'Bash(gh pr view:*)']]);
     expect(r.pool.pushHealthOf('runner-primary')?.permissionRules?.status).toBe('ok');
 

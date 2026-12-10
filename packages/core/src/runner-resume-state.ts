@@ -86,6 +86,11 @@ export class RunnerResumeState {
     this.#rotationResumePending = true;
   }
 
+  /** 投げた resume が、まだ回復の判断（`takeAttempt`）に使われずに残っているか。読むだけで下ろさない。 */
+  get attemptPending(): boolean {
+    return this.#resumeAttempt !== null;
+  }
+
   takeAttempt(): { sessionId: string } | null {
     const attempt = this.#resumeAttempt;
     this.#resumeAttempt = null;

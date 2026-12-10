@@ -4,6 +4,13 @@ import type { AnsweredViaLike } from './answered-via.js';
 import type { CgroupEventsDeltaLike } from './cgroup-events-format.js';
 import { cgroupEventsDeltaSchema, type CgroupEventsDelta } from './cgroup-events.js';
 import { CRON_EXPRESSION_MAX, isCronExpression } from './cron.js';
+import type { ExitCauseLike, ExitCauseStreakLike } from './exit-cause-format.js';
+import {
+  exitCauseSchema,
+  exitCauseStreakSchema,
+  type ExitCauseFacts,
+  type ExitCauseStreak,
+} from './exit-cause.js';
 import type { JournalDiagnosticsEntryLike } from './journal-diagnostics-format.js';
 import { stripNul } from './nul-guard.js';
 import type { SystemErrorFactsLike } from './system-error-format.js';
@@ -1468,6 +1475,12 @@ export const jobSchema = z.object({
   lastSystemError: systemErrorFactsSchema.extend({ at: isoDateTime }).optional(),
   // `lastSystemError` と同じ欄に混ぜない: signal で畳まれた回（`lastSystemError` が立たない回）にこそ効く軸のため
   lastCgroupEvents: cgroupEventsDeltaSchema.extend({ at: isoDateTime }).optional(),
+  // `lastFailure` と同じ欄に混ぜない: あちらは「ターンが失敗で終わったと SDK が名乗った」事実で、こちらは CLI が落ちた回に runner が付けた判定（確認ではない）のため。
+  // 判定を `lastFailure` へ書くと、`describeManagerFailure` が「直近のターンは失敗で終わった」と言い、枠の束（`isQuotaFailure`）が判定を事実として数える。
+  // `lastSystemError` と同じく、新しいターンの出力（`report`）が届いた回に下ろす
+  lastExitCause: exitCauseSchema.extend({ at: isoDateTime }).optional(),
+  // 同じ担当が同じ判定で続けて落ちた数え（`nextExitCauseStreak`）。`report` では下ろさない: 起こし直されて1ターン進んだ後に同じ理由でまた落ちる形を、続きとして見せるため
+  exitCauseStreak: exitCauseStreakSchema.optional(),
   // 台帳にも持つ: `#usageStopped` はデーモンが作り直されると消え、終端している `done` / `failed` / `lost` の委譲が誰にも起こされないまま座り続けるため
   usageStoppedAt: isoDateTime.optional(),
   // 台帳にも持つ: `#workerLimitStopped`（作業者の枠の落ちで手を止めた担当の印）はデーモンが作り直されると消え、回転前の鍵で止まった `done` の担当が鍵が回っても起こされず放置されるため。`usageStoppedAt` と別の欄にする: 担当自身は枠で落ちておらず、鍵の回転の契機にも流さない（#4903 / #5030）
@@ -1554,6 +1567,22 @@ export type _AssertSystemErrorFactsMatchesLikeType = AssertTrue<
 export type _AssertCgroupEventsDeltaMatchesLikeType = AssertTrue<
   [CgroupEventsDelta] extends [CgroupEventsDeltaLike]
     ? [CgroupEventsDeltaLike] extends [CgroupEventsDelta]
+      ? true
+      : false
+    : false
+>;
+
+export type _AssertExitCauseMatchesLikeType = AssertTrue<
+  [ExitCauseFacts] extends [ExitCauseLike]
+    ? [ExitCauseLike] extends [ExitCauseFacts]
+      ? true
+      : false
+    : false
+>;
+
+export type _AssertExitCauseStreakMatchesLikeType = AssertTrue<
+  [ExitCauseStreak] extends [ExitCauseStreakLike]
+    ? [ExitCauseStreakLike] extends [ExitCauseStreak]
       ? true
       : false
     : false

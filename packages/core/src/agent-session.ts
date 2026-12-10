@@ -146,6 +146,12 @@ export interface AgentManagerSession {
    * 持たない provider は口ごと省く（省いた provider では、分類器の拒否への allow は今までどおり1回だけの許可だけになる）。
    */
   setSessionAllowRules?(rules: readonly string[]): Promise<void>;
+  /**
+   * CLI が initialize に答えるまで待つ。拒否・失敗なら投げる。持たない provider は口ごと省く（待たずに今までどおり進む）。
+   * 開くときの規則の置き直し（`setSessionAllowRules`）は、これが解けた後に投げる: 制御要求は CLI の起動・resume の読み戻しを待たずに期限を数えるため、
+   * 開いた直後に投げると、重い resume では期限に負けて人間が承認した許可が効かなくなる。
+   */
+  initialized?(): Promise<void>;
 }
 
 export interface AgentManagerSessionSpec {

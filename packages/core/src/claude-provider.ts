@@ -1091,6 +1091,31 @@ function foldSystemMessage(message: SDKMessage & { type: 'system' }): AgentEvent
     return tasks === null ? [] : [{ type: 'background_tasks', tasks }];
   }
 
+  // [sdk-verbatim SDKAPIRetryMessage]
+  // > error_status is null for connection errors (e.g. timeouts) that had no HTTP response.
+  // 捨てない: CLI が stderr に何も書かずに落ちた回、直前の再試行の状態番号（401・429 など）が落ちた理由の唯一の手がかりになるため
+  if (subtype === 'api_retry') {
+    const raw = message as {
+      error_status?: unknown;
+      error?: unknown;
+      attempt?: unknown;
+      max_retries?: unknown;
+    };
+    const status =
+      typeof raw.error_status === 'number' && Number.isFinite(raw.error_status)
+        ? raw.error_status
+        : null;
+    return [
+      {
+        type: 'request_retry',
+        status,
+        ...(typeof raw.error === 'string' && raw.error !== '' ? { error: raw.error } : {}),
+        ...(typeof raw.attempt === 'number' ? { attempt: raw.attempt } : {}),
+        ...(typeof raw.max_retries === 'number' ? { maxRetries: raw.max_retries } : {}),
+      },
+    ];
+  }
+
   const said =
     subtype === 'notification'
       ? (message as { text?: unknown }).text
