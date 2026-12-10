@@ -3,6 +3,7 @@ import {
   MEMORY_TIDY_KIND,
   RESERVED_SCHEDULE_KIND_ENV_KEYS,
   SELF_INITIATIVE_KIND,
+  TASK_TIDY_KIND,
   type ReservedScheduleKind,
 } from '@alteroid/core';
 import { describe, expect, it } from 'vitest';
@@ -10,6 +11,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_INITIATIVE_EVERY_MINUTES,
   DEFAULT_REPORT_LOOKBACK_DAYS,
+  DEFAULT_TASK_TIDY_AT,
   MIN_INITIATIVE_EVERY_MINUTES,
   buildSchedule,
   readScheduleConfig,
@@ -23,12 +25,35 @@ describe('定期ジョブの設定', () => {
     expect(config.dailyReportAt).toEqual({ hour: 22, minute: 0 });
     expect(config.initiativeEveryMinutes).toBe(DEFAULT_INITIATIVE_EVERY_MINUTES);
     expect(config.memoryTidyAt).toEqual({ hour: 3, minute: 0 });
+    expect(config.taskTidyAt).toEqual({ hour: 4, minute: 0 });
     expect(config.notes).toEqual([]);
     expect(buildSchedule(config).map((entry) => entry.kind)).toEqual([
       DAILY_REPORT_KIND,
       SELF_INITIATIVE_KIND,
       MEMORY_TIDY_KIND,
+      TASK_TIDY_KIND,
     ]);
+  });
+
+  it('待ち行列の棚卸し（task_tidy）は既定 04:00。off で外れ、読めない値は既定へ落として知らせる', () => {
+    expect(DEFAULT_TASK_TIDY_AT).toBe('04:00');
+    expect(readScheduleConfig({ ALTEROID_TASK_TIDY_AT: '05:30' }).taskTidyAt).toEqual({
+      hour: 5,
+      minute: 30,
+    });
+
+    const off = readScheduleConfig({ ALTEROID_TASK_TIDY_AT: 'off' });
+    expect(off.taskTidyAt).toBeNull();
+    expect(buildSchedule(off).map((entry) => entry.kind)).toEqual([
+      DAILY_REPORT_KIND,
+      SELF_INITIATIVE_KIND,
+      MEMORY_TIDY_KIND,
+    ]);
+
+    const broken = readScheduleConfig({ ALTEROID_TASK_TIDY_AT: 'よる' });
+    expect(broken.taskTidyAt).toEqual({ hour: 4, minute: 0 });
+    expect(broken.notes).toHaveLength(1);
+    expect(broken.notes[0]).toContain('ALTEROID_TASK_TIDY_AT');
   });
 
   it('棚卸しの既定時刻は日報の既定時刻と重ならない', () => {
@@ -54,11 +79,13 @@ describe('定期ジョブの設定', () => {
       ALTEROID_DAILY_REPORT_AT: 'off',
       ALTEROID_INITIATIVE_EVERY: 'off',
       ALTEROID_MEMORY_TIDY_AT: 'off',
+      ALTEROID_TASK_TIDY_AT: 'off',
     });
 
     expect(config.dailyReportAt).toBeNull();
     expect(config.initiativeEveryMinutes).toBeNull();
     expect(config.memoryTidyAt).toBeNull();
+    expect(config.taskTidyAt).toBeNull();
     expect(buildSchedule(config)).toEqual([]);
   });
 
@@ -69,6 +96,7 @@ describe('定期ジョブの設定', () => {
     expect(buildSchedule(config).map((entry) => entry.kind)).toEqual([
       DAILY_REPORT_KIND,
       SELF_INITIATIVE_KIND,
+      TASK_TIDY_KIND,
     ]);
   });
 
@@ -135,6 +163,7 @@ describe('予約 kind → 環境変数の対応が、実在する口を指して
     [DAILY_REPORT_KIND]: '05:30',
     [SELF_INITIATIVE_KIND]: '7',
     [MEMORY_TIDY_KIND]: '01:15',
+    [TASK_TIDY_KIND]: '02:45',
   };
 
   it('表の全行について、その環境変数を置くと readScheduleConfig の答えが動く', () => {
@@ -171,6 +200,13 @@ describe('予約 kind → 環境変数の対応が、実在する口を指して
     });
     expect(tidy.memoryTidyAt).toEqual({ hour: 1, minute: 15 });
     expect(tidy.dailyReportAt).toEqual({ hour: 22, minute: 0 });
+    expect(tidy.taskTidyAt).toEqual({ hour: 4, minute: 0 });
+
+    const taskTidy = readScheduleConfig({
+      [RESERVED_SCHEDULE_KIND_ENV_KEYS[TASK_TIDY_KIND]]: '02:45',
+    });
+    expect(taskTidy.taskTidyAt).toEqual({ hour: 2, minute: 45 });
+    expect(taskTidy.memoryTidyAt).toEqual({ hour: 3, minute: 0 });
 
     const initiative = readScheduleConfig({
       [RESERVED_SCHEDULE_KIND_ENV_KEYS[SELF_INITIATIVE_KIND]]: '7',

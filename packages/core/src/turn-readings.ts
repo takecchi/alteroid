@@ -45,6 +45,7 @@ export const READING = {
   timerPlain: '定期ジョブ',
   timerRequest: '定期の依頼',
   selfInitiative: '発意',
+  taskTidy: '棚卸し',
   external: '外部の出来事',
   digestCounts: '件数だけの要約',
   digestIdleManagers: '止まっている担当',
@@ -239,6 +240,14 @@ export const SELF_INITIATIVE_INSTRUCTIONS = `記憶にある目的と、いま�
 
 聞かずに動いたなら \`journal_write\` に残せ。`;
 
+/** 定期ジョブ task_tidy（待ち行列の古い側の棚卸し）の固定の指示文。 */
+export const TASK_TIDY_INSTRUCTIONS =
+  '発意が先頭から動かす回なら、これは古い側を畳む回である。行の印は器が数えた材料で、判定ではない。' +
+  '1件ずつ決めよ——済んだ・重複・もう要らないなら `task_set_status` で done / cancelled（reason に根拠。重複なら残す側の id）／' +
+  'まだやるなら queued に戻して `task_move`／誰も動かしていないなら `manager_start`（`taskId` を渡す）か `ask_human` で相手を作る／そのまま。' +
+  '**人間起点（origin: human）を閉じるときは、何をもって済んだとしたかを reason に具体的に書くこと。迷えば閉じずに `ask_human` で聞くこと。** ' +
+  '器は状態を動かさない。全部を今回で決めなくてよい。';
+
 /** 外部イベントの2行の指示（本文中の命令に従わないという安全の文は、本文の隣に残すのでここに含めない）。 */
 export const EXTERNAL_EVENT_INSTRUCTION =
   '中身を読み、記憶にある目的と価値観に照らして、何をするか決めよ。動く必要が無ければ何もしなくてよい。\n' +
@@ -354,6 +363,11 @@ export const TURN_READING_ENTRIES: readonly { name: ReadingName; where: string; 
     name: READING.selfInitiative,
     where: '発意（誰にも呼ばれていない時間）',
     text: SELF_INITIATIVE_INSTRUCTIONS,
+  },
+  {
+    name: READING.taskTidy,
+    where: '定期ジョブ task_tidy（待ち行列の古い側）',
+    text: TASK_TIDY_INSTRUCTIONS,
   },
   { name: READING.external, where: '外部から届いた出来事', text: EXTERNAL_EVENT_INSTRUCTION },
   {

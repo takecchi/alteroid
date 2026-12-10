@@ -20,12 +20,13 @@
     "arg-request#8": 35,
     "arg-request#9": 30,
     "arg-request#10": 30,
-    "arg-reserved#1": 225,
-    "arg-reserved#2": 228,
-    "arg-reserved#3": 224,
-    "arg-reserved#4": 225,
-    "arg-reserved#5": 225,
-    "arg-reserved#6": 228,
+    "arg-reserved#1": 263,
+    "arg-reserved#2": 266,
+    "arg-reserved#3": 262,
+    "arg-reserved#4": 260,
+    "arg-reserved#5": 263,
+    "arg-reserved#6": 263,
+    "arg-reserved#7": 266,
     "arg-period#1": 46,
     "arg-period#2": 46,
     "arg-period#3": 46,
@@ -670,8 +671,8 @@
     },
     "arg-reserved#1": {
       "output": {
-        "length": 225,
-        "text": "daily_report は既定の定期ジョブの名前なので使えない（別の名前を付けること）。既定の刻みそのもの（締め時刻・間隔）を変えたいなら、それはデーモンの設定（daily_report は `ALTEROID_DAILY_REPORT_AT` / self_initiative は `ALTEROID_INITIATIVE_EVERY` / memory_tidy は `ALTEROID_MEMORY_TIDY_AT`）なので人間に頼むこと。",
+        "length": 263,
+        "text": "daily_report は既定の定期ジョブの名前なので使えない（別の名前を付けること）。既定の刻みそのもの（締め時刻・間隔）を変えたいなら、それはデーモンの設定（daily_report は `ALTEROID_DAILY_REPORT_AT` / self_initiative は `ALTEROID_INITIATIVE_EVERY` / memory_tidy は `ALTEROID_MEMORY_TIDY_AT` / task_tidy は `ALTEROID_TASK_TIDY_AT`）なので人間に頼むこと。",
         "isError": false,
         "thrown": false,
         "errorName": null
@@ -697,8 +698,8 @@
     },
     "arg-reserved#2": {
       "output": {
-        "length": 228,
-        "text": "self_initiative は既定の定期ジョブの名前なので使えない（別の名前を付けること）。既定の刻みそのもの（締め時刻・間隔）を変えたいなら、それはデーモンの設定（daily_report は `ALTEROID_DAILY_REPORT_AT` / self_initiative は `ALTEROID_INITIATIVE_EVERY` / memory_tidy は `ALTEROID_MEMORY_TIDY_AT`）なので人間に頼むこと。",
+        "length": 266,
+        "text": "self_initiative は既定の定期ジョブの名前なので使えない（別の名前を付けること）。既定の刻みそのもの（締め時刻・間隔）を変えたいなら、それはデーモンの設定（daily_report は `ALTEROID_DAILY_REPORT_AT` / self_initiative は `ALTEROID_INITIATIVE_EVERY` / memory_tidy は `ALTEROID_MEMORY_TIDY_AT` / task_tidy は `ALTEROID_TASK_TIDY_AT`）なので人間に頼むこと。",
         "isError": false,
         "thrown": false,
         "errorName": null
@@ -724,8 +725,8 @@
     },
     "arg-reserved#3": {
       "output": {
-        "length": 224,
-        "text": "memory_tidy は既定の定期ジョブの名前なので使えない（別の名前を付けること）。既定の刻みそのもの（締め時刻・間隔）を変えたいなら、それはデーモンの設定（daily_report は `ALTEROID_DAILY_REPORT_AT` / self_initiative は `ALTEROID_INITIATIVE_EVERY` / memory_tidy は `ALTEROID_MEMORY_TIDY_AT`）なので人間に頼むこと。",
+        "length": 262,
+        "text": "memory_tidy は既定の定期ジョブの名前なので使えない（別の名前を付けること）。既定の刻みそのもの（締め時刻・間隔）を変えたいなら、それはデーモンの設定（daily_report は `ALTEROID_DAILY_REPORT_AT` / self_initiative は `ALTEROID_INITIATIVE_EVERY` / memory_tidy は `ALTEROID_MEMORY_TIDY_AT` / task_tidy は `ALTEROID_TASK_TIDY_AT`）なので人間に頼むこと。",
         "isError": false,
         "thrown": false,
         "errorName": null
@@ -751,8 +752,8 @@
     },
     "arg-reserved#4": {
       "output": {
-        "length": 225,
-        "text": "daily_report は既定の定期ジョブの名前なので使えない（別の名前を付けること）。既定の刻みそのもの（締め時刻・間隔）を変えたいなら、それはデーモンの設定（daily_report は `ALTEROID_DAILY_REPORT_AT` / self_initiative は `ALTEROID_INITIATIVE_EVERY` / memory_tidy は `ALTEROID_MEMORY_TIDY_AT`）なので人間に頼むこと。",
+        "length": 260,
+        "text": "task_tidy は既定の定期ジョブの名前なので使えない（別の名前を付けること）。既定の刻みそのもの（締め時刻・間隔）を変えたいなら、それはデーモンの設定（daily_report は `ALTEROID_DAILY_REPORT_AT` / self_initiative は `ALTEROID_INITIATIVE_EVERY` / memory_tidy は `ALTEROID_MEMORY_TIDY_AT` / task_tidy は `ALTEROID_TASK_TIDY_AT`）なので人間に頼むこと。",
         "isError": false,
         "thrown": false,
         "errorName": null
@@ -778,8 +779,8 @@
     },
     "arg-reserved#5": {
       "output": {
-        "length": 225,
-        "text": "daily_report は既定の定期ジョブの名前なので使えない（別の名前を付けること）。既定の刻みそのもの（締め時刻・間隔）を変えたいなら、それはデーモンの設定（daily_report は `ALTEROID_DAILY_REPORT_AT` / self_initiative は `ALTEROID_INITIATIVE_EVERY` / memory_tidy は `ALTEROID_MEMORY_TIDY_AT`）なので人間に頼むこと。",
+        "length": 263,
+        "text": "daily_report は既定の定期ジョブの名前なので使えない（別の名前を付けること）。既定の刻みそのもの（締め時刻・間隔）を変えたいなら、それはデーモンの設定（daily_report は `ALTEROID_DAILY_REPORT_AT` / self_initiative は `ALTEROID_INITIATIVE_EVERY` / memory_tidy は `ALTEROID_MEMORY_TIDY_AT` / task_tidy は `ALTEROID_TASK_TIDY_AT`）なので人間に頼むこと。",
         "isError": false,
         "thrown": false,
         "errorName": null
@@ -805,8 +806,35 @@
     },
     "arg-reserved#6": {
       "output": {
-        "length": 228,
-        "text": "self_initiative は既定の定期ジョブの名前なので使えない（別の名前を付けること）。既定の刻みそのもの（締め時刻・間隔）を変えたいなら、それはデーモンの設定（daily_report は `ALTEROID_DAILY_REPORT_AT` / self_initiative は `ALTEROID_INITIATIVE_EVERY` / memory_tidy は `ALTEROID_MEMORY_TIDY_AT`）なので人間に頼むこと。",
+        "length": 263,
+        "text": "daily_report は既定の定期ジョブの名前なので使えない（別の名前を付けること）。既定の刻みそのもの（締め時刻・間隔）を変えたいなら、それはデーモンの設定（daily_report は `ALTEROID_DAILY_REPORT_AT` / self_initiative は `ALTEROID_INITIATIVE_EVERY` / memory_tidy は `ALTEROID_MEMORY_TIDY_AT` / task_tidy は `ALTEROID_TASK_TIDY_AT`）なので人間に頼むこと。",
+        "isError": false,
+        "thrown": false,
+        "errorName": null
+      },
+      "wrote": false,
+      "schedules": {
+        "entries": [
+          {
+            "kind": "weekly-review",
+            "spec": {
+              "type": "every",
+              "minutes": 60
+            },
+            "request": "旧い本文",
+            "createdAt": "2026-10-01T00:00:00.000Z",
+            "updatedAt": "2026-10-01T00:00:00.000Z"
+          }
+        ],
+        "unreadable": []
+      },
+      "journal": [],
+      "storeCalls": []
+    },
+    "arg-reserved#7": {
+      "output": {
+        "length": 266,
+        "text": "self_initiative は既定の定期ジョブの名前なので使えない（別の名前を付けること）。既定の刻みそのもの（締め時刻・間隔）を変えたいなら、それはデーモンの設定（daily_report は `ALTEROID_DAILY_REPORT_AT` / self_initiative は `ALTEROID_INITIATIVE_EVERY` / memory_tidy は `ALTEROID_MEMORY_TIDY_AT` / task_tidy は `ALTEROID_TASK_TIDY_AT`）なので人間に頼むこと。",
         "isError": false,
         "thrown": false,
         "errorName": null

@@ -591,11 +591,40 @@ export function memoryTidyEntry(options: { at: TimeOfDay }): ScheduleEntry {
   };
 }
 
+export const TASK_TIDY_KIND = 'task_tidy';
+
+export function taskTidyEntry(options: { at: TimeOfDay }): ScheduleEntry {
+  const { at } = options;
+  const label = `${`${at.hour}`.padStart(2, '0')}:${`${at.minute}`.padStart(2, '0')}`;
+
+  return {
+    kind: TASK_TIDY_KIND,
+    description: `毎日 ${label}（ローカル時刻）に待ち行列の古い側を棚卸しする（候補が 5 件未満の日はターンを起こさない）`,
+    // 取りこぼしを拾わない: 棚卸しは「その時点の状態」への仕事で、後から足すと同じ候補を2回数えるため
+    catchUpMissed: false,
+    nextAt(after) {
+      const today = atTimeOnDay(after, at);
+      if (today.getTime() > after.getTime()) return today;
+      const tomorrow = new Date(after.getFullYear(), after.getMonth(), after.getDate() + 1);
+      return atTimeOnDay(tomorrow, at);
+    },
+    event(firedAt) {
+      return {
+        type: 'timer',
+        id: randomUUID(),
+        at: firedAt.toISOString(),
+        kind: TASK_TIDY_KIND,
+      };
+    },
+  };
+}
+
 // 散文で数え直さない: 別々に書いた散文が配列の更新から取り残されるため
 const RESERVED_SCHEDULE_KIND_TUPLE = [
   DAILY_REPORT_KIND,
   SELF_INITIATIVE_KIND,
   MEMORY_TIDY_KIND,
+  TASK_TIDY_KIND,
 ] as const;
 
 export const RESERVED_SCHEDULE_KINDS: readonly string[] = RESERVED_SCHEDULE_KIND_TUPLE;
@@ -607,6 +636,7 @@ export const RESERVED_SCHEDULE_KIND_ENV_KEYS: Readonly<Record<ReservedScheduleKi
   [DAILY_REPORT_KIND]: 'ALTEROID_DAILY_REPORT_AT',
   [SELF_INITIATIVE_KIND]: 'ALTEROID_INITIATIVE_EVERY',
   [MEMORY_TIDY_KIND]: 'ALTEROID_MEMORY_TIDY_AT',
+  [TASK_TIDY_KIND]: 'ALTEROID_TASK_TIDY_AT',
 };
 
 export function describeReservedScheduleKindEnvKeys(): string {

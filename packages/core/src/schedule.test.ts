@@ -14,8 +14,10 @@ import {
   scheduledRequestEntry,
   selfInitiativeEntry,
   MEMORY_TIDY_KIND,
+  TASK_TIDY_KIND,
   RESERVED_SCHEDULE_KINDS,
   memoryTidyEntry,
+  taskTidyEntry,
 } from './schedule.js';
 import type { InboxEvent, JournalEntry, ScheduledRequest } from './schema.js';
 import { JournalAnchorNotFoundError, describeUnreadableSchedules } from './store.js';
@@ -1717,6 +1719,45 @@ describe('memoryTidyEntry — 記憶の棚卸しの刻み', () => {
 
   it('説明に時刻が入る（人間が schedule_list で読む唯一の手掛かり）', () => {
     expect(memoryTidyEntry({ at: { hour: 5, minute: 7 } }).description).toContain('05:07');
+  });
+});
+
+describe('taskTidyEntry — 待ち行列の棚卸しの刻み', () => {
+  const at = { hour: 4, minute: 0 };
+
+  it('積む合図は timer（kind は task_tidy）で、本文を載せない', () => {
+    const event = taskTidyEntry({ at }).event(new Date('2026-09-08T04:00:00Z'));
+
+    expect(event.type).toBe('timer');
+    if (event.type !== 'timer') throw new Error('timer ではない（上の assert が守る）');
+    expect(event.kind).toBe(TASK_TIDY_KIND);
+    expect(TASK_TIDY_KIND).toBe('task_tidy');
+    expect(event.at).toBe('2026-09-08T04:00:00.000Z');
+    expect(event.id.length).toBeGreaterThan(0);
+  });
+
+  it('名前は予約されている（schedule_create から乗っ取れない）', () => {
+    expect(RESERVED_SCHEDULE_KINDS).toContain(TASK_TIDY_KIND);
+    expect(taskTidyEntry({ at }).kind).toBe(TASK_TIDY_KIND);
+  });
+
+  it('⭐ 取りこぼしは拾わない（同じ候補を2回数えない）', () => {
+    expect(taskTidyEntry({ at }).catchUpMissed).toBe(false);
+  });
+
+  it('次の発火は指定時刻。当日の前なら当日、過ぎていれば翌日の同じ時刻', () => {
+    const entry = taskTidyEntry({ at });
+    const before = new Date(2026, 8, 8, 1, 0, 0);
+    const after = new Date(2026, 8, 8, 5, 0, 0);
+
+    expect(entry.nextAt(before)).toEqual(new Date(2026, 8, 8, 4, 0, 0));
+    expect(entry.nextAt(after)).toEqual(new Date(2026, 8, 9, 4, 0, 0));
+  });
+
+  it('説明に時刻が入り、候補が少ない日はターンを起こさないことを言う', () => {
+    const { description } = taskTidyEntry({ at: { hour: 5, minute: 7 } });
+    expect(description).toContain('05:07');
+    expect(description).toContain('5 件未満');
   });
 });
 

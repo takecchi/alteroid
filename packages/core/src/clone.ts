@@ -92,6 +92,7 @@ import {
 } from './clone-batch-prompts.js';
 import { CloneBatchMerge, externalMergeKey, MERGED_BATCH_SIZE_LIMIT } from './clone-batch-merge.js';
 import { CloneDailyReport } from './clone-daily-report.js';
+import { CloneTaskTidy } from './clone-task-tidy.js';
 import { CloneDenialJournal } from './clone-denial-journal.js';
 import { CloneDigest } from './clone-digest.js';
 import { CloneApprovalAnswers } from './clone-approval-answers.js';
@@ -210,7 +211,7 @@ import {
   buildSelfInitiativePrompt,
   buildTimerPrompt,
 } from './prompt.js';
-import { DAILY_REPORT_KIND, localDate } from './schedule.js';
+import { DAILY_REPORT_KIND, TASK_TIDY_KIND, localDate } from './schedule.js';
 import type { ScheduleStatus } from './schedule.js';
 import type {
   ApprovalSelection,
@@ -798,6 +799,8 @@ class Clone implements CloneHost {
    * 口は呼ばれるまで読まない関数で組む。口は Promise を直に返す（`async` で包まない）: `await` の段を増やさないため。
    */
   readonly #daily: CloneDailyReport;
+  /** 待ち行列の棚卸し（定期ジョブ task_tidy。`clone-task-tidy.ts`）。口の組み方は `#daily` と同じ。 */
+  readonly #taskTidy: CloneTaskTidy;
   readonly #mcpServerFactory: typeof createCloneMcpServer;
 
   // 蒸留のサイドクエリの init はここへ反映しない: 別の SDK セッションのため
@@ -1192,6 +1195,11 @@ class Clone implements CloneHost {
       this.#digest,
       dailyReportRetryDelaysMs ?? DAILY_REPORT_RETRY_DELAYS_MS,
     );
+    this.#taskTidy = new CloneTaskTidy({
+      stores: () => this.#stores,
+      journal: (entry) => this.#journal(entry),
+      runInternal: (text) => this.#runInternal(text),
+    });
     this.#restoreUnreadRetryDelays = restoreUnreadRetryDelaysMs ?? RESTORE_UNREAD_RETRY_DELAYS_MS;
     this.#contextUsageTimeoutMs = contextUsageTimeoutMs ?? CONTEXT_USAGE_READ_TIMEOUT_MS;
     this.#onFirstTurnToolSearch = onFirstTurnToolSearch;
@@ -3734,6 +3742,11 @@ class Clone implements CloneHost {
         event.target ?? localDate(new Date(event.at)),
         event.cause ?? 'schedule',
       );
+      return;
+    }
+    // 継続依頼の claim / complete の経路に入れない: この回は「その時点の状態」への仕事で、取りこぼしを後から拾わない（`clone-task-tidy.ts`）
+    if (event.kind === TASK_TIDY_KIND) {
+      await this.#taskTidy.run(event);
       return;
     }
     // 依頼の本文はいま読む: イベントに載せて運ぶと、人間が依頼を書き換えても発火時点の写しで走るため
