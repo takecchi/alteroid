@@ -7,8 +7,8 @@ description: 自律の起点4つ（日報・発意 tick・スケジュール・�
 
 <!-- AGENTS.md から移設。パスはリポジトリの根からの相対である。移設の時点では本文を1文字も変えていなかったが、その後この場所で `memory_tidy`（既定で回る3つ目の刻み）の抜けを直した。以後この場所で足したものは git の差分で追える。 -->
 
-- **既定で動く。** 日報（既定 22:00）・発意 tick（既定 55 分。理由は `apps/daemon/src/schedule.ts` の `DEFAULT_INITIATIVE_EVERY_MINUTES` の JSDoc）・記憶の整理（`memory_tidy`。既定 03:00、`DEFAULT_MEMORY_TIDY_AT`）は何も設定しなくても回る。常駐と自律は後から足す機能ではないので、既定を「止まっている」にしないこと
-  - `ALTEROID_DAILY_REPORT_AT`（`HH:MM` / `off`）、`ALTEROID_INITIATIVE_EVERY`（分 / `off`）、`ALTEROID_MEMORY_TIDY_AT`（`HH:MM` / `off`）、`ALTEROID_REPORT_LOOKBACK_DAYS`（起動時に遡って日報を作る日数、既定 3）
+- **既定で動く。** 日報（既定 22:00）・発意 tick（既定 55 分。理由は `apps/daemon/src/schedule.ts` の `DEFAULT_INITIATIVE_EVERY_MINUTES` の JSDoc）・記憶の整理（`memory_tidy`。既定 03:00、`DEFAULT_MEMORY_TIDY_AT`）・待ち行列の棚卸し（`task_tidy`。既定 04:00、`DEFAULT_TASK_TIDY_AT`。候補が 5 件未満の日はターンを起こさず日誌に見送りの1行だけを残す。器は task の状態を動かさない。本体は `packages/core/src/task-tidy.ts` と `clone-task-tidy.ts`）は何も設定しなくても回る。常駐と自律は後から足す機能ではないので、既定を「止まっている」にしないこと
+  - `ALTEROID_DAILY_REPORT_AT`（`HH:MM` / `off`）、`ALTEROID_INITIATIVE_EVERY`（分 / `off`）、`ALTEROID_MEMORY_TIDY_AT`（`HH:MM` / `off`）、`ALTEROID_TASK_TIDY_AT`（`HH:MM` / `off`）、`ALTEROID_REPORT_LOOKBACK_DAYS`（起動時に遡って日報を作る日数、既定 3）
   - これらは**方針**の設定であって、暴走を止めるための回数制限ではない。抑止は実行環境の境界で行う（north_star 禁止2）
 - 待たずに確かめるなら `POST /schedule/:kind/run`（chat では `/run daily_report` / `/run self_initiative`）。`GET /schedule` で次の発火が見える
 - **「定期的に〜しておいて」は記憶だけに書かせない。** 記憶は根拠を置く場所で時計を持たないので、そこにだけ書いた依頼は「発意 tick のときに思い出せるかどうか」の賭けになる。継続する依頼はクローンが `schedule_create`（`kind` ＋ `dailyAt` / `everyMinutes` / `cron` のどれか1つ ＋ 依頼の本文）で仕込み、時刻が来れば必ず受信箱へ届く形にする（`schedule_list` / `schedule_remove` で読む・外す）
@@ -22,7 +22,7 @@ description: 自律の起点4つ（日報・発意 tick・スケジュール・�
   - **手で起こした1回（`POST /schedule/:kind/run`）で定期の予定をずらさない。** 発火の合図の `cause` で区別し、`manual` では観測用の `lastRunAt` だけを動かす。ここを混ぜると、手動実行のたびに位相が動く（再起動後に露呈する）
   - 依頼を直す経路（`schedule_create` / `POST /schedule`）では `lastScheduledRunAt` と `pendingRun` を**引き継ぐ**こと。落とすと、直した瞬間に位相が `createdAt` から引き直され、引き受けたまま終わっていない回も消える
   - 発火のたびに `lastRunAt` が付き、依頼の一覧と前回時刻は digest（`digest.ts`）にも常に載る。同じ issue に何本もマネージャーが立つのを止めるのはこの材料と `manager_list` であって、**同時数の上限ではない**（north_star 禁止2）
-  - 人間側の口は `GET /schedule`（`request` / `lastRunAt` 付き）・`POST /schedule`・`DELETE /schedule/:kind`、chat では `/schedule` と `/unschedule <kind>`。`daily_report` / `self_initiative` / `memory_tidy` の名前は奪えない（`RESERVED_SCHEDULE_KINDS`）
+  - 人間側の口は `GET /schedule`（`request` / `lastRunAt` 付き）・`POST /schedule`・`DELETE /schedule/:kind`、chat では `/schedule` と `/unschedule <kind>`。`daily_report` / `self_initiative` / `memory_tidy` / `task_tidy` の名前は奪えない（`RESERVED_SCHEDULE_KINDS`）
 - **GitHub の観測を定期で記録する（#2548 の決定。形は「クローンが自分に仕込む」）。** クローンが `schedule_create` で自分に仕込み、発火のたびに `gh` で数えて `github_observation_record` で記録する。**daemon は GitHub を見に行かない**（数は観測した側の申告。`packages/core/src/schema.ts` の `github_observation` の doc）。コードは足さない。仕込むのはクローン（teto）で、daemon の既定（日報・発意・整理）には足さない
   - **本番に道具（`github_observation_record`）が在ることを確かめてから仕込む。** main に入っていても本番に反映されているとは限らない。無い道具を呼ぶ依頼を仕込むと、発火のたびにターンが空焼きされる
   - 依頼文の雛形（`kind` は例えば `github_observation`。`everyMinutes: 180`、または相当の `cron`）

@@ -22,6 +22,7 @@ export const JOURNAL_SELF_SOURCES = [
   'clone.ts',
   'clone-graves.ts',
   'clone-daily-report.ts',
+  'clone-task-tidy.ts',
   'clone-denial-journal.ts',
   'clone-approval-answers.ts',
   'clone-turn-input.ts',

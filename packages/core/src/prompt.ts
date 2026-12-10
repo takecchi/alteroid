@@ -350,6 +350,35 @@ ${digest}`,
   );
 }
 
+interface TaskTidyPromptInput {
+  /** 開いている task の件数 */
+  openCount: number;
+  /** 候補の件数（全部。載せた件数とは別） */
+  candidateCount: number;
+  /** 行として載せた件数 */
+  shownCount: number;
+  /** 件数・読めない行・滞留・候補の行（`describeTaskTidyBody`） */
+  lines: readonly string[];
+}
+
+/**
+ * 定期ジョブ task_tidy の入力。指示の全文（`TASK_TIDY_INSTRUCTIONS`）はシステムプロンプトに1度だけ置く。ここは数えた値と参照だけ。
+ * 候補の行は末尾に置く: 予算を超えたとき削られるのは候補の行の末尾で、1行目と参照は保たれる。
+ */
+export function buildTaskTidyPrompt({
+  openCount,
+  candidateCount,
+  shownCount,
+  lines,
+}: TaskTidyPromptInput): string {
+  return excerpt(
+    `[system] 定期ジョブ task_tidy の時刻になった。待ち行列の古い側の候補を器が数えた（開いている ${openCount} 件のうち候補 ${candidateCount} 件。ここに ${shownCount} 件）。${readingRef(READING.taskTidy)}
+
+${lines.join('\n')}`,
+    PROMPT_CHARACTER_BUDGET,
+  );
+}
+
 /**
  * 外部イベントの指示。何が届いたら何をするかの対応表を書かない:
  * 書くと「webhook で起動する自動化」になり、人による違いが潰れる。
