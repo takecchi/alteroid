@@ -1151,7 +1151,8 @@ describe('schedule_create の出力と呼んだあとの状態の固定（場面
     expect(text('arg-request#6')).toContain('空白だけの値は空と同じ');
     expect(text('arg-request#7')).toContain('request が空文字は使えない');
     expect(text('arg-reserved#1')).toContain('daily_report は既定の定期ジョブの名前なので使えない');
-    expect(text('arg-reserved#6')).toContain(
+    // 番号は予約名の数 + 3（`RESERVED_SCHEDULE_KINDS.map` の後の3つ目）。task_tidy を足して予約名が4つになったので #6 から #7 へずれた（見ている場面は同じ）
+    expect(text('arg-reserved#7')).toContain(
       'self_initiative は既定の定期ジョブの名前なので使えない',
     );
     expect(text('arg-period#1')).toBe(

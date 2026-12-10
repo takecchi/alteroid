@@ -1,3 +1,4 @@
+import { readConversationWindow } from './conversation.js';
 import { reasonOf } from './dropped-record.js';
 import { EXCHANGE_KIND_DECISION_PREFIX } from './exchange-kind.js';
 import { excerptRow, fillListingBudget, renderFilledListing } from './excerpt.js';
@@ -37,8 +38,14 @@ const TASK_TIDY_LISTED_LOOKUP = 50;
 export const TASK_TIDY_LISTED_HEAD = '棚卸しの候補に載せた';
 const LISTED_PREFIX = `${EXCHANGE_KIND_DECISION_PREFIX}${TASK_TIDY_LISTED_HEAD}: `;
 
+/** 接頭辞（`[判断] `）を除いた本文。書く側は接頭辞を書く箇所に置く（exchange-kind-coverage の歯は書く箇所の式で接頭辞を見るため）。 */
+export function taskTidyListedBody(ids: readonly string[]): string {
+  return `${TASK_TIDY_LISTED_HEAD}: ${ids.join(', ')}`;
+}
+
+/** 日誌に残る形そのもの（接頭辞つき）。 */
 export function taskTidyListedText(ids: readonly string[]): string {
-  return `${LISTED_PREFIX}${ids.join(', ')}`;
+  return `${EXCHANGE_KIND_DECISION_PREFIX}${taskTidyListedBody(ids)}`;
 }
 
 /** 載せた id の行から id を読み戻す。文頭が合わない行は `null`（前方一致の確認。`q` は部分一致なので別の行も拾う）。 */
@@ -167,8 +174,9 @@ async function readListedAt(
   nowMs: number,
 ): Promise<ReadonlyMap<string, string> | null> {
   try {
+    // `types: ['exchange']` を書かない: `with` を渡せば exchange だけが返る契約（`JournalQuery.with`）で、書くと会話の窓の手組みの歯
+    // （scripts/conversation-window-single-source.test.ts）に当たる。これは会話の窓ではなく、クローン自身の跡（with: 'self'）を語で探す読みである
     const entries = await journal.list({
-      types: ['exchange'],
       with: ['self'],
       q: TASK_TIDY_LISTED_HEAD,
       since: new Date(nowMs - TASK_TIDY_DEFER_MS).toISOString(),
@@ -303,12 +311,10 @@ async function humanSilenceMark(
   const conversationId = task.originConversationId;
   if (conversationId === undefined) return null;
   try {
-    const entries = await journal.list({
-      types: ['exchange'],
+    const entries = await readConversationWindow(journal, {
+      scan: TASK_TIDY_HUMAN_LOOKUP,
       conversationId,
-      with: ['human'],
       order: 'desc',
-      limit: TASK_TIDY_HUMAN_LOOKUP,
     });
     const latest = entries.find((entry) => entry.type === 'exchange' && entry.role === 'inbound');
     if (latest !== undefined) {

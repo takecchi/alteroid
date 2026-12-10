@@ -10,7 +10,7 @@ import {
   describeTaskTidyBody,
   describeTaskTidyIncomplete,
   readTaskTidy,
-  taskTidyListedText,
+  taskTidyListedBody,
 } from './task-tidy.js';
 import { turnInputEntry } from './turn-input.js';
 
@@ -83,7 +83,10 @@ export class CloneTaskTidy {
       lines: body.lines,
     });
     // ターンの直前に残す: 次回の棚卸しがこの記録から「載せたのに動いていない」task を後ろへ回す（`readTaskTidy`）
-    await this.#journalSelf('outbound', taskTidyListedText(body.listedIds));
+    await this.#journalSelf(
+      'outbound',
+      `${EXCHANGE_KIND_DECISION_PREFIX}${taskTidyListedBody(body.listedIds)}`,
+    );
     await this.#ports.journal(
       turnInputEntry({
         type: 'timer',

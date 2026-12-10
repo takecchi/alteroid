@@ -43,6 +43,15 @@ exports[`clone.ts の、日誌へ with: self の1行を書く箇所の role と 
 ]
 `;
 
+exports[`clone.ts の、日誌へ with: self の1行を書く箇所の role と text の式を固定する（#journalSelf へ寄せる前後で変わらないことの歯） > clone-task-tidy.ts: 書き込み箇所の一覧（囲むメソッド・role・text の式）が変わらない 1`] = `
+[
+  "run 'outbound' \`\${EXCHANGE_KIND_FAILURE_PREFIX}待ち行列の棚卸しは、task の一覧を読めなかったので行わなかった（理由: \${reading.reason}）。0 件だったのではない\`",
+  "run 'outbound' \`\${EXCHANGE_KIND_DECISION_PREFIX}待ち行列の棚卸しは見送った（候補 \${reading.candidates.length} 件。閾値 \${TASK_TIDY_THRESHOLD} 件未満）\` + (incomplete.length === 0 ? '' : \`。ただし判定できなかった材料が在り、候補は少なく数えている可能性がある: \${incomplete.map((line) => line.replace(/^- /u, '')).join(' / ')}\`)",
+  "run 'outbound' \`\${EXCHANGE_KIND_FAILURE_PREFIX}待ち行列の棚卸しの入力を組めなかったので行わなかった（理由: \${reasonOf(error)}）\`",
+  "run 'outbound' \`\${EXCHANGE_KIND_DECISION_PREFIX}\${taskTidyListedBody(body.listedIds)}\`",
+]
+`;
+
 exports[`clone.ts の、日誌へ with: self の1行を書く箇所の role と text の式を固定する（#journalSelf へ寄せる前後で変わらないことの歯） > clone-turn-input.ts: 書き込み箇所の一覧（囲むメソッド・role・text の式）が変わらない 1`] = `
 [
   "withFreshMemory 'outbound' EXCHANGE_KIND_GAUGE_PREFIX + redactErrorText(describeMemoryIndexRefresh({slugs: documents.map((doc) => doc.slug), renderedChars: reinjectedIndex.length, totalDocuments: documents.length}), this.#env)",

@@ -617,7 +617,7 @@
   },
   {
     "name": "schedule_list",
-    "description": "仕込んである継続中の依頼の一覧。周期と、前回それで動いた時刻・次に動く時刻が分かる。 既定の定期ジョブ（daily_report / self_initiative / memory_tidy）はここには出ない（あれは設定で回っているもの）。 一覧の依頼本文は抜粋で、全文が要る1件は kind を渡して取る。 一覧が予算で切れたら、断り書きが次に打つ cursor を案内する。それを cursor へ渡すと続きから読める。",
+    "description": "仕込んである継続中の依頼の一覧。周期と、前回それで動いた時刻・次に動く時刻が分かる。 既定の定期ジョブ（daily_report / self_initiative / memory_tidy / task_tidy）はここには出ない（あれは設定で回っているもの）。 一覧の依頼本文は抜粋で、全文が要る1件は kind を渡して取る。 一覧が予算で切れたら、断り書きが次に打つ cursor を案内する。それを cursor へ渡すと続きから読める。",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -640,7 +640,7 @@
   },
   {
     "name": "schedule_create",
-    "description": "その場で終わらない依頼を、時間起点として仕込む。 時刻が来れば必ずあなたの受信箱へ届き、そのとき依頼の本文と前回動いた時刻が一緒に渡る。 記憶に書くのは判断の根拠であって、記憶は時計を持たない。継続する依頼はここにも置くこと。 同じ kind で呼べば置き換わる（周期や本文の直しはこれで行う）。 置き換えたときは、応答が置き換え前の本文と周期を言い、置き換え前の本文は日誌にも逐語で残る。 既定の定期ジョブの名前（daily_report / self_initiative / memory_tidy）は使えない——別の名前を付けること。 既定の刻みそのもの（締め時刻・間隔）はデーモンの設定で決まる（daily_report は `ALTEROID_DAILY_REPORT_AT` / self_initiative は `ALTEROID_INITIATIVE_EVERY` / memory_tidy は `ALTEROID_MEMORY_TIDY_AT`）ので、変えたいなら人間に頼むこと。",
+    "description": "その場で終わらない依頼を、時間起点として仕込む。 時刻が来れば必ずあなたの受信箱へ届き、そのとき依頼の本文と前回動いた時刻が一緒に渡る。 記憶に書くのは判断の根拠であって、記憶は時計を持たない。継続する依頼はここにも置くこと。 同じ kind で呼べば置き換わる（周期や本文の直しはこれで行う）。 置き換えたときは、応答が置き換え前の本文と周期を言い、置き換え前の本文は日誌にも逐語で残る。 既定の定期ジョブの名前（daily_report / self_initiative / memory_tidy / task_tidy）は使えない——別の名前を付けること。 既定の刻みそのもの（締め時刻・間隔）はデーモンの設定で決まる（daily_report は `ALTEROID_DAILY_REPORT_AT` / self_initiative は `ALTEROID_INITIATIVE_EVERY` / memory_tidy は `ALTEROID_MEMORY_TIDY_AT` / task_tidy は `ALTEROID_TASK_TIDY_AT`）ので、変えたいなら人間に頼むこと。",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
