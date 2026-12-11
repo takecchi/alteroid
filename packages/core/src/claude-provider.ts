@@ -402,6 +402,21 @@ const NO_MODEL_FALLBACK_ENV_KEY = 'CLAUDE_CODE_NO_MODEL_FALLBACK';
  */
 const NO_SESSION_TITLE_ENV_KEY = 'CLAUDE_CODE_DISABLE_TERMINAL_TITLE';
 
+/**
+ * 別のアカウント・鍵で始まったセッションの resume を CLI が止める判定を外す。
+ *
+ * 同梱の CLI 2.1.341 は、別のアカウントや API キーで始まったセッションを続ける前に止まるようになった（段階的に配布中）。
+ * alteroid はトークンのプールで鍵を回し、回った先の別アカウントの鍵で同じセッションを resume するのが日常なので、
+ * これが効くと鍵が回るたびにクローン・担当・作業者が止まる。SDK の起動（stream-json）にこの判定が効くかは
+ * バンドルが AOT で読めず、偽の API でも配布の旗を立てられないので確かめられていない。効くものとして先に外す。
+ * 作業者は担当と同じプロセスで走るので、担当の env で足りる。
+ *
+ * **既に値が置かれていれば上書きしない**: モデルの降格を止める分と同じ理由。
+ */
+// [changelog 2.1.341]
+// Changed `claude -p` to stop before continuing another account's or API key's session (rolling out). `--allow-account-switch` or `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` lets it continue
+const NO_ACCOUNT_SWITCH_STOP_ENV_KEY = 'CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG';
+
 /** 空文字・空白だけは「置いていない」と読む（器が `${VAR:-}` で空を渡しても効かせる）。 */
 function isEnvSet(env: NodeJS.ProcessEnv, key: string): boolean {
   return (env[key] ?? '').trim() !== '';
@@ -474,10 +489,14 @@ export function withManagerWorkerCacheTtl(env: NodeJS.ProcessEnv): NodeJS.Proces
   return { ...env, [SUBAGENT_PROMPT_CACHE_TTL_ENV_KEY]: MANAGER_WORKER_CACHE_TTL_DEFAULT };
 }
 
-/** モデルの降格止め → 題名づけ止めの順に、置かれていない鍵だけ '1' を足した新しい env（渡された env は書き換えない）。 */
+/** モデルの降格止め → 題名づけ止め → 別アカウントの resume 止めを外す、の順に、置かれていない鍵だけ '1' を足した新しい env（渡された env は書き換えない）。 */
 export function withCliSessionEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const out = { ...env };
-  for (const key of [NO_MODEL_FALLBACK_ENV_KEY, NO_SESSION_TITLE_ENV_KEY]) {
+  for (const key of [
+    NO_MODEL_FALLBACK_ENV_KEY,
+    NO_SESSION_TITLE_ENV_KEY,
+    NO_ACCOUNT_SWITCH_STOP_ENV_KEY,
+  ]) {
     if (!isEnvSet(env, key)) out[key] = '1';
   }
   return out;
