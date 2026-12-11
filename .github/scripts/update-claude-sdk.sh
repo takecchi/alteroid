@@ -20,6 +20,15 @@
 # なく実際の差分で行う** — catalog が動かなくても lockfile 側（プラットフォーム別
 # パッケージ・推移依存）が動くことがある。そのため `before == after` でも
 # `changed=true` はありうる（呼び手はその場合の表示を変えること）。
+#
+# **ただし見る lockfile の差は「SDK の依存の閉包」の中だけである**（計算は
+# `sdk-lockfile-closure.mjs`）。lockfile のどこかが動いたら true にすると、SDK と無関係な
+# 項（registry 側で後から deprecated になった `glob@13.0.6` の `deprecated:` 行）だけで
+# PR が出て、タイトルと本文が「SDK 周辺が動いた」という事実と違うことを言う。実例:
+# 2026-12-09T08:25Z と 2026-12-10T10:06Z の run（48260735304 / 48521415901）は
+# `changed=true（0.3.337 → 0.3.337）` だったが、同日 06:18Z の run（48242650174）との違いは
+# pnpm の deprecated subdependencies の警告が2件から3件になったことだけだった。
+# 閉包の外だけが動いた回は changed=false にし、`::notice::` と最後の1行で観測できる形に残す。
 
 set -euo pipefail
 
@@ -32,7 +41,7 @@ set -euo pipefail
 # exit 0。trap の中で `$?` を保存し直しても 0 のままである）。必須の検査は
 # `if [ -z … ]; then … exit 1; fi` で書く。
 outcome='判定に到達せずに終わった（この行が出たらこのスクリプトの欠陥である）'
-trap 'printf "=== SDK 更新: %s ===\n" "$outcome"' EXIT
+trap 'rm -rf "${closure_dir:-}"; printf "=== SDK 更新: %s ===\n" "$outcome"' EXIT
 
 # テストから差し替える口。**既定は素の pnpm** で、CI は既定のまま走る。
 PNPM="${PNPM:-pnpm}"
@@ -120,12 +129,45 @@ fi
   echo "after=$after"
 } >>"$output_file"
 
-if git diff --quiet -- pnpm-workspace.yaml pnpm-lock.yaml; then
-  changed=false
-else
+# changed は次のどちらかのときだけ true:
+#   (a) pnpm-workspace.yaml に差がある
+#   (b) lockfile の「SDK の依存の閉包」の項が HEAD と作業ツリーで違う
+# **3つ目の状態**: 作業ツリー側の lockfile に SDK の根が見つからないときは、閉包を
+# 空として false へ倒さず、判定できないものとして落とす（`sdk-lockfile-closure.mjs` が
+# 非0で返す）。HEAD 側に根が無いのは SDK の初回の導入としてありうるので、素直に
+# 「違う」側へ倒す（`sdk-lockfile-closure.mjs` の `compare`）。
+closure_dir="$(mktemp -d)"
+git show HEAD:pnpm-lock.yaml >"$closure_dir/before.yaml"
+if ! closure_out="$(node "$(dirname "$0")/sdk-lockfile-closure.mjs" "$closure_dir/before.yaml" pnpm-lock.yaml)"; then
+  outcome='SDK の依存の閉包を判定できなかったので止めた'
+  echo "::error::lockfile の SDK の閉包を判定できない（根の snapshot が見つからない等）。止める" >&2
+  exit 1
+fi
+
+closure_changed=false
+outside_total=0
+outside_keys=''
+while IFS= read -r line; do
+  case "$line" in
+    closure=changed) closure_changed=true ;;
+    outside-total=*) outside_total="${line#outside-total=}" ;;
+    outside=*) outside_keys="${outside_keys:+$outside_keys, }${line#outside=}" ;;
+  esac
+done <<<"$closure_out"
+
+if ! git diff --quiet -- pnpm-workspace.yaml || [ "$closure_changed" = 'true' ]; then
   changed=true
+else
+  changed=false
 fi
 echo "changed=$changed" >>"$output_file"
+
+# 閉包の外だけが動いた差は数えない。数えないことを観測できる形で残す。
+unrelated_note=''
+if [ "$outside_total" != '0' ]; then
+  unrelated_note="。SDK と無関係な lockfile の差があった（数えない）: ${outside_total}件 ${outside_keys}"
+  echo "::notice::SDK と無関係な lockfile の差があった（数えない）: ${outside_total}件（例: ${outside_keys}）" >&2
+fi
 
 # **「差分が無かった」と「上げに行けていなかった」を分ける。** 差分が出ない日は
 # 毎日来るので、その1行だけでは「壊れていても緑」と見分けが付かない。レジストリの
@@ -134,15 +176,15 @@ latest="$("$PNPM" view "$SDK" version 2>/dev/null | tr -d '[:space:]')" || lates
 
 if [ -z "$latest" ]; then
   echo "::warning::レジストリの最新版を取れなかったので、$after が最新かどうかは確かめていない" >&2
-  outcome="changed=$changed（$before → $after。レジストリとの突き合わせは未実施）"
+  outcome="changed=$changed（$before → $after。レジストリとの突き合わせは未実施）$unrelated_note"
 elif [ "$latest" = "$after" ]; then
-  outcome="changed=$changed（$before → $after。レジストリ最新と一致）"
+  outcome="changed=$changed（$before → $after。レジストリ最新と一致）$unrelated_note"
 elif [ "$changed" = 'false' ]; then
   # 上げに行ったのに差分が出ず、しかも最新でもない ＝ update が効いていない。
-  outcome="レジストリ最新は $latest なのに $after のまま差分が出なかった"
+  outcome="レジストリ最新は $latest なのに $after のまま差分が出なかった$unrelated_note"
   echo "::error::$outcome。pnpm update が効いていない可能性がある" >&2
   exit 1
 else
   echo "::warning::レジストリ最新は $latest だが $after までしか上がらなかった" >&2
-  outcome="changed=true（$before → $after。レジストリ最新 $latest には届いていない）"
+  outcome="changed=true（$before → $after。レジストリ最新 $latest には届いていない）$unrelated_note"
 fi

@@ -81,7 +81,50 @@ describe('update-claude-sdk.sh', () => {
   const WORKSPACE_YAML_WITH_EXCLUDE =
     "catalog:\n  '@anthropic-ai/claude-agent-sdk': ^0.3.237\n" +
     "\nminimumReleaseAgeExclude:\n  - '@anthropic-ai/claude-agent-sdk*'\n";
-  const LOCKFILE_INITIAL = "lockfileVersion: '9.0'\n";
+  // pnpm lockfile v9 の形の小さな見本。SDK 本体（根）・プラットフォーム別（optionalDependencies）・SDK の推移依存・SDK と無関係なパッケージが1つずつ。
+  // integrity 等の値は、テストが1か所だけ書き換えるための目印（別の項に同じ文字列が現れない）。
+  const LOCKFILE_INITIAL = `lockfileVersion: '9.0'
+
+packages:
+
+  '@anthropic-ai/claude-agent-sdk-linux-x64@0.3.237':
+    resolution: {integrity: sha512-PLATFORM1}
+    cpu: [x64]
+    os: [linux]
+
+  '@anthropic-ai/claude-agent-sdk@0.3.237':
+    resolution: {integrity: sha512-SDKROOT1}
+    peerDependencies:
+      zod: ^4.0.0
+
+  glob@13.0.6:
+    resolution: {integrity: sha512-UNRELATED1}
+
+  standardwebhooks@1.0.0:
+    resolution: {integrity: sha512-TRANSITIVE1}
+
+  zod@4.6.7:
+    resolution: {integrity: sha512-ZOD1}
+
+snapshots:
+
+  '@anthropic-ai/claude-agent-sdk-linux-x64@0.3.237':
+    optional: true
+
+  '@anthropic-ai/claude-agent-sdk@0.3.237(zod@4.6.7)':
+    dependencies:
+      standardwebhooks: 1.0.0
+      zod: 4.6.7
+    optionalDependencies:
+      '@anthropic-ai/claude-agent-sdk-linux-x64': 0.3.237
+
+  glob@13.0.6: {}
+
+  standardwebhooks@1.0.0: {}
+
+  zod@4.6.7: {}
+`;
+  const LOCKFILE_WITHOUT_SDK = "lockfileVersion: '9.0'\n";
 
   function writeFakePnpm(path: string): void {
     writeFileSync(
@@ -113,8 +156,21 @@ case "\${FAKE_PNPM_ACTION:-none}" in
       fs.writeFileSync('pnpm-workspace.yaml', s);
     "
     ;;
-  lockfile)
-    printf '\\n# bumped by fake pnpm\\n' >> pnpm-lock.yaml
+  lockfile-replace)
+    node -e "
+      const fs = require('fs');
+      const s = fs.readFileSync('pnpm-lock.yaml', 'utf8');
+      if (!s.includes(process.env.FAKE_PNPM_LOCK_FROM)) {
+        console.error('置換元が lockfile に無い');
+        process.exit(1);
+      }
+      fs.writeFileSync('pnpm-lock.yaml', s.replace(process.env.FAKE_PNPM_LOCK_FROM, () => process.env.FAKE_PNPM_LOCK_TO));
+    "
+    ;;
+  lockfile-set)
+    node -e "
+      require('fs').writeFileSync('pnpm-lock.yaml', process.env.FAKE_PNPM_LOCK_CONTENT);
+    "
     ;;
   none)
     ;;
@@ -124,21 +180,21 @@ esac
     chmodSync(path, 0o755);
   }
 
-  function initRepo(root: string, workspaceYaml: string): string {
+  function initRepo(root: string, workspaceYaml: string, lockfile: string): string {
     const repoPath = join(root, 'repo');
     mkdirSync(repoPath);
     git(repoPath, ['init', '-q']);
     writeFileSync(join(repoPath, 'pnpm-workspace.yaml'), workspaceYaml);
-    writeFileSync(join(repoPath, 'pnpm-lock.yaml'), LOCKFILE_INITIAL);
+    writeFileSync(join(repoPath, 'pnpm-lock.yaml'), lockfile);
     writeFileSync(join(repoPath, 'other.txt'), 'original\n');
     git(repoPath, ['add', '.']);
     git(repoPath, ['commit', '-q', '-m', 'init']);
     return repoPath;
   }
 
-  function setup(workspaceYaml = WORKSPACE_YAML_WITH_SDK) {
+  function setup(workspaceYaml = WORKSPACE_YAML_WITH_SDK, lockfile = LOCKFILE_INITIAL) {
     const root = makeTempDirSync('update-claude-sdk-test.');
-    const repoPath = initRepo(root, workspaceYaml);
+    const repoPath = initRepo(root, workspaceYaml, lockfile);
     const fakePnpm = join(root, 'fake-pnpm.sh');
     writeFakePnpm(fakePnpm);
     const pnpmLog = join(root, 'pnpm-calls.log');
@@ -216,15 +272,112 @@ esac
     expect(existsSync(s.outputFile)).toBe(false);
   });
 
-  it('catalog が動かず lockfile だけ動いても changed=true になる（版文字列ではなく差分で判定している証拠）', () => {
+  // 元は「catalog が動かず lockfile だけ動いても changed=true」で、lockfile のどこが動いたかを問わなかった。それだと SDK と無関係な項だけの差でも true になる（下の「閉包の外」のテスト）ため、動く場所を SDK の依存の閉包の中に絞った。条件は元より厳しい（閉包の外だけでは true にならない）が、閉包の中なら true になることはこのテストが引き続き保証する。
+  it('catalog が動かず、SDK の閉包の中の lockfile の項（推移依存）だけ動いても changed=true になる（版文字列ではなく差分で判定している証拠）', () => {
     const s = setup();
 
-    const result = run(s, { FAKE_PNPM_ACTION: 'lockfile' });
+    const result = run(s, {
+      FAKE_PNPM_ACTION: 'lockfile-replace',
+      FAKE_PNPM_LOCK_FROM: 'sha512-TRANSITIVE1',
+      FAKE_PNPM_LOCK_TO: 'sha512-TRANSITIVE2',
+    });
 
     expect(result.exitCode).toBe(0);
     const out = parseGithubOutput(s.outputFile);
     expect(out.before).toBe(out.after);
     expect(out.changed).toBe('true');
+  });
+
+  it('catalog が動かず、プラットフォーム別パッケージ（optionalDependencies）の項だけ動いても changed=true になる', () => {
+    const s = setup();
+
+    const result = run(s, {
+      FAKE_PNPM_ACTION: 'lockfile-replace',
+      FAKE_PNPM_LOCK_FROM: 'sha512-PLATFORM1',
+      FAKE_PNPM_LOCK_TO: 'sha512-PLATFORM2',
+    });
+
+    expect(result.exitCode).toBe(0);
+    const out = parseGithubOutput(s.outputFile);
+    expect(out.before).toBe(out.after);
+    expect(out.changed).toBe('true');
+  });
+
+  it('catalog が動かず、SDK 本体（根）の項だけ動いても changed=true になる', () => {
+    const s = setup();
+
+    const result = run(s, {
+      FAKE_PNPM_ACTION: 'lockfile-replace',
+      FAKE_PNPM_LOCK_FROM: 'sha512-SDKROOT1',
+      FAKE_PNPM_LOCK_TO: 'sha512-SDKROOT2',
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(parseGithubOutput(s.outputFile).changed).toBe('true');
+  });
+
+  describe('SDK と無関係な lockfile の差（閉包の外）', () => {
+    const DEPRECATED_LINE =
+      '    deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities';
+
+    it('閉包の外の項だけが動いたとき changed=false になり、最後の1行と ::notice:: が無関係な差を名指しする（2026-12 の glob@13.0.6 の実例）', () => {
+      const s = setup();
+
+      const result = run(s, {
+        FAKE_PNPM_ACTION: 'lockfile-replace',
+        FAKE_PNPM_LOCK_FROM: 'resolution: {integrity: sha512-UNRELATED1}',
+        FAKE_PNPM_LOCK_TO: `resolution: {integrity: sha512-UNRELATED1}\n${DEPRECATED_LINE}`,
+      });
+
+      expect(result.exitCode).toBe(0);
+      const out = parseGithubOutput(s.outputFile);
+      expect(out.changed).toBe('false');
+      expect(out.before).toBe(out.after);
+      expect(result.stdout).toContain('=== SDK 更新: changed=false');
+      expect(result.stdout).toContain('SDK と無関係な lockfile の差があった（数えない）');
+      expect(result.stdout).toContain('packages:glob@13.0.6');
+      expect(result.stderr).toContain('::notice::SDK と無関係な lockfile の差があった（数えない）');
+      expect(result.stderr).toContain('packages:glob@13.0.6');
+    });
+
+    it('🔴 陰性対照: lockfile が全く動かないとき、無関係な差の知らせは出ない', () => {
+      const s = setup();
+
+      const result = run(s);
+
+      expect(parseGithubOutput(s.outputFile).changed).toBe('false');
+      expect(result.stderr).not.toContain('::notice::');
+      expect(result.stdout).not.toContain('無関係');
+    });
+  });
+
+  describe('SDK の根が見つからないとき（3つ目の状態）', () => {
+    it('作業ツリーの lockfile に SDK の根が無いとき、非0で落ち changed を出力しない（false へ黙って倒さない）', () => {
+      const s = setup();
+
+      const result = run(
+        s,
+        { FAKE_PNPM_ACTION: 'lockfile-set', FAKE_PNPM_LOCK_CONTENT: LOCKFILE_WITHOUT_SDK },
+        { allowFailure: true },
+      );
+
+      expect(result.exitCode).not.toBe(0);
+      expect(parseGithubOutput(s.outputFile).changed).toBeUndefined();
+      expect(result.stdout).toContain('SDK の依存の閉包を判定できなかった');
+      expect(result.stderr).toContain('::error::');
+    });
+
+    it('HEAD の lockfile に根が無く作業ツリーに在る（SDK の初回の導入）とき、changed=true になる', () => {
+      const s = setup(WORKSPACE_YAML_WITH_SDK, LOCKFILE_WITHOUT_SDK);
+
+      const result = run(s, {
+        FAKE_PNPM_ACTION: 'lockfile-set',
+        FAKE_PNPM_LOCK_CONTENT: LOCKFILE_INITIAL,
+      });
+
+      expect(result.exitCode).toBe(0);
+      expect(parseGithubOutput(s.outputFile).changed).toBe('true');
+    });
   });
 
   describe('minimumReleaseAgeExclude の監視', () => {
