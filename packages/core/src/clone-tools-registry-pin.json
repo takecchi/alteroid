@@ -1671,7 +1671,7 @@
   },
   {
     "name": "conversation_read",
-    "description": "人間との会話を日誌から読み返す。要約に潰された後でも逐語はここに残っている。 conversationId を指定するとその会話の中身を古い順に読める。 q だけを指定すると窓の中を語で探す（新しい順）。 何も指定しなければ会話の一覧（新しい順）。 一覧が limit・文字数の予算・scan の窓で切れたら、末尾に「続きを読むには: conversation_read cursor=…」が出るので、その cursor をそのまま渡すと続き（limit の上限 200 や窓の外も含む）から読める。続きが無ければ出ない。GET /conversations（人間の口）と同じ cursor である。 人間自身の発言だけを見るなら speaker: \"human\" を指定する （既定 both は人間とクローンの両方の発言を含む）。 一覧の本文は抜粋で、全文が要る1件は id を渡して取る。 人間は送信済みの発言を編集できる（チャットの「メッセージを編集する」機能）。conversationId を指定した既定の応答は編集後の版だけを返すが、畳まれた版が在れば件数を注記する。旧版と旧版への応答も読むには includeSuperseded: true を指定する。 人間が送ったあとクローンへ届く前に取り下げた発言は、conversationId・q の読みでは外さず「（取り下げた発言。クローンへは届いていない）」と付けて出す（依頼として扱わない。会話の一覧の件数はこれを除く）。取り下げの印を読めなかった回は、有無を判定できなかったと言う。 **ここに出ないもの**（知らずに引くと「無かった」と読むので、先に言う）: ① **ask_human への人間の回答は、この道具では出ない。** 回答の本文は日誌の escalation にしか無いので journal_read types=[\"escalation\"] で読むこと （approvals_list の一覧モードは**まだ答えが来ていない件**だけを出すが、id を渡す全文モードは答えが付いた件も開けて、回答の本文もそこに出る）。 ② 人間がマネージャーへ直接話しかけた発言も出ない （日誌には with:\"manager\" として載り、あなた自身の指示と見分けが付かない）。 **ここに出るもの**: 発言に添付があれば「[添付 n件]」と各添付の id・name・type・size（メタデータだけ）。 **添付の中身はここには出ない**（画像は届いたターンでだけ画像として渡される）。 画像・動画・PDF・ログなど**どの添付も、attachment_fetch id=<添付の id> で手元に取り出して Read で開ける**（動画は置いて取り出せるところまで）。",
+    "description": "人間との会話を日誌から読み返す。要約に潰された後でも逐語はここに残っている。 conversationId を指定するとその会話の中身を古い順に読める。 q だけを指定すると窓の中を語で探す（新しい順）。 何も指定しなければ会話の一覧（新しい順）。 一覧が limit・文字数の予算・scan の窓で切れたら、末尾に「続きを読むには: conversation_read cursor=…」が出るので、その cursor をそのまま渡すと続き（limit の上限 200 や窓の外も含む）から読める。続きが無ければ出ない。GET /conversations（人間の口）と同じ cursor である。 人間自身の発言だけを見るなら speaker: \"human\" を指定する （既定 both は人間とクローンの両方の発言を含む）。 一覧の本文は抜粋で、全文が要る1件は id を渡して取る。 人間が一覧から隠した（アーカイブした）会話には、一覧で [アーカイブ済み] の印が付く（既定は隠さず全部出す。archived で絞れる。アーカイブしても中身は消えず、conversationId で読める）。 人間は送信済みの発言を編集できる（チャットの「メッセージを編集する」機能）。conversationId を指定した既定の応答は編集後の版だけを返すが、畳まれた版が在れば件数を注記する。旧版と旧版への応答も読むには includeSuperseded: true を指定する。 人間が送ったあとクローンへ届く前に取り下げた発言は、conversationId・q の読みでは外さず「（取り下げた発言。クローンへは届いていない）」と付けて出す（依頼として扱わない。会話の一覧の件数はこれを除く）。取り下げの印を読めなかった回は、有無を判定できなかったと言う。 **ここに出ないもの**（知らずに引くと「無かった」と読むので、先に言う）: ① **ask_human への人間の回答は、この道具では出ない。** 回答の本文は日誌の escalation にしか無いので journal_read types=[\"escalation\"] で読むこと （approvals_list の一覧モードは**まだ答えが来ていない件**だけを出すが、id を渡す全文モードは答えが付いた件も開けて、回答の本文もそこに出る）。 ② 人間がマネージャーへ直接話しかけた発言も出ない （日誌には with:\"manager\" として載り、あなた自身の指示と見分けが付かない）。 **ここに出るもの**: 発言に添付があれば「[添付 n件]」と各添付の id・name・type・size（メタデータだけ）。 **添付の中身はここには出ない**（画像は届いたターンでだけ画像として渡される）。 画像・動画・PDF・ログなど**どの添付も、attachment_fetch id=<添付の id> で手元に取り出して Read で開ける**（動画は置いて取り出せるところまで）。",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1717,11 +1717,70 @@
           "description": "id で全文を読むとき、何文字目から読むか（0以上の整数）",
           "type": "number"
         },
+        "archived": {
+          "description": "一覧モードのアーカイブ済みの扱い（既定 include＝全部出す。アーカイブ済みの会話には [アーカイブ済み] の印が付く）。exclude で隠し、only でアーカイブ済みだけ。until を渡した一覧では判定できないので、include 以外は断る。conversationId / q のときは効かない",
+          "type": "string",
+          "enum": ["exclude", "only", "include"]
+        },
         "includeSuperseded": {
           "description": "既定 false。true にすると、チャットで編集され既定ビューから畳まれた旧発言・それに対する応答も conversationId のときに含めて返す（各発言に supersedes / supersededBy が付く）。false のままでも、畳まれた版が在れば件数を注記する",
           "type": "boolean"
         }
       },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "conversation_archive",
+    "description": "人間の会話の一覧から会話を**隠す**（アーカイブ）。**中身は何も消さない**: 会話・日誌・conversation_read で読めるものは変わらない。新しい発言が来れば（人間でもクローンからでも）その会話は自動でアーカイブ済みでなくなり、一覧へ戻る。戻すには conversation_unarchive に同じ id を渡す。会話を**消す**道具は無い（消すのは持ち主が決める）。選び方は**ちょうど片方**: conversationIds（完全一致の id。前方一致は受けない）か、keepNewest（アーカイブ済みでない会話を新しい順に並べ、先頭の keepNewest 件を残して、その先を対象にする）。アーカイブする対象は書く前に全件を判定し、すでにアーカイブ済み・会話が無い・最新の発言が読めないものは件ごとに分けて返す（記録は書かない）。**試算（dryRun）は無い**: 中身を消さず、conversation_unarchive でまとめて戻せるため。アーカイブした id は全部日誌に残る（記録を書く前に1行）。reason は人間が読んで後から否定する。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "conversationIds": {
+          "description": "例 {\"conversationIds\":[\"c-1\"]}。配列で渡し、値は引用符で囲む。対象の会話 id の**完全一致**（配列は1件以上100件以下、各要素は1文字以上。重複は1つに畳む）。keepNewest とはちょうど片方だけ渡す",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "keepNewest": {
+          "description": "アーカイブ済みでない会話を新しい順に並べ、先頭のこの件数を残して、その先を対象にする（0以上の整数。0 なら全部が対象）。conversationIds とはちょうど片方だけ渡す",
+          "type": "number"
+        },
+        "limit": {
+          "description": "keepNewest のときの1回の上限（1以上100以下の整数。省略すると 100）。**新しい側から**対象にする。残りがあれば応答がそう言うので、同じ keepNewest でもう一度呼べば続きを処理できる。conversationIds のときは効かない（断らない）",
+          "type": "number"
+        },
+        "reason": {
+          "type": "string",
+          "description": "なぜアーカイブしてよいと判断したか（1文字以上）。日誌に残り、人間はこれを読んで後から否定する"
+        }
+      },
+      "required": ["reason"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "conversation_unarchive",
+    "description": "会話のアーカイブを解除して、人間の会話の一覧へ戻す。conversation_archive の逆。会話の中身には触れない。もともとアーカイブ済みでなかった会話・存在しない会話を渡しても断らない（件ごとに「もともとアーカイブ済みでなかった」と返す。冪等）。解除した id は全部日誌に残る（記録を消す前に1行）。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "conversationIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "例 {\"conversationIds\":[\"c-1\"]}。配列で渡し、値は引用符で囲む。解除する会話 id の**完全一致**（配列は1件以上100件以下、各要素は1文字以上。重複は1つに畳む）"
+        },
+        "reason": {
+          "type": "string",
+          "description": "なぜ一覧へ戻すか（1文字以上）。日誌に残り、人間はこれを読んで後から否定する"
+        }
+      },
+      "required": ["conversationIds", "reason"],
       "additionalProperties": false
     }
   },

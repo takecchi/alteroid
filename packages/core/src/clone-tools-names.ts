@@ -14,6 +14,8 @@ export const CLONE_TOOL_NAMES = [
   'journal_write',
   'journal_read',
   'conversation_read',
+  'conversation_archive',
+  'conversation_unarchive',
   'attachment_fetch',
   'file_put',
   'file_list',

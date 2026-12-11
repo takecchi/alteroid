@@ -12,7 +12,7 @@ import {
   deleteConversation,
   isConversationArchived,
   loadConversationArchiveView,
-  lookupConversation,
+  archiveConversationAtLatest,
   decodeConversationCursor,
   encodeConversationCursor,
   InvalidConversationCursorError,
@@ -395,26 +395,22 @@ export function conversationsRoutes(ctx: AppContext) {
         }),
         async (c) => {
           const id = c.req.param('id');
-          // 最新の1件を引く: 会話の行だけをストア側で絞る（全会話の窓では他の会話が窓を食い尽くす）
-          const window = await readConversationWindowPage(stores.journal, {
-            scan: 1,
-            conversationId: id,
-          });
-          // 畳まれた発言も含めた末尾が最新: 一覧の `headOf`（窓の先頭の行）と同じ「日誌の順序の最新」
-          const latest = conversationMessages(window.entries, id, { includeSuperseded: true }).at(
-            -1,
+          // 手続きは core の `archiveConversationAtLatest`（クローンの道具 `conversation_archive` と共有）
+          const result = await archiveConversationAtLatest(
+            stores.journal,
+            stores.conversationArchives,
+            id,
           );
-          if (latest === undefined) {
-            const lookup = await lookupConversation(stores.journal, id);
-            if (!lookup.found) {
-              return c.json(
-                {
-                  error: describeMissingConversation(id, lookup),
-                  code: 'conversation_not_found' as const,
-                },
-                404,
-              );
-            }
+          if (result.kind === 'not_found') {
+            return c.json(
+              {
+                error: describeMissingConversation(id, result.lookup),
+                code: 'conversation_not_found' as const,
+              },
+              404,
+            );
+          }
+          if (result.kind === 'unreadable') {
             return c.json(
               {
                 error: `会話 ${id} の最新の発言が読めない。**アーカイブの記録は動かしていない。**`,
@@ -422,10 +418,7 @@ export function conversationsRoutes(ctx: AppContext) {
               409,
             );
           }
-          const record = await stores.conversationArchives.archive(id, {
-            id: latest.id,
-            at: latest.at,
-          });
+          const { record } = result;
           return c.json({
             conversationId: id,
             archived: true as const,

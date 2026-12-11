@@ -210,6 +210,10 @@ export {
   type ConversationArchiveThrough,
   type ConversationArchiveView,
 } from './conversation-archive.js';
+export {
+  archiveConversationAtLatest,
+  type ArchiveConversationResult,
+} from './conversation-archive-apply.js';
 export { lookupConversation, describeMissingConversation } from './conversation-lookup.js';
 export { deleteConversation, isConversationDeleted } from './conversation-delete.js';
 export {

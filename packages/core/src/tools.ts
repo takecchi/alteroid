@@ -7,6 +7,7 @@ import { CLOSE_MANY_JOURNAL_ID_CHARS, CLOSE_MANY_LIMIT_MAX } from './task-set-st
 import { formatArrayLengthJa, formatIntRangeJa, formatStringLengthJa } from './tool-arg-checks.js';
 import { opsTools } from './clone-tools-ops.js';
 import { attachTools } from './clone-tools-attach.js';
+import { conversationArchiveTools } from './clone-tools-conversation-archive.js';
 import { managerTools } from './clone-tools-manager.js';
 import { selfTools } from './clone-tools-self.js';
 import { practiceTools } from './clone-tools-practice.js';
@@ -125,6 +126,8 @@ export const SELF_JOURNALING_CLONE_TOOLS = [
   'task_keep',
   'task_say',
   'inbox_remove_many',
+  'conversation_archive',
+  'conversation_unarchive',
   'profile_write',
   'profile_remove',
   'practice_write',
@@ -218,6 +221,8 @@ const SELF_JOURNALING_TOOL_CARRIES_SECRETS: Record<SelfJournalingCloneTool, bool
   task_keep: false,
   task_say: false,
   inbox_remove_many: false,
+  conversation_archive: false,
+  conversation_unarchive: false,
   profile_write: true,
   profile_remove: false,
   practice_write: false,
@@ -304,6 +309,7 @@ export function createCloneTools(context: ToolContext) {
     ...selfTools(context, shared),
     ...managerTools(context, shared),
     ...attachTools(context, shared),
+    ...conversationArchiveTools(context, shared),
     ...opsTools(context, shared),
   ];
 }

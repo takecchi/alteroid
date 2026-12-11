@@ -39,6 +39,11 @@ import {
   type ConversationPage,
 } from './conversation.js';
 import {
+  loadConversationArchiveView,
+  type ConversationArchiveFilter,
+  type ConversationArchiveView,
+} from './conversation-archive.js';
+import {
   describeResolvedConversationPrefix,
   describeUnresolvedConversation,
   resolveConversationId,
@@ -81,6 +86,9 @@ import {
 const CONVERSATION_EXCHANGE_EXCERPT = 200;
 
 const CONVERSATION_LIST_BUDGET = 8_000;
+
+// CLI の `conversations list` / `show` と同じ印
+const ARCHIVED_MARK = '[アーカイブ済み]';
 
 const CONVERSATION_PAGE = 8_000;
 
@@ -824,6 +832,8 @@ export function attachTools(context: ToolContext, shared: CloneToolsShared) {
         '人間自身の発言だけを見るなら speaker: "human" を指定する',
         '（既定 both は人間とクローンの両方の発言を含む）。',
         '一覧の本文は抜粋で、全文が要る1件は id を渡して取る。',
+        '人間が一覧から隠した（アーカイブした）会話には、一覧で [アーカイブ済み] の印が付く（既定は隠さず全部出す。archived で絞れる。' +
+          'アーカイブしても中身は消えず、conversationId で読める）。',
         '人間は送信済みの発言を編集できる（チャットの「メッセージを編集する」機能）。' +
           'conversationId を指定した既定の応答は編集後の版だけを返すが、畳まれた版が' +
           '在れば件数を注記する。旧版と旧版への応答も読むには includeSuperseded: true を指定する。',
@@ -890,6 +900,14 @@ export function attachTools(context: ToolContext, shared: CloneToolsShared) {
           .number()
           .optional()
           .describe(`id で全文を読むとき、何文字目から読むか（${formatIntRangeJa({ min: 0 })}）`),
+        archived: z
+          .enum(['exclude', 'only', 'include'])
+          .optional()
+          .describe(
+            '一覧モードのアーカイブ済みの扱い（既定 include＝全部出す。アーカイブ済みの会話には [アーカイブ済み] の印が付く）。' +
+              'exclude で隠し、only でアーカイブ済みだけ。until を渡した一覧では判定できないので、include 以外は断る。' +
+              'conversationId / q のときは効かない',
+          ),
         includeSuperseded: z
           .boolean()
           .optional()
@@ -910,6 +928,7 @@ export function attachTools(context: ToolContext, shared: CloneToolsShared) {
         cursor: cursorInput,
         id,
         offset = 0,
+        archived,
         includeSuperseded = false,
       }) => {
         const argViolation = describeConversationReadArgViolation(scan, limit, offset);
@@ -930,6 +949,17 @@ export function attachTools(context: ToolContext, shared: CloneToolsShared) {
         const decodedCursor = decodeConversationListCursor(listMode, cursorInput);
         if (decodedCursor.kind === 'refused') return text(decodedCursor.body);
         const { cursor } = decodedCursor;
+        // `until` を渡した読みは archiveView を渡さない（`readConversationPage` は両方を併用できない）。判定できない絞りは断る
+        if (listMode && until !== undefined && archived !== undefined && archived !== 'include') {
+          return text(
+            `archived=${archived} は until と併用できない（until を渡した一覧ではアーカイブ済みかを判定できないので、絞り込めない）。` +
+              'archived を省く（または include）か、until を外すこと。**会話は読んでいない。**',
+          );
+        }
+        const archive =
+          listMode && until === undefined
+            ? { view: await loadConversationArchiveView(stores.conversationArchives), archived }
+            : undefined;
         const read = await readConversationReadWindow(stores.journal, {
           listMode,
           limit,
@@ -938,6 +968,7 @@ export function attachTools(context: ToolContext, shared: CloneToolsShared) {
           conversationId,
           since,
           until,
+          archive,
         });
         if (read.kind === 'refused') return text(read.body);
         const { listPage, entries, scannedCount, exhausted } = read;
@@ -956,6 +987,12 @@ export function attachTools(context: ToolContext, shared: CloneToolsShared) {
           }),
           resolvedNoteLines,
           cursorIgnoredNote: describeCursorIgnoredNote(listMode, cursorInput),
+          archiveNote: describeArchiveReadNote({
+            listMode,
+            archived,
+            untilGiven: until !== undefined,
+            unreadable: archive?.view.unreadable,
+          }),
         };
 
         // 読み方 2: conversationId（1つの会話を古い順に）
@@ -978,7 +1015,7 @@ export function attachTools(context: ToolContext, shared: CloneToolsShared) {
         return text(
           readConversationListText(
             listPage as ConversationPage,
-            { limit, scan, sinceInput, untilInput, speaker, cursor },
+            { limit, scan, sinceInput, untilInput, speaker, cursor, archived },
             view,
           ),
         );
@@ -1002,6 +1039,8 @@ interface ConversationReadView {
   scanNote: string;
   resolvedNoteLines: string[];
   cursorIgnoredNote: string[];
+  /** アーカイブの印・絞りについての注記（無ければ空）。 */
+  archiveNote: string[];
 }
 
 /** 一覧の読みが、渡された絞りを続きの呼びへ付け直すために持つ値。 */
@@ -1012,6 +1051,7 @@ interface ConversationListRequest {
   untilInput: string | undefined;
   speaker: 'human' | 'clone' | 'both';
   cursor: ConversationCursor | undefined;
+  archived: ConversationArchiveFilter | undefined;
 }
 
 /** 入力の検査と早期の戻り: scan・limit・offset が範囲を外れているときの全文（無ければ null）。 */
@@ -1163,6 +1203,10 @@ async function readConversationReadWindow(
     conversationId: string | undefined;
     since: string | undefined;
     until: string | undefined;
+    /** 一覧に印と絞りを付ける読み（`until` を渡した回は無い: `readConversationPage` は `until` と併用できない）。 */
+    archive:
+      | { view: ConversationArchiveView; archived: ConversationArchiveFilter | undefined }
+      | undefined;
   },
 ): Promise<
   | {
@@ -1174,7 +1218,7 @@ async function readConversationReadWindow(
     }
   | { kind: 'refused'; body: string }
 > {
-  const { listMode, limit, scanLimit, cursor, conversationId, since, until } = params;
+  const { listMode, limit, scanLimit, cursor, conversationId, since, until, archive } = params;
   let listPage: ConversationPage | undefined;
   let entries: ConversationWindowEntries = [];
   let windowReachedStart = false;
@@ -1187,6 +1231,13 @@ async function readConversationReadWindow(
         ...(cursor === undefined ? {} : { cursor }),
         ...(since === undefined ? {} : { since }),
         ...(until === undefined ? {} : { until }),
+        ...(archive === undefined
+          ? {}
+          : {
+              archiveView: archive.view,
+              // 既定は include: クローンはアーカイブ済みも今までどおり全部読める
+              archived: archive.archived ?? 'include',
+            }),
       });
     } catch (error) {
       // 継続点が指す発言が見当たらないのは「判定できない」: 黙って先頭から返さない
@@ -1248,6 +1299,38 @@ function describeCursorIgnoredNote(listMode: boolean, cursorInput: string | unde
           '古い側は until で窓をずらすこと）',
       ]
     : [];
+}
+
+/** アーカイブの印・絞りについての注記: 効かなかった・判定していない・読めなかったことを黙らない。 */
+function describeArchiveReadNote(params: {
+  listMode: boolean;
+  archived: ConversationArchiveFilter | undefined;
+  untilGiven: boolean;
+  unreadable: string | undefined;
+}): string[] {
+  const { listMode, archived, untilGiven, unreadable } = params;
+  if (!listMode) {
+    return archived === undefined
+      ? []
+      : [
+          `（archived=${archived} は会話の一覧のときだけ効く。conversationId / q のときは使っていない。` +
+            '[アーカイブ済み] の印も付けていない）',
+        ];
+  }
+  if (untilGiven) {
+    // 明示の include のときだけ言う: 省略した読みは印を求めていないので、注記は印を求めた呼びにだけ出す
+    if (archived !== 'include') return [];
+    return [
+      '（until を渡した読みではアーカイブ済みかを判定していない。[アーカイブ済み] の印は付けていない。' +
+        '印や archived で絞るなら until を外すこと）',
+    ];
+  }
+  return unreadable === undefined
+    ? []
+    : [
+        `（アーカイブの記録が読めない（${unreadable}）。どの会話もアーカイブ済みでないとして扱った。` +
+          '[アーカイブ済み] の印は付いておらず、archived=only は空になり exclude は絞らない）',
+      ];
 }
 
 /** 会話の読みと検索の読みが末尾に付ける、本文は抜粋だという注記。 */
@@ -1396,6 +1479,7 @@ async function readConversationMessagesText(
     ...supersededNote,
     ...withdrawnNotes,
     ...view.cursorIgnoredNote,
+    ...view.archiveNote,
     view.scanNote,
   ].join('\n');
 }
@@ -1467,9 +1551,14 @@ async function readConversationSearchText(
   const withdrawnNotes = describeWithdrawnReading(withdrawnLookup, matched, {
     shown: matched.slice(0, shownCount),
   }).notes;
-  return [rendered, EXCERPT_NOTE, ...withdrawnNotes, ...view.cursorIgnoredNote, view.scanNote].join(
-    '\n',
-  );
+  return [
+    rendered,
+    EXCERPT_NOTE,
+    ...withdrawnNotes,
+    ...view.cursorIgnoredNote,
+    ...view.archiveNote,
+    view.scanNote,
+  ].join('\n');
 }
 
 // ---- 読み方 4: 一覧（会話の一覧、新しい順） ----
@@ -1480,11 +1569,12 @@ function describeConversationContinuation(
   request: ConversationListRequest,
 ): string[] {
   if (resume === null) return [];
-  const { sinceInput, untilInput, scan, limit } = request;
+  const { sinceInput, untilInput, scan, limit, archived } = request;
   const args = [
     `cursor=${encodeConversationCursor(resume)}`,
     ...(sinceInput === undefined ? [] : [`since=${sinceInput}`]),
     ...(untilInput === undefined ? [] : [`until=${untilInput}`]),
+    ...(archived === undefined ? [] : [`archived=${archived}`]),
     ...(scan === undefined ? [] : [`scan=${scan}`]),
     ...(limit === undefined ? [] : [`limit=${limit}`]),
   ];
@@ -1500,22 +1590,34 @@ function describeEmptyConversationList(
   request: ConversationListRequest,
   view: ConversationReadView,
 ): string {
+  // archived で絞った回は「会話はまだ無い」と言い切らない: 会話は在るが条件に当たらないだけかもしれない（archived を外せば出る）
+  const filtered =
+    request.archived === 'exclude' || request.archived === 'only'
+      ? `この条件（archived=${request.archived}）に当たる会話は`
+      : undefined;
   const emptyNote = !view.reached
-    ? 'この窓には無い（判定できない）。'
+    ? filtered === undefined
+      ? 'この窓には無い（判定できない）。'
+      : `${filtered}この窓には無い（判定できない）。`
     : request.cursor === undefined
-      ? '会話はまだ無い。'
-      : 'この cursor より古い会話は無い。';
+      ? filtered === undefined
+        ? '会話はまだ無い。'
+        : `${filtered}この窓には無い（窓の先頭まで読んだ。会話そのものが無いとは限らない。archived を外すと全部出る）。`
+      : filtered === undefined
+        ? 'この cursor より古い会話は無い。'
+        : `この cursor より古い側に、この条件（archived=${request.archived}）に当たる会話は無い。`;
   return [
     emptyNote,
     ...describeConversationContinuation(listing.next, request),
+    ...view.archiveNote,
     view.scanNote,
   ].join('\n');
 }
 
-/** 一覧の1会話の行（id・期間・件数・プレビュー）。 */
+/** 一覧の1会話の行（id・期間・件数・プレビュー）。アーカイブ済みには印を付ける（判定していない回は `archived` が常に false）。 */
 function conversationListRow(conversation: ConversationListed): string {
   return (
-    `${conversation.conversationId} ${conversation.startedAt}〜${conversation.updatedAt}` +
+    `${conversation.conversationId}${conversation.archived ? ` ${ARCHIVED_MARK}` : ''} ${conversation.startedAt}〜${conversation.updatedAt}` +
     `（${conversation.messages} 件）\n  ${conversation.preview}`
   );
 }
@@ -1610,6 +1712,7 @@ function readConversationListText(
   notes.push(...describeConversationContinuation(resume, request));
   notes.push('（各会話の中身は conversation_read conversationId=<id> で古い順に読める）');
   notes.push(...describeSpeakerIgnoredNote(request.speaker));
+  notes.push(...view.archiveNote);
   notes.push(view.scanNote);
   return [body, ...notes].join('\n');
 }

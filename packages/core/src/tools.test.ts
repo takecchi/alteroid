@@ -18301,6 +18301,74 @@ describe('journal.append 失敗時の応答本文: 呼び出し箇所すべて�
       },
     },
     {
+      // 日誌が先: 書けなければ記録は1件も書かない（act-not-performed）
+      tool: 'conversation_archive',
+      firstLine: ACT_NOT_PERFORMED,
+      async run() {
+        const base = createMemoryStores();
+        await base.journal.append({
+          type: 'exchange',
+          with: 'human',
+          role: 'inbound',
+          text: 'こんにちは',
+          conversationId: 'conv-archive-test',
+        });
+        const stores = failingJournalAppend(base, 'boom-case-14c');
+        const tools = createCloneTools({
+          stores,
+          emit: () => {},
+          memoryCause: () => 'clone',
+          conversationId: () => undefined,
+        });
+        const outcome = await callExpectingError(tools, 'conversation_archive', {
+          conversationIds: ['conv-archive-test'],
+          reason: '済んだ会話',
+        });
+        expect(await stores.conversationArchives.read()).toEqual({ state: 'ok', records: {} });
+        return outcome;
+      },
+    },
+    {
+      tool: 'conversation_unarchive',
+      firstLine: ACT_NOT_PERFORMED,
+      async run() {
+        const stores = createMemoryStores();
+        await stores.journal.append({
+          type: 'exchange',
+          with: 'human',
+          role: 'inbound',
+          text: 'こんにちは',
+          conversationId: 'conv-unarchive-test',
+        });
+        const healthy = createCloneTools({
+          stores,
+          emit: () => {},
+          memoryCause: () => 'clone',
+          conversationId: () => undefined,
+        });
+        await callExpectingError(healthy, 'conversation_archive', {
+          conversationIds: ['conv-unarchive-test'],
+          reason: '先にアーカイブ',
+        });
+        const failing = failingJournalAppend(stores, 'boom-case-14d');
+        const tools = createCloneTools({
+          stores: failing,
+          emit: () => {},
+          memoryCause: () => 'clone',
+          conversationId: () => undefined,
+        });
+        const outcome = await callExpectingError(tools, 'conversation_unarchive', {
+          conversationIds: ['conv-unarchive-test'],
+          reason: '戻す',
+        });
+        const read = await stores.conversationArchives.read();
+        expect(read.state === 'ok' ? Object.keys(read.records) : []).toEqual([
+          'conv-unarchive-test',
+        ]);
+        return outcome;
+      },
+    },
+    {
       tool: 'profile_write',
       firstLine: ACT_NOT_PERFORMED,
       async run() {

@@ -214,6 +214,14 @@ const EXEMPT: readonly Exemption[] = [
   { tool: 'manager_transcript', why: '実装側に、説明文が数え直すような一覧が無い' },
   { tool: 'archive_remove', why: '実装側に、説明文が数え直すような一覧が無い' },
   {
+    tool: 'conversation_archive',
+    why: '実装側に、説明文が数え直すような値の一覧が無い（conversationIds は自由文字列の配列、keepNewest / limit は数）。ふるまいの歯は clone-tools-conversation-archive.test.ts が持つ',
+  },
+  {
+    tool: 'conversation_unarchive',
+    why: '実装側に、説明文が数え直すような値の一覧が無い（conversationIds は自由文字列の配列）。ふるまいの歯は clone-tools-conversation-archive.test.ts が持つ',
+  },
+  {
     tool: 'archive_remove_many',
     why: '実装側に、説明文が数え直すような一覧が無い（enum ではなく sessionIds / before / minStoredBytes という3つの絞り込み軸で、値の集合ではない）',
   },
@@ -243,6 +251,8 @@ const ARRAY_EXAMPLE_SUBJECTS: readonly ArrayExampleSubject[] = [
   { tool: 'inbox_remove_many', field: 'types' },
   { tool: 'inbox_remove_many', field: 'sources' },
   { tool: 'journal_read', field: 'types' },
+  { tool: 'conversation_archive', field: 'conversationIds' },
+  { tool: 'conversation_unarchive', field: 'conversationIds' },
 ];
 
 function fieldOf(tool: string, field: string): z.ZodTypeAny {
