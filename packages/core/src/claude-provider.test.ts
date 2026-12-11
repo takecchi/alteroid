@@ -2500,6 +2500,7 @@ describe('モデルを黙って古い版へ降ろさせない env（withNoModelF
       PATH: '/bin',
       CLAUDE_CODE_NO_MODEL_FALLBACK: '1',
       CLAUDE_CODE_DISABLE_TERMINAL_TITLE: '1',
+      CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1',
       // 自動要約の窓の既定はクローン本体とマネージャーに入る（下の「自動の要約の窓」）
       ...(build === cloneOptions || build === managerOptions
         ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '350k' }
@@ -2559,6 +2560,7 @@ describe('モデルを黙って古い版へ降ろさせない env（withNoModelF
     expect(withCliSessionEnv(env)).toEqual({
       CLAUDE_CODE_DISABLE_TERMINAL_TITLE: '1',
       CLAUDE_CODE_NO_MODEL_FALLBACK: '1',
+      CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1',
     });
     expect(env).toEqual({ CLAUDE_CODE_DISABLE_TERMINAL_TITLE: ' ' });
   });
@@ -2571,13 +2573,30 @@ describe('モデルを黙って古い版へ降ろさせない env（withNoModelF
     expect(withCliSessionEnv({ CLAUDE_CODE_NO_MODEL_FALLBACK: '0' })).toEqual({
       CLAUDE_CODE_NO_MODEL_FALLBACK: '0',
       CLAUDE_CODE_DISABLE_TERMINAL_TITLE: '1',
+      CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1',
     });
   });
+
+  it.each(builders)(
+    '%s: 別アカウントの resume の止めを外す。人間が値を置いていればその値のまま渡す',
+    (_, build) => {
+      expect(build({ PATH: '/bin' }).env).toMatchObject({
+        CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1',
+      });
+      expect(build({ CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '0' }).env).toMatchObject({
+        CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '0',
+      });
+      expect(build({ CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: ' ' }).env).toMatchObject({
+        CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1',
+      });
+    },
+  );
 
   it('空文字・空白だけは「置いていない」と読む（器が `${VAR:-}` で空を渡しても止まる）', () => {
     expect(withCliSessionEnv({ CLAUDE_CODE_NO_MODEL_FALLBACK: '  ' })).toEqual({
       CLAUDE_CODE_NO_MODEL_FALLBACK: '1',
       CLAUDE_CODE_DISABLE_TERMINAL_TITLE: '1',
+      CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1',
     });
   });
 
@@ -2916,6 +2935,7 @@ describe('返す options の全体（キーと値・キーの順）を固定す�
         "env": {
           "CLAUDE_CODE_NO_MODEL_FALLBACK": "1",
           "CLAUDE_CODE_DISABLE_TERMINAL_TITLE": "1",
+          "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG": "1",
           "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "350k"
         },
         "includePartialMessages": true,
@@ -3067,7 +3087,8 @@ describe('返す options の全体（キーと値・キーの順）を固定す�
         "skills": "all",
         "env": {
           "CLAUDE_CODE_NO_MODEL_FALLBACK": "1",
-          "CLAUDE_CODE_DISABLE_TERMINAL_TITLE": "1"
+          "CLAUDE_CODE_DISABLE_TERMINAL_TITLE": "1",
+          "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG": "1"
         },
         "persistSession": false,
         "cwd": "/work",
@@ -3148,6 +3169,7 @@ describe('返す options の全体（キーと値・キーの順）を固定す�
         "env": {
           "CLAUDE_CODE_NO_MODEL_FALLBACK": "1",
           "CLAUDE_CODE_DISABLE_TERMINAL_TITLE": "1",
+          "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG": "1",
           "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL": "1h",
           "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "350k"
         },
