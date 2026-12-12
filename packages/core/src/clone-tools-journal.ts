@@ -22,6 +22,11 @@ import { describeTurnTimingBody, describeTurnTimingHead } from './turn-timing-fo
 import { describeTurnInputBody, describeTurnInputHead } from './turn-input-format.js';
 import { describeHttpTimingBody, describeHttpTimingHead } from './http-timing-format.js';
 import { summarizeJournalRetention } from './journal-retention-format.js';
+import {
+  describeJournalRetentionNote,
+  journalRetentionTouched,
+  readJournalRetentionState,
+} from './journal-retention-state.js';
 import { describeGithubCi } from './progress-github.js';
 import { describeMessageBreakdown } from './message-breakdown.js';
 import { JOURNAL_ENTRY_TYPES, describeAnsweredVia, type JournalEntry } from './schema.js';
@@ -619,7 +624,12 @@ async function readJournalListing(
       ? await stores.journal.oldestAt()
       : null;
   const horizonNote = describeJournalHorizonNote(oldestAt, normalizedSince, entries.length === 0);
-  const horizonNoteLines = horizonNote === undefined ? [] : [horizonNote];
+  // 「保持期間で消した」は地平の文とは別の文にする: あちらは日誌がそこまで遡れない、こちらは器の掃除が消した（行が無いのは記録が無かったからではない）
+  const retentionNotes = journalRetentionTouched(await readJournalRetentionState(stores.journal), {
+    types,
+    since: normalizedSince,
+  }).map(describeJournalRetentionNote);
+  const horizonNoteLines = [...(horizonNote === undefined ? [] : [horizonNote]), ...retentionNotes];
 
   if (entries.length === 0 && moreBeyond !== null) {
     return describeUnreadablePageOnly(requested, order, moreBeyond, horizonNoteLines);

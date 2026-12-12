@@ -21,6 +21,7 @@ import {
   stripNul,
   turnFailureKindSchema,
   journalEntrySchema,
+  journalRetentionClassSchema,
   memoryDocumentMetaSchema,
   mcpServersSchema,
   memoryDocumentSchema,
@@ -450,6 +451,18 @@ export const journalListResponseSchema = z.object({
   // `oldestAt` / `crossesHorizon` は `since` / `until` / `horizon=true` のいずれかを渡した呼びにだけ載る: どれも渡さない既存の呼びの応答を変えないため。
   oldestAt: isoDateTimeSchema.nullable().optional(),
   crossesHorizon: z.boolean().optional(),
+  // 窓（`type` と `since`）が保持期間の掃除の消した範囲（`deletedThroughAt` 以前）にかかる区分だけ載る。載らなければ鍵ごと無い。
+  // 地平（`oldestAt` / `crossesHorizon`）とは別の欄: あちらは「日誌がそこまで遡れない」、こちらは「器の掃除が消した」
+  retention: z
+    .array(
+      z.object({
+        class: journalRetentionClassSchema,
+        types: z.array(z.string()).describe('その区分が消す行の種別'),
+        days: z.number().int().nonnegative().describe('その区分の保持日数（最新の走行の設定）'),
+        deletedThroughAt: isoDateTimeSchema.describe('この時刻以前の、その区分の行は保持期間で消した'),
+      }),
+    )
+    .optional(),
 });
 
 // 再定義せず union から取り出す: 手で書き直すと、schema.ts に日報の項目が増えたときここだけ古いままになるため。
@@ -499,6 +512,8 @@ export const approvalTraceResponseSchema = z.object({
   unstampedInTurn: z.number().int().nonnegative(),
   scanned: z.number().int().nonnegative(),
   truncated: z.boolean(),
+  // `state` が `tool_use_pruned` のとき、保持期間の掃除が道具の記録を消した範囲の終わり。それ以外は `null`
+  toolUsePrunedThroughAt: isoDateTimeSchema.nullable().optional(),
 });
 
 export const okResponseSchema = z.object({ ok: z.literal(true) });

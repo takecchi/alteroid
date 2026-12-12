@@ -1,5 +1,6 @@
 import { DIGEST_RESET_JOURNAL_HEAD, EXCHANGE_KIND_GAUGE_PREFIX } from './exchange-kind.js';
 import { excerptLine, renderListing } from './excerpt.js';
+import { readJournalRetentionState } from './journal-retention-state.js';
 import { scanJournalPages } from './journal-scan.js';
 import { wrapJournalStore } from './journal-wrap.js';
 import { describeAnsweredVia } from './schema.js';
@@ -50,6 +51,8 @@ export const APPROVAL_TRACE_STATES = [
   'turn_before_recording',
   'unstamped_actions',
   'no_actions',
+  // 答えの時刻が、保持期間の掃除が道具の記録（tool_use）を消した範囲にかかる。「行動が無い」ではなく「消したので判定できない」
+  'tool_use_pruned',
 ] as const;
 
 export type ApprovalTraceState = (typeof APPROVAL_TRACE_STATES)[number];
@@ -65,6 +68,8 @@ export interface ApprovalTrace {
   unstampedInTurn: number;
   scanned: number;
   truncated: boolean;
+  /** `state` が `tool_use_pruned` のとき、道具の記録を消した範囲の終わり（この時刻以前を消した）。それ以外は `null` */
+  toolUsePrunedThroughAt: string | null;
 }
 
 // 本文でも見る: 印が立つ前の入口は本文でしか見つからず、拾えないと `turn_before_recording` が `no_turn_start` に倒れるため
@@ -105,6 +110,16 @@ function isCloneAction(entry: JournalEntry): boolean {
   }
 }
 
+async function toolUsePrunedThroughAtFor(
+  journal: JournalStore,
+  answeredAt: string,
+): Promise<string | null> {
+  const state = await readJournalRetentionState(journal);
+  const toolUse = state.classes.find((item) => item.class === 'tool_use');
+  const through = toolUse?.deletedThroughAt ?? null;
+  return through !== null && Date.parse(answeredAt) <= Date.parse(through) ? through : null;
+}
+
 export async function traceApproval(
   stores: Pick<Stores, 'jobs' | 'journal'>,
   approvalId: string,
@@ -139,6 +154,7 @@ export async function traceApproval(
     unstampedInTurn: 0,
     scanned: 0,
     truncated: false,
+    toolUsePrunedThroughAt: null as string | null,
   };
   if (approval.withdrawnAt !== undefined) return { ...base, state: 'withdrawn' };
   if (approval.answeredAt === undefined) return { ...base, state: 'unanswered' };
@@ -184,7 +200,7 @@ export async function traceApproval(
   const stampedStart = turnStarts.some(
     (entry) => entry.type === 'exchange' && entry.answeredApprovalId === approvalId,
   );
-  const state: ApprovalTraceState =
+  const found: ApprovalTraceState =
     actions.length + actionsOmitted > 0
       ? 'paired'
       : turnStarts.length === 0
@@ -194,9 +210,17 @@ export async function traceApproval(
           : unstampedInTurn > 0
             ? 'unstamped_actions'
             : 'no_actions';
+  // 「行動が見つからない」と「見つからなくなった」を分ける: 印を持つ行（承認に結び付く tool_use）は掃除が消さないが、
+  // 印を持たない道具の記録は消す。答えの時刻が消した範囲にかかるなら、その区間の行動の有無を日誌からは言えない
+  const prunedThroughAt =
+    found === 'no_actions' || found === 'turn_before_recording'
+      ? await toolUsePrunedThroughAtFor(stores.journal, approval.answeredAt)
+      : null;
+  const state: ApprovalTraceState = prunedThroughAt === null ? found : 'tool_use_pruned';
   return {
     ...base,
     state,
+    toolUsePrunedThroughAt: prunedThroughAt,
     turnStarts,
     actions,
     actionsOmitted,
@@ -237,6 +261,12 @@ function describeMissingPair(trace: ApprovalTrace): string {
       );
     case 'no_actions':
       return `答えの後にこの承認に紐づいた行動は記録されていない${window}。`;
+    case 'tool_use_pruned':
+      return (
+        `保持期間で道具の記録を消したので判定できない（答えの時刻 ${trace.approval.answeredAt} は、` +
+        `道具の使用（tool_use）の記録を ${trace.toolUsePrunedThroughAt ?? '?'} 以前まで消した範囲にかかる）。` +
+        '⟹ 行動が無かったのではなく、記録を消した。'
+      );
     case 'paired':
       return '';
   }

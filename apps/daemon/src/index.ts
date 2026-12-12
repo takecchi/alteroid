@@ -103,6 +103,8 @@ import {
 } from './token-assignment.js';
 import { startManagerPolling } from './manager-poller.js';
 import { readArchiveFoldConfig, startArchiveFolding } from './archive-folder.js';
+import { readJournalRetentionConfig } from './journal-retention-config.js';
+import { startJournalRetentionPolling } from './journal-retention-poller.js';
 import { startSessionEntryKindBackfill } from './session-entry-kind-backfill.js';
 import {
   readAttachmentPruneConfig,
@@ -947,6 +949,16 @@ export async function main(): Promise<void> {
     everyMinutes: archiveFoldConfig.everyMinutes,
   });
 
+  // 日誌の保持期間の掃除（既定は dry。1日1回、`ALTEROID_JOURNAL_RETENTION_AT` を過ぎてから）。クローンのターンは起こさない
+  const journalRetentionConfig = readJournalRetentionConfig();
+  for (const note of journalRetentionConfig.notes) writeStderrLine(`alteroidd: ${note}\n`);
+  const journalRetentionAbort = new AbortController();
+  const journalRetentionPoller = startJournalRetentionPolling({
+    journal: stores.journal,
+    config: journalRetentionConfig,
+    signal: journalRetentionAbort.signal,
+  });
+
   const sessionEntryKindBackfill = startSessionEntryKindBackfill({
     run: storage.backfillSessionEntryKinds,
   });
@@ -1406,6 +1418,9 @@ export async function main(): Promise<void> {
     tokenLoadSampler.stop();
     managerPoller.stop();
     archiveFolder.stop();
+    // 走行中の掃除は次のバッチの前で止まり、done の行（中断した旨）を書く。それを待ってから日誌の書き手を畳む
+    journalRetentionAbort.abort();
+    journalRetentionPoller.stop();
     sessionEntryKindBackfill.stop();
     attachmentPruner.stop();
     cloneMcpConfigSweeper.stop();
@@ -1419,6 +1434,7 @@ export async function main(): Promise<void> {
         noteDroppedRecord('認証トークンの切替（畳んだ要約、停止時）', 'journal', error);
       });
     }
+    await journalRetentionPoller.whenIdle();
     await runnerEventJournalWriter.flushAll();
     server.close();
     // 最後の窓も書く: 夜の反映のたびに器が入れ替わり、書かずに落ちると反映前の数分が毎回欠けるため

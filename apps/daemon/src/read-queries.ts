@@ -1,10 +1,12 @@
-import type { JournalEntryType } from '@alteroid/core';
+import type { JournalEntryType, JournalRetentionClass } from '@alteroid/core';
 import {
   JournalAnchorNotFoundError,
   JOURNAL_ENTRY_TYPES,
   describeUnreadableJournalTimeBoundary,
   findUnrecordedManagers,
+  journalRetentionTouched,
   journalWindowCrossesHorizon,
+  readJournalRetentionState,
   ledgerTimeZone,
   normalizeJournalTimeBoundary,
   summarizeUsage,
@@ -40,7 +42,16 @@ type JournalPage = Awaited<ReturnType<AppContext['stores']['journal']['listPage'
 export type JournalReadResult =
   | {
       ok: true;
-      body: JournalPage & { oldestAt?: string | null; crossesHorizon?: boolean };
+      body: JournalPage & {
+        oldestAt?: string | null;
+        crossesHorizon?: boolean;
+        retention?: {
+          class: JournalRetentionClass;
+          types: JournalEntryType[];
+          days: number;
+          deletedThroughAt: string;
+        }[];
+      };
     }
   | { ok: false; error: string };
 
@@ -108,6 +119,12 @@ export async function readJournalPage(
     const crossesHorizon =
       oldestAt === undefined ? undefined : journalWindowCrossesHorizon(oldestAt, normalizedSince);
 
+    // 地平とは別の欄: 「日誌がそこまで遡れない」ではなく「保持期間の掃除が消した」を言う。消した範囲にかかる区分が無ければ鍵ごと無い（既存の応答は1バイトも変わらない）。
+    const retention = journalRetentionTouched(await readJournalRetentionState(stores.journal), {
+      types,
+      since: normalizedSince,
+    });
+
     return {
       ok: true,
       body: {
@@ -116,6 +133,16 @@ export async function readJournalPage(
         next,
         ...(oldestAt === undefined ? {} : { oldestAt }),
         ...(crossesHorizon === undefined ? {} : { crossesHorizon }),
+        ...(retention.length === 0
+          ? {}
+          : {
+              retention: retention.map((item) => ({
+                class: item.class,
+                types: [...item.types],
+                days: item.days,
+                deletedThroughAt: item.deletedThroughAt,
+              })),
+            }),
       },
     };
   } catch (error) {

@@ -333,7 +333,9 @@ export function approvalsRoutes(ctx: AppContext, deps: AppDeps) {
             '（`answeredApprovalId` がこの承認を指すもの）を古い順に返す。対が無いときは `state` が' +
             '理由を分ける（`unanswered` / `withdrawn` / `no_turn_start` / ' +
             '`turn_before_recording`＝この記録を始める前の答えなので記録していない / ' +
-            '`unstamped_actions`＝記録が動いていない疑い / `no_actions`）。' +
+            '`unstamped_actions`＝記録が動いていない疑い / `no_actions` / ' +
+            '`tool_use_pruned`＝答えの時刻が、保持期間の掃除が道具の記録を消した範囲にかかるので、' +
+            '行動の有無を日誌から言えない〔行動が無いのではない。`toolUsePrunedThroughAt` が消した範囲の終わり〕）。' +
             '一般化した基準は返さない（issue #847）。',
           responses: {
             200: jsonResponse('対（無ければ理由つき）。', approvalTraceResponseSchema),

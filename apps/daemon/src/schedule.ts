@@ -43,7 +43,7 @@ export const DEFAULT_REPORT_LOOKBACK_DAYS = 3;
 const MAX_REPORT_LOOKBACK_DAYS = 365;
 
 // 「HH:MM または off」の環境変数。未設定なら既定、off なら null、読めなければ注意を足して既定
-function readTimeOfDayEnv(
+export function readTimeOfDayEnv(
   env: NodeJS.ProcessEnv,
   name: string,
   defaultAt: string,

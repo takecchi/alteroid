@@ -271,7 +271,10 @@ export type {
   JournalRetentionState,
   JournalRetentionTouched,
 } from './journal-retention-state.js';
-export { journalRetentionClassLabel } from './journal-retention-format.js';
+export {
+  journalRetentionClassLabel,
+  summarizeJournalRetention,
+} from './journal-retention-format.js';
 export {
   listApprovalsSettledAroundFromApprovals,
   listApprovalSettledAtsFromApprovals,

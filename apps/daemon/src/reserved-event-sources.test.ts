@@ -1,6 +1,7 @@
 import type { CloneHost, InboxEvent, Stores } from '@alteroid/core';
 import {
   DAEMON_RESERVED_EVENT_SOURCES,
+  JOURNAL_RETENTION_SYSTEM_EVENT_SOURCES,
   createAuthProviderRegistry,
   createAuthService,
   createMemoryStores,
@@ -88,6 +89,38 @@ describe('予約語の source は POST /events の入口で 400', () => {
     expect(response.status).toBe(400);
     expect(((await response.json()) as { code?: string }).code).toBe('reserved_source');
     expect(posted).toEqual([]);
+  });
+
+  // 日誌だけの自己診断（`JOURNAL_RETENTION_SYSTEM_EVENT_SOURCES`）を外から名乗れると、外部連携の合図が自己診断として保持期間の掃除に消される
+  it.each([...JOURNAL_RETENTION_SYSTEM_EVENT_SOURCES, 'Runner', ' LOOP-STALL\t', 'ＰＧ-ＴＩＭＥＯＵＴ'])(
+    '保持期間の掃除が自己診断とみなす source（%j）は POST /events・POST /events/:source で 400（既存の予約と同じ断り方）',
+    async (source) => {
+      const viaBody = await buildApp().request('/events', {
+        method: 'POST',
+        headers: { ...OPERATOR, ...JSON_HEADERS },
+        body: JSON.stringify({ source, payload: { text: '外から' } }),
+      });
+      expect(viaBody.status).toBe(400);
+      expect(((await viaBody.json()) as { code?: string }).code).toBe('reserved_source');
+      const viaPath = await buildApp().request(`/events/${encodeURIComponent(source)}`, {
+        method: 'POST',
+        headers: { ...OPERATOR, ...JSON_HEADERS },
+        body: JSON.stringify({ action: '外から' }),
+      });
+      expect(viaPath.status).toBe(400);
+      expect(((await viaPath.json()) as { code?: string }).code).toBe('reserved_source');
+      expect(posted).toEqual([]);
+    },
+  );
+
+  it('連携の鍵も、自己診断の source では発行できない', async () => {
+    const response = await buildApp().request('/integration-keys', {
+      method: 'POST',
+      headers: { ...OPERATOR, ...JSON_HEADERS },
+      body: JSON.stringify({ name: '名乗り', source: 'runner' }),
+    });
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { code?: string }).code).toBe('reserved_source');
   });
 
   it.each(RESERVED_SPELLINGS)('POST /events（source=%j）は 400 で何も積まない', async (source) => {

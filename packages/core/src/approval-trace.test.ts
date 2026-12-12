@@ -375,3 +375,63 @@ describe('approval_trace（クローンの道具）', () => {
     expect(text).toMatch(/…ほか \d+ 件は省略/);
   });
 });
+
+describe('保持期間で道具の記録を消した範囲にかかる承認', () => {
+  const retentionDone = (newestDeletedAt: string): JournalEntryInput => ({
+    type: 'journal_retention',
+    mode: 'on',
+    phase: 'done',
+    classes: [
+      {
+        class: 'tool_use',
+        days: 90,
+        before: new Date().toISOString(),
+        target: { count: 0, capped: false },
+        remaining: { count: 0, capped: false },
+        oldestAt: null,
+        deleted: 3,
+        newestDeletedAt,
+        complete: true,
+      },
+    ],
+  });
+
+  it('答えの時刻が消した範囲にかかるなら、no_actions ではなく tool_use_pruned で「消したので判定できない」と言う', async () => {
+    const stores = createMemoryStores();
+    await answered(stores, 'ap-1');
+    await stores.journal.append(turnStart('ap-1', true));
+    await stores.journal.append(retentionDone(past(10)));
+    const found = await trace(stores, 'ap-1');
+    expect(found.state).toBe('tool_use_pruned');
+    expect(found.toolUsePrunedThroughAt).not.toBeNull();
+    const text = renderApprovalTrace(found, RENDER);
+    expect(text).toContain('保持期間で道具の記録を消したので判定できない');
+    expect(text).toContain('行動が無かったのではなく、記録を消した');
+    expect(text).not.toContain('記録されていない');
+  });
+
+  it('消した範囲が答えより前なら従来どおり no_actions（消した範囲にかかっていない）', async () => {
+    const stores = createMemoryStores();
+    await answered(stores, 'ap-1');
+    await stores.journal.append(turnStart('ap-1', true));
+    await stores.journal.append(retentionDone(past(60_000)));
+    const found = await trace(stores, 'ap-1');
+    expect(found.state).toBe('no_actions');
+    expect(found.toolUsePrunedThroughAt).toBeNull();
+  });
+
+  it('印を持つ行動が見つかる承認（paired）は、消した範囲にかかっていても paired のまま', async () => {
+    const stores = createMemoryStores();
+    await answered(stores, 'ap-1');
+    await stores.journal.append(turnStart('ap-1', true));
+    await stores.journal.append({
+      type: 'tool_use',
+      actor: CLONE_ACTOR_ID,
+      tool: 'Bash',
+      input: {},
+      answeredApprovalId: 'ap-1',
+    });
+    await stores.journal.append(retentionDone(past(10)));
+    expect((await trace(stores, 'ap-1')).state).toBe('paired');
+  });
+});

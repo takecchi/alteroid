@@ -102,7 +102,11 @@ export function journalRoutes(ctx: AppContext, deps: AppDeps) {
             '遡れないだけ」なのかを、この応答だけからは区別できない。' +
             '`since`/`until` を省略した呼びでも、`horizon=true` を渡せば同じ2欄が' +
             '付く（issue #1530）——窓は絞らないまま、地平の情報だけを明示に求める口。' +
-            '`horizon` を渡さない呼びの応答は1バイトも変わらない。',
+            '`horizon` を渡さない呼びの応答は1バイトも変わらない。' +
+            '窓（`type` と `since`）が、保持期間の掃除が消した範囲（`deletedThroughAt` 以前）に' +
+            'かかるときは、応答に `retention`（`class` / `types` / `days` / `deletedThroughAt` の配列）を足す' +
+            '——その範囲に行が見えないのは、記録が無かったのではなく消したため。' +
+            '地平（`oldestAt` / `crossesHorizon`）とは別の欄で、かからなければ鍵ごと付かない。',
           responses: {
             200: jsonResponse(
               '日誌エントリの一覧。`since`/`until` のどちらかを指定した呼び、' +
