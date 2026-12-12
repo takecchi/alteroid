@@ -262,6 +262,7 @@ export {
   buildJournalRetentionState,
   describeJournalRetentionNote,
   journalRetentionTouched,
+  oldestReturnedAtOf,
   JOURNAL_RETENTION_STATE_SCAN_ROWS,
   readJournalRetentionState,
 } from './journal-retention-state.js';
@@ -275,6 +276,18 @@ export {
   journalRetentionClassLabel,
   summarizeJournalRetention,
 } from './journal-retention-format.js';
+/** 設定・区分ごとの最後の走行・次の走行を1つにまとめた読み出し（GET /journal/retention の中身）。 */
+export {
+  buildJournalRetentionReadout,
+  nextJournalRetentionRunAt,
+  readJournalRetentionReadout,
+  readLatestJournalRetentionDone,
+} from './journal-retention-readout.js';
+export type {
+  JournalRetentionReadout,
+  JournalRetentionReadoutClass,
+  JournalRetentionReadoutConfig,
+} from './journal-retention-readout.js';
 export {
   listApprovalsSettledAroundFromApprovals,
   listApprovalSettledAtsFromApprovals,

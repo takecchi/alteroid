@@ -22,6 +22,7 @@ import {
 } from '@alteroid/core';
 import { bearerOf, type AuthPlan, type AuthVariables, type Principal } from './auth.js';
 import { clientMessageFingerprint } from './client-message-fingerprint.js';
+import { readJournalRetentionConfig } from './journal-retention-config.js';
 import { checkAndBindAttachments, type AttachmentBatchResult } from './attachment-batch.js';
 import {
   SSE_SEND_QUEUE_MAX_CHARS,
@@ -80,6 +81,7 @@ export function createAppContext(deps: AppDeps) {
       onError,
     );
   const attachmentLimits = deps.attachmentLimits ?? readAttachmentLimits().limits;
+  const journalRetentionConfig = deps.journalRetentionConfig ?? readJournalRetentionConfig();
   const integrationAttachmentNoticeBytes = readIntegrationAttachmentNoticeBytes().bytes;
   const attachmentBodyMax = attachmentBodyMaxBytes(attachmentLimits);
   // `hono/body-limit` を使わない: chunked の本文を上限まで溜めるので 2 GiB の枠では使えない。content-length があって超えるときだけ断り、それ以外は溜めずに流しながら数える（置き場の上限と食い違ってもここの上限は必ず効く）。
@@ -599,6 +601,7 @@ export function createAppContext(deps: AppDeps) {
     sseHeartbeatMs,
     streamSSE,
     attachmentLimits,
+    journalRetentionConfig,
     integrationAttachmentNoticeBytes,
     attachmentUploadSizeGate,
     receivedClientMessages,

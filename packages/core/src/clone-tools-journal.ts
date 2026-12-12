@@ -25,6 +25,7 @@ import { summarizeJournalRetention } from './journal-retention-format.js';
 import {
   describeJournalRetentionNote,
   journalRetentionTouched,
+  oldestReturnedAtOf,
   readJournalRetentionState,
 } from './journal-retention-state.js';
 import { describeGithubCi } from './progress-github.js';
@@ -625,9 +626,13 @@ async function readJournalListing(
       : null;
   const horizonNote = describeJournalHorizonNote(oldestAt, normalizedSince, entries.length === 0);
   // 「保持期間で消した」は地平の文とは別の文にする: あちらは日誌がそこまで遡れない、こちらは器の掃除が消した（行が無いのは記録が無かったからではない）
+  // 付けるのは実際に読んだ範囲が消した範囲にかかるときだけ（GET /journal の `retention` と同じ `journalRetentionTouched`）。語の検索で探し切れていないときは「読み切った」と言わない
   const retentionNotes = journalRetentionTouched(await readJournalRetentionState(stores.journal), {
     types,
     since: normalizedSince,
+    order,
+    hasMore: moreBeyond !== null || coverage.kind !== 'complete',
+    oldestReturnedAt: oldestReturnedAtOf(entries),
   }).map(describeJournalRetentionNote);
   const horizonNoteLines = [...(horizonNote === undefined ? [] : [horizonNote]), ...retentionNotes];
 

@@ -9,6 +9,7 @@ export const READ_TOKEN_ALLOWED_ROUTES = [
   { method: 'GET', path: '/memory' },
   { method: 'GET', path: '/memory/:slug' },
   { method: 'GET', path: '/journal' },
+  { method: 'GET', path: '/journal/retention' },
   { method: 'GET', path: '/usage' },
   { method: 'GET', path: '/self/prompt' },
 ] as const;

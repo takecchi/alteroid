@@ -47,6 +47,7 @@ type ExpectedAppSchema = {
   '/practices/:slug/versions': '$get';
   '/practices/:slug/versions/:version': '$get';
   '/journal': '$get';
+  '/journal/retention': '$get';
   '/journal/:id': '$get';
   '/usage': '$get';
   '/reports': '$get';

@@ -107,4 +107,44 @@ describe('GET /journal の retention（保持期間で消した範囲）', () =>
     const none = await getJournal('?since=2025-11-01T00:00:00.000Z');
     expect(none).not.toHaveProperty('retention');
   });
+
+  describe('実際に読んだ範囲が消した範囲にかかるときだけ付く（journal_read と同じ判定）', () => {
+    async function seedTwoRows() {
+      vi.setSystemTime(new Date('2025-11-15T00:00:00.000Z'));
+      await stores.journal.append({ type: 'decision', decision: '消した範囲の中', grounds: 'g' });
+      vi.setSystemTime(new Date('2026-02-20T00:00:00.000Z'));
+      await stores.journal.append({ type: 'decision', decision: '新しい判断', grounds: 'g' });
+      vi.setSystemTime(new Date('2026-03-02T05:00:00.000Z'));
+      await stores.journal.append(doneRow('2025-12-01T00:00:00.000Z'));
+    }
+
+    it('since なしで新しい側の1ページだけ（next あり・返した行が新しい）には付かない', async () => {
+      await seedTwoRows();
+      expect(await getJournal('?limit=1')).not.toHaveProperty('retention');
+    });
+
+    it('0件で読み切った呼び（消した区分の種別）には付く', async () => {
+      await seedTwoRows();
+      expect(await getJournal('?type=tool_use')).toHaveProperty('retention');
+    });
+
+    it('asc の先頭ページ（返した行が消した範囲の中）には付き、続きのページには付かない', async () => {
+      await seedTwoRows();
+      const first = await getJournal('?type=decision,journal_retention&order=asc&limit=1');
+      expect(first).toHaveProperty('retention');
+      const next = first['next'] as { id: string; at: string };
+      const second = await getJournal(
+        `?type=decision,journal_retention&order=asc&limit=1&afterId=${next.id}&afterAt=${next.at}`,
+      );
+      expect(second).not.toHaveProperty('retention');
+    });
+
+    it('desc で next があっても、返した行のいちばん古い時刻が消した範囲の中なら付く', async () => {
+      await seedTwoRows();
+      // 全種別を新しい順に2件: journal_retention の行と「新しい判断」（どちらも消した範囲より新しい）
+      expect(await getJournal('?limit=2')).not.toHaveProperty('retention');
+      // 3件目（古い判断）まで読むと、返した行が消した範囲の中に入る（ここで読み切りでもある）
+      expect(await getJournal('?limit=3')).toHaveProperty('retention');
+    });
+  });
 });

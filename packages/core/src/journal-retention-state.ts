@@ -122,8 +122,23 @@ export async function readJournalRetentionState(
 export interface JournalRetentionReadWindow {
   /** 頼まれた種別。未指定（または空）なら全種別 */
   types?: readonly JournalEntryType[] | undefined;
-  /** 頼まれた窓の始点（ISO）。未指定なら「いちばん古い側まで」を頼んだことになる */
+  /** 頼まれた窓の始点（ISO） */
   since?: string | undefined;
+  /** 並び順。(b) の「読み切った」が古い側の端を指すのは `desc` のときだけ */
+  order?: 'asc' | 'desc' | undefined;
+  /** 返したページの後ろに続きが在る（`next` が `null` でない）。語の検索で探し切れていないときも真にする */
+  hasMore: boolean;
+  /** 返した行のうち、いちばん古い時刻。0件なら `null` */
+  oldestReturnedAt: string | null;
+}
+
+/** 返した行のいちばん古い時刻（並び順によらず最小）。0件なら `null` */
+export function oldestReturnedAtOf(entries: readonly { at: string }[]): string | null {
+  let oldest: string | null = null;
+  for (const entry of entries) {
+    if (oldest === null || Date.parse(entry.at) < Date.parse(oldest)) oldest = entry.at;
+  }
+  return oldest;
 }
 
 export interface JournalRetentionTouched {
@@ -134,20 +149,34 @@ export interface JournalRetentionTouched {
   deletedThroughAt: string;
 }
 
-/** 頼まれた窓が、消した範囲（区分ごとの `deletedThroughAt` 以前）にかかる区分。消していない区分・種別が重ならない区分は出さない。 */
+/**
+ * 実際に読んだ範囲が、消した範囲（区分ごとの `deletedThroughAt` 以前）にかかる区分。消していない区分・種別が重ならない区分は出さない。
+ * journal_read と GET /journal の両方がこの1本を通る（注記を付ける条件を2箇所に書かない）。
+ *
+ * 「since が無い」を「いちばん古い側まで頼んだ」と見なさない: 新しい側の20件だけを読む普通の呼びにまで毎回注記が付くため。
+ * - since が明示されていれば、窓の始点が消した範囲にかかるか（since ≦ deletedThroughAt）だけで決める。窓が消した範囲より後ろなら、読み切っても付けない。
+ * - since が無ければ、(b) desc で読み切った（古い側の端まで読んだ。0件を含む）か、(c) 返した行のいちばん古い時刻が消した範囲の中のときだけ付ける。
+ *   (b) を desc に限るのは、asc の続きのページが読み切っても古い側には触れていないため（asc の先頭ページは (c) で付く）。
+ */
 export function journalRetentionTouched(
   state: JournalRetentionState,
   window: JournalRetentionReadWindow,
 ): JournalRetentionTouched[] {
   const requested = window.types === undefined || window.types.length === 0 ? null : window.types;
-  const sinceMs = window.since === undefined ? Number.NEGATIVE_INFINITY : Date.parse(window.since);
+  const oldestMs =
+    window.oldestReturnedAt === null ? Number.NaN : Date.parse(window.oldestReturnedAt);
+  const readToOldestEnd = window.order !== 'asc' && !window.hasMore;
   const touched: JournalRetentionTouched[] = [];
   for (const item of state.classes) {
     if (item.deletedThroughAt === null) continue;
     const spec = JOURNAL_RETENTION_SPECS[item.class];
     if (requested !== null && !spec.types.some((type) => requested.includes(type))) continue;
-    // 窓の終わりは見ない: 窓がまるごと消した範囲の中にあれば、なおさら「無い」と言えない
-    if (!(sinceMs <= Date.parse(item.deletedThroughAt))) continue;
+    const throughMs = Date.parse(item.deletedThroughAt);
+    const reached =
+      window.since !== undefined
+        ? Date.parse(window.since) <= throughMs
+        : readToOldestEnd || oldestMs <= throughMs;
+    if (!reached) continue;
     touched.push({
       class: item.class,
       types: spec.types,

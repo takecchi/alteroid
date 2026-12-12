@@ -466,6 +466,51 @@ export const journalListResponseSchema = z.object({
     .optional(),
 });
 
+const retentionCountSchema = z.object({
+  count: z.number().int().nonnegative(),
+  capped: z.boolean().describe('真なら数え上げの上限で打ち切った（「count 件以上」）'),
+});
+
+// `GET /journal/retention`。値を変える口は無い（環境変数だけ。`GET /attachments/limits` と同じ流儀）
+export const journalRetentionResponseSchema = z.object({
+  config: z.object({
+    mode: z.enum(['on', 'dry', 'off']).describe('on は消す・dry は数えるだけ・off は走らせない'),
+    days: z.object({
+      metrics: z.number().int().nonnegative(),
+      system_events: z.number().int().nonnegative(),
+      tool_use: z.number().int().nonnegative(),
+    }),
+    at: z.string().nullable().describe('走り始める時刻（ローカル、HH:MM）。off なら null'),
+    maxRows: z.number().int().positive().describe('1回の走行で消す行の上限（全区分の合計）'),
+  }),
+  classes: z.array(
+    z.object({
+      class: journalRetentionClassSchema,
+      lastRun: z
+        .object({
+          mode: z.enum(['dry', 'on']),
+          at: isoDateTimeSchema,
+          skipped: z.boolean().describe('0日（消さない設定）で数えも消しもしなかった'),
+          target: retentionCountSchema,
+          remaining: retentionCountSchema,
+          oldestAt: isoDateTimeSchema.nullable(),
+          deleted: z.number().int().nonnegative().describe('その走行で消した件数（dry は 0）'),
+          complete: z.boolean(),
+          stoppedBy: z.enum(['max_rows', 'time_budget']).nullable(),
+          error: z.string().nullable(),
+        })
+        .nullable()
+        .describe('最後の走行が無い、またはその行にこの区分が無ければ null'),
+      deletedThroughAt: isoDateTimeSchema
+        .nullable()
+        .describe('on で消した最も新しい時刻。この時刻以前の対象は消した。1行も消していなければ null'),
+    }),
+  ),
+  lastRunAt: isoDateTimeSchema.nullable(),
+  nextRunAt: isoDateTimeSchema.nullable().describe('次に走る見込み。off なら null'),
+  truncated: z.boolean().describe('走査の上限に当たった（古い走行の deletedThroughAt を見落としているかもしれない）'),
+});
+
 // 再定義せず union から取り出す: 手で書き直すと、schema.ts に日報の項目が増えたときここだけ古いままになるため。
 function journalVariant(type: JournalEntry['type']) {
   const found = journalEntrySchema.options.find((option) => option.shape.type.value === type);

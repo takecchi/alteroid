@@ -28,6 +28,7 @@ import { type AttachmentLimits, writeStderrLine } from '@alteroid/core';
 import { bearerOf, isOperator, type AuthPlan, type AuthVariables, type Principal } from './auth.js';
 import { createFixedWindowRateLimiter, judgeIntegrationRoute } from './integration-gate.js';
 import { judgeReadTokenRoute } from './read-token-gate.js';
+import type { JournalRetentionConfig } from './journal-retention-config.js';
 import { accessTokensRoutes } from './app-routes-access-tokens.js';
 import { type JournalBus } from './journal-bus.js';
 import { httpTimingMiddleware, type HttpTimingRecorder } from './http-timing.js';
@@ -76,6 +77,8 @@ export interface AppDeps {
   // `now` と同じ差し替え口: `/usage` の `ledgerTimeZone` が読む TZ 名の解決（既定は実行時の `Intl`）。テストが TZ の取れない状態を作るため
   resolveTimeZone?: () => string | undefined;
   attachmentLimits?: AttachmentLimits;
+  /** `GET /journal/retention` が名乗る、ポーラーが実際に使っている設定。無ければ環境変数から読む（`attachmentLimits` と同じ） */
+  journalRetentionConfig?: JournalRetentionConfig;
   /** 要求ごとの時間の受け手（#5089）。無くても `Server-Timing` は付ける */
   httpTiming?: HttpTimingRecorder;
   scheduler?: Scheduler;

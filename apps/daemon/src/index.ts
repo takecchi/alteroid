@@ -1340,6 +1340,8 @@ export async function main(): Promise<void> {
       tokenAssignments.target(CLONE_ASSIGNMENT_UNIT)?.tokenId ??
       agentTokenHolder.identity()?.tokenId,
     journalEvents: journalBus,
+    // ポーラーと同じ値を名乗る（`GET /journal/retention`）: 環境を二度読むと、片方だけ読み直された設定を名乗りうる
+    journalRetentionConfig,
     workerToolEvents: workerToolBus,
     storageProbe: storage.probe,
     accountUsage: () => usagePoller.state(),

@@ -9,6 +9,7 @@ import {
   readJournalRetentionState,
   ledgerTimeZone,
   normalizeJournalTimeBoundary,
+  oldestReturnedAtOf,
   summarizeUsage,
   usageDate,
   usagePeerNotice,
@@ -120,9 +121,13 @@ export async function readJournalPage(
       oldestAt === undefined ? undefined : journalWindowCrossesHorizon(oldestAt, normalizedSince);
 
     // 地平とは別の欄: 「日誌がそこまで遡れない」ではなく「保持期間の掃除が消した」を言う。消した範囲にかかる区分が無ければ鍵ごと無い（既存の応答は1バイトも変わらない）。
+    // 付けるのは、実際に読んだ範囲が消した範囲にかかるときだけ（`journalRetentionTouched`。journal_read と同じ1本）
     const retention = journalRetentionTouched(await readJournalRetentionState(stores.journal), {
       types,
       since: normalizedSince,
+      order,
+      hasMore: next !== null,
+      oldestReturnedAt: oldestReturnedAtOf(entries),
     });
 
     return {

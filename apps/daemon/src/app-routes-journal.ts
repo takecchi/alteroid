@@ -3,6 +3,7 @@ import {
   isDailyReport,
   journalEntrySchema,
   localDayRange,
+  readJournalRetentionReadout,
   usageDateSchema,
   usageLayerSchema,
   usageSiteSchema,
@@ -11,6 +12,7 @@ import { describeRoute } from 'hono-openapi';
 import { z } from 'zod';
 import {
   journalListResponseSchema,
+  journalRetentionResponseSchema,
   reportsResponseSchema,
   usageResponseSchema,
 } from './openapi.js';
@@ -131,6 +133,35 @@ export function journalRoutes(ctx: AppContext, deps: AppDeps) {
           if (!result.ok) return c.json({ error: result.error }, 400);
           return c.json(result.body);
         },
+      )
+
+      // `/journal/:id` より前に置く: 後だと `retention` が id として読まれる。値を変える口・手で走らせる口は作らない（環境変数だけ。消す道具はクローンに渡さない）。
+      .get(
+        '/journal/retention',
+        describeRoute({
+          tags: ['journal'],
+          summary: '日誌の保持期間（設定と、最後の走行の結果）',
+          description:
+            '日誌の保持期間の掃除の、いま効いている設定（`config`。環境変数 `ALTEROID_JOURNAL_RETENTION*`）と、' +
+            '区分ごとの最後の走行の結果（`classes`）、次に走る見込み（`nextRunAt`。`off` なら null）を返す。' +
+            '**`mode` が `dry` のあいだは数えただけで何も消していない**（`lastRun.deleted` は 0、`deletedThroughAt` は null）。' +
+            '`target` / `remaining` の `capped` が真なら「その件数以上」。' +
+            '`deletedThroughAt` は on で消した最も新しい時刻で、`truncated` が真なら古い走行を見落としているかもしれない。' +
+            '読むだけの口で、値を変える口・手で走らせる口は無い。',
+          responses: {
+            200: jsonResponse('保持期間の設定と結果。', journalRetentionResponseSchema),
+          },
+        }),
+        async (c) =>
+          c.json(
+            journalRetentionResponseSchema.parse(
+              await readJournalRetentionReadout(
+                stores.journal,
+                ctx.journalRetentionConfig,
+                ctx.clock(),
+              ),
+            ),
+          ),
       )
 
       // `GET /journal/stream` より後ろに登録する: 先だと `stream` が id として読まれる。在るが読めない行は 409（「無い」と言わない）。

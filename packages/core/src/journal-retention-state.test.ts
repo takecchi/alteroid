@@ -10,6 +10,7 @@ import {
   buildJournalRetentionState,
   describeJournalRetentionNote,
   journalRetentionTouched,
+  oldestReturnedAtOf,
   JOURNAL_RETENTION_STATE_SCAN_ROWS,
   readJournalRetentionState,
 } from './journal-retention-state.js';
@@ -200,28 +201,81 @@ describe('journalRetentionTouched と名乗りの文', () => {
     }),
   ]);
 
+  // 読んだ範囲の事実（next が在る・返した行が消した範囲より新しい）。何も重ならない普通の呼び
+  const newestPage = {
+    order: 'desc' as const,
+    hasMore: true,
+    oldestReturnedAt: '2026-03-01T00:00:00.000Z',
+  };
+
   it('since が消した範囲の中なら、その区分だけ出る（消していない区分は出ない）', () => {
-    const touched = journalRetentionTouched(state, { since: '2026-01-20T00:00:00.000Z' });
+    const touched = journalRetentionTouched(state, {
+      ...newestPage,
+      since: '2026-01-20T00:00:00.000Z',
+    });
     expect(touched.map((item) => item.class)).toEqual(['metrics']);
   });
 
-  it('since が消した範囲より後ろなら出ない。ちょうど境界は出る（その行も消えている）', () => {
-    expect(journalRetentionTouched(state, { since: '2026-02-01T00:00:01.000Z' })).toEqual([]);
-    expect(journalRetentionTouched(state, { since: '2026-02-01T00:00:00.000Z' })).toHaveLength(1);
+  it('since が消した範囲より後ろなら出ない（読み切っても）。ちょうど境界は出る（その行も消えている）', () => {
+    const after = { ...newestPage, since: '2026-02-01T00:00:01.000Z' };
+    expect(journalRetentionTouched(state, after)).toEqual([]);
+    expect(journalRetentionTouched(state, { ...after, hasMore: false })).toEqual([]);
+    expect(
+      journalRetentionTouched(state, { ...newestPage, since: '2026-02-01T00:00:00.000Z' }),
+    ).toHaveLength(1);
   });
 
-  it('since が無ければ一番古い側まで頼んだものとして出す', () => {
-    expect(journalRetentionTouched(state, {})).toHaveLength(1);
+  it('新しい側の1ページだけを読んだ呼び（since なし・next あり・返した行が新しい）には付かない', () => {
+    expect(journalRetentionTouched(state, newestPage)).toEqual([]);
+  });
+
+  it('0件で読み切った呼び（desc・next なし）には付く', () => {
+    expect(
+      journalRetentionTouched(state, { order: 'desc', hasMore: false, oldestReturnedAt: null }),
+    ).toHaveLength(1);
+  });
+
+  it('(c) 返した行のいちばん古い時刻が消した範囲の中なら、next が在っても付く', () => {
+    expect(
+      journalRetentionTouched(state, { ...newestPage, oldestReturnedAt: '2026-02-01T00:00:00.000Z' }),
+    ).toHaveLength(1);
+    expect(
+      journalRetentionTouched(state, { ...newestPage, oldestReturnedAt: '2026-02-01T00:00:01.000Z' }),
+    ).toEqual([]);
+  });
+
+  it('asc の先頭ページは (c) で付く。asc の続きのページは読み切っても付かない', () => {
+    const first = { order: 'asc' as const, hasMore: true, oldestReturnedAt: '2026-01-05T00:00:00.000Z' };
+    expect(journalRetentionTouched(state, first)).toHaveLength(1);
+    expect(
+      journalRetentionTouched(state, { ...first, hasMore: false, oldestReturnedAt: '2026-03-01T00:00:00.000Z' }),
+    ).toEqual([]);
   });
 
   it('頼んだ種別が区分の種別と重ならなければ出ない', () => {
-    expect(journalRetentionTouched(state, { types: ['exchange'] })).toEqual([]);
-    expect(journalRetentionTouched(state, { types: ['turn_usage'] })).toHaveLength(1);
-    expect(journalRetentionTouched(state, { types: [] })).toHaveLength(1);
+    const read = { order: 'desc' as const, hasMore: false, oldestReturnedAt: null };
+    expect(journalRetentionTouched(state, { ...read, types: ['exchange'] })).toEqual([]);
+    expect(journalRetentionTouched(state, { ...read, types: ['turn_usage'] })).toHaveLength(1);
+    expect(journalRetentionTouched(state, { ...read, types: [] })).toHaveLength(1);
+  });
+
+  it('oldestReturnedAtOf は並び順によらず最小を返し、0件なら null', () => {
+    expect(oldestReturnedAtOf([])).toBeNull();
+    expect(
+      oldestReturnedAtOf([
+        { at: '2026-03-02T00:00:00.000Z' },
+        { at: '2026-01-02T00:00:00.000Z' },
+        { at: '2026-02-02T00:00:00.000Z' },
+      ]),
+    ).toBe('2026-01-02T00:00:00.000Z');
   });
 
   it('文は「消した」と言い、地平の文（判定できない）の言い回しを使わない', () => {
-    const [touched] = journalRetentionTouched(state, {});
+    const [touched] = journalRetentionTouched(state, {
+      order: 'desc',
+      hasMore: false,
+      oldestReturnedAt: null,
+    });
     const note = describeJournalRetentionNote(touched!);
     expect(note).toContain('保持期間（30 日）の掃除で');
     expect(note).toContain('2026-02-01T00:00:00.000Z 以前を消した');

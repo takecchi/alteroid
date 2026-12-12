@@ -105,6 +105,31 @@ describe('journal_read — 保持期間で消した範囲を名乗る', () => {
     expect(reply).toContain('保持期間（90 日）の掃除で');
   });
 
+  it('since なしで新しい側の1ページだけを読んだ呼びには出さない（next が在り、返した行が新しい）', async () => {
+    const stores = await seed();
+    const reply = await call(stores)('journal_read', { limit: 1 });
+    expect(reply).not.toContain('保持期間');
+  });
+
+  it('0件で読み切った呼びには出す（消した種別を頼み、古い側の端まで読んだ）', async () => {
+    const stores = await seed();
+    const reply = await call(stores)('journal_read', { types: ['tool_use'] });
+    expect(reply).toContain('保持期間（90 日）の掃除で');
+  });
+
+  it('asc の先頭ページで、返した行が消した範囲の中なら出す（古い行を読んだ）', async () => {
+    const stores = await seed();
+    vi.setSystemTime(new Date('2025-11-15T00:00:00.000Z'));
+    await stores.journal.append({
+      type: 'exchange',
+      with: 'manager',
+      role: 'inbound',
+      text: '消した範囲の中の古い往復',
+    });
+    const reply = await call(stores)('journal_read', { order: 'asc', limit: 1 });
+    expect(reply).toContain('保持期間（90 日）の掃除で');
+  });
+
   it('何も消していない器（dry だけ）では出さない', async () => {
     const stores = createMemoryStores();
     vi.setSystemTime(new Date('2026-03-01T05:00:00.000Z'));
