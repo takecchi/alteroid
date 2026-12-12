@@ -503,12 +503,16 @@ export const journalRetentionResponseSchema = z.object({
         .describe('最後の走行が無い、またはその行にこの区分が無ければ null'),
       deletedThroughAt: isoDateTimeSchema
         .nullable()
-        .describe('on で消した最も新しい時刻。この時刻以前の対象は消した。1行も消していなければ null'),
+        .describe(
+          'on で消した最も新しい時刻。この時刻以前の対象は消した。1行も消していなければ null',
+        ),
     }),
   ),
   lastRunAt: isoDateTimeSchema.nullable(),
   nextRunAt: isoDateTimeSchema.nullable().describe('次に走る見込み。off なら null'),
-  truncated: z.boolean().describe('走査の上限に当たった（古い走行の deletedThroughAt を見落としているかもしれない）'),
+  truncated: z
+    .boolean()
+    .describe('走査の上限に当たった（古い走行の deletedThroughAt を見落としているかもしれない）'),
 });
 
 // 再定義せず union から取り出す: 手で書き直すと、schema.ts に日報の項目が増えたときここだけ古いままになるため。

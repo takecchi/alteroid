@@ -26,6 +26,21 @@ function stubJournal(respond: () => Response | Promise<Response>): void {
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     if (new URL(url).pathname === '/journal') return respond();
+    // 帯の読み（保持期間）は成功させる: この試験は日誌の本体の失敗だけを見る（帯の失敗は journal.retention-band.test.tsx）
+    if (new URL(url).pathname === '/journal/retention') {
+      return json({
+        config: {
+          mode: 'dry',
+          days: { metrics: 30, system_events: 30, tool_use: 90 },
+          at: '05:00',
+          maxRows: 1,
+        },
+        classes: [],
+        lastRunAt: null,
+        nextRunAt: null,
+        truncated: false,
+      });
+    }
     return Promise.reject(new TypeError(`Failed to fetch: ${url}`));
   }) as typeof fetch;
 }

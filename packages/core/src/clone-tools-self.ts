@@ -16,6 +16,8 @@ import { encodeUsageCursor, findUsageCursorTies, resolveUsageCursor } from './us
 import { describePage, excerptLine, fillListingBudget, page, renderListing } from './excerpt.js';
 import { renderTurnTimingSummary, type TurnTimingEntry } from './turn-timing-format.js';
 import { renderHttpTimingSummary, type HttpTimingEntry } from './http-timing-format.js';
+import { summarizeJournalRetention } from './journal-retention-format.js';
+import { readLatestJournalRetentionDone } from './journal-retention-readout.js';
 import type { ManagerPool, RunnerFleetOverview } from './manager.js';
 import {
   formatMemoryCreatedAt,
@@ -376,6 +378,26 @@ function renderSelfStatusHttpTimingUnreadable(error: unknown): string {
   return `HTTP API の時間: 日誌を読めなかった（${reasonOf(error)}）。`;
 }
 
+// 日誌の保持期間の1行。日誌の最新の走行（done）だけから作る: 設定の現在値（mode・日数）は器の環境変数にあり、ここからは見えない。見えない設定は GET /journal/retention（alteroid journal retention）へ回す
+function renderSelfStatusJournalRetention(
+  latestDone: Awaited<ReturnType<typeof readLatestJournalRetentionDone>>,
+): string {
+  if (latestDone === null) {
+    return (
+      '日誌の保持期間: 走行の記録がまだ無い（初回の時刻の前か、off）。' +
+      '設定は GET /journal/retention（alteroid journal retention）で読める。'
+    );
+  }
+  return (
+    `日誌の保持期間: 最後の走行 ${latestDone.at} — ${summarizeJournalRetention(latestDone)}。` +
+    '設定の現在値と次の走行は GET /journal/retention（alteroid journal retention）で読める。'
+  );
+}
+
+function renderSelfStatusJournalRetentionUnreadable(error: unknown): string {
+  return `日誌の保持期間: 日誌を読めなかった（${reasonOf(error)}）。`;
+}
+
 function renderSelfStatusFull(args: {
   runtime: SelfStatusRuntime;
   runnerModels: SelfStatusRunnerModels;
@@ -386,6 +408,7 @@ function renderSelfStatusFull(args: {
   codexAuth: string | null;
   turnTiming: string;
   httpTiming: string;
+  journalRetention: string;
   peerReach: string[];
 }): string {
   const { runtime, runnerModels, runnerAnthropicRoutes } = args;
@@ -405,6 +428,8 @@ function renderSelfStatusFull(args: {
     args.turnTiming,
     '',
     args.httpTiming,
+    '',
+    args.journalRetention,
     ...args.peerReach,
   ].join('\n');
 }
@@ -427,32 +452,38 @@ async function readSelfStatusFull(
   } catch (error) {
     runnerNotes.push(renderSelfStatusRunnerUnreadable('接続中の runner の SDK の接続先', error));
   }
-  const [memorySize, ledger, codexAuth, turnTiming, httpTiming] = await Promise.all([
-    // 記憶の2つの読みは1つの節の材料: どちらが落ちても、記憶の節だけを断りの文にする。list が落ちても documents は始まっている
-    Promise.all([stores.persona.list(), stores.persona.documents()]).then(
-      ([documents, memoryDocuments]) =>
-        // クローンの文脈へ実際に載る形で数える: 本文だけを足すと、見出しのぶんだけ本当より少ない数を名乗るため
-        renderMemorySize(documents, memoryDocuments, renderMemoryDocuments(memoryDocuments)),
-      renderMemoryUnreadable,
-    ),
-    runtime.sdkModel === null
-      ? Promise.resolve(renderLedgerCrossReference(runtime.sdkModel, null))
-      : stores.usage
-          .aggregate({})
-          .then(
-            (aggregate) => renderLedgerCrossReference(runtime.sdkModel, aggregate),
-            renderLedgerUnreadable,
-          ),
-    stores.codexAuth.get().then(renderSelfStatusCodexAuth, renderSelfStatusCodexAuthUnreadable),
-    // 直近のターンの時間（#5086）。読むのは種別と件数で絞った行だけで、この呼び出しのときにしか読まない
-    stores.journal
-      .list({ types: ['turn_timing'], limit: SELF_STATUS_TURN_TIMING_LIMIT })
-      .then(renderSelfStatusTurnTiming, renderSelfStatusTurnTimingUnreadable),
-    // HTTP API の時間（#5089）。同じく種別と件数で絞って読む
-    stores.journal
-      .list({ types: ['http_timing'], limit: SELF_STATUS_HTTP_TIMING_LIMIT })
-      .then(renderSelfStatusHttpTiming, renderSelfStatusHttpTimingUnreadable),
-  ]);
+  const [memorySize, ledger, codexAuth, turnTiming, httpTiming, journalRetention] =
+    await Promise.all([
+      // 記憶の2つの読みは1つの節の材料: どちらが落ちても、記憶の節だけを断りの文にする。list が落ちても documents は始まっている
+      Promise.all([stores.persona.list(), stores.persona.documents()]).then(
+        ([documents, memoryDocuments]) =>
+          // クローンの文脈へ実際に載る形で数える: 本文だけを足すと、見出しのぶんだけ本当より少ない数を名乗るため
+          renderMemorySize(documents, memoryDocuments, renderMemoryDocuments(memoryDocuments)),
+        renderMemoryUnreadable,
+      ),
+      runtime.sdkModel === null
+        ? Promise.resolve(renderLedgerCrossReference(runtime.sdkModel, null))
+        : stores.usage
+            .aggregate({})
+            .then(
+              (aggregate) => renderLedgerCrossReference(runtime.sdkModel, aggregate),
+              renderLedgerUnreadable,
+            ),
+      stores.codexAuth.get().then(renderSelfStatusCodexAuth, renderSelfStatusCodexAuthUnreadable),
+      // 直近のターンの時間（#5086）。読むのは種別と件数で絞った行だけで、この呼び出しのときにしか読まない
+      stores.journal
+        .list({ types: ['turn_timing'], limit: SELF_STATUS_TURN_TIMING_LIMIT })
+        .then(renderSelfStatusTurnTiming, renderSelfStatusTurnTimingUnreadable),
+      // HTTP API の時間（#5089）。同じく種別と件数で絞って読む
+      stores.journal
+        .list({ types: ['http_timing'], limit: SELF_STATUS_HTTP_TIMING_LIMIT })
+        .then(renderSelfStatusHttpTiming, renderSelfStatusHttpTimingUnreadable),
+      // 日誌の保持期間（最後の走行の結果）。種別で絞って1頁だけ読む
+      readLatestJournalRetentionDone(stores.journal).then(
+        renderSelfStatusJournalRetention,
+        renderSelfStatusJournalRetentionUnreadable,
+      ),
+    ]);
 
   const peerReach = await renderPeerReach(context.managers);
   return renderSelfStatusFull({
@@ -465,6 +496,7 @@ async function readSelfStatusFull(
     codexAuth,
     turnTiming,
     httpTiming,
+    journalRetention,
     peerReach,
   });
 }

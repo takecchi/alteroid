@@ -118,13 +118,21 @@ describe('journal_read — 保持期間で消した範囲を名乗る', () => {
   });
 
   it('asc の先頭ページで、返した行が消した範囲の中なら出す（古い行を読んだ）', async () => {
-    const stores = await seed();
+    // 古い行を先に積む（asc は積んだ順＝時刻順で返る）
+    const stores = createMemoryStores();
     vi.setSystemTime(new Date('2025-11-15T00:00:00.000Z'));
     await stores.journal.append({
       type: 'exchange',
       with: 'manager',
       role: 'inbound',
       text: '消した範囲の中の古い往復',
+    });
+    vi.setSystemTime(new Date('2026-03-01T05:00:00.000Z'));
+    await stores.journal.append({
+      type: 'journal_retention',
+      mode: 'on',
+      phase: 'done',
+      classes: [classResult({ deleted: 9, newestDeletedAt: '2025-12-01T00:00:00.000Z' })],
     });
     const reply = await call(stores)('journal_read', { order: 'asc', limit: 1 });
     expect(reply).toContain('保持期間（90 日）の掃除で');

@@ -1023,6 +1023,8 @@ const READ_CALLS = [
   'usage.aggregate',
   'codexAuth.get',
   'journal.list',
+  // 日誌の保持期間の1行（`journal_retention` の最新の done の行を1頁だけ読む）
+  'journal.listPage',
   'context.runtime',
   'context.runnerModels',
   'context.runnerAnthropicRoutes',
@@ -1630,7 +1632,7 @@ describe('self_status の出力と呼びの並びの固定（場面ごとの出�
     expect(calls('managers-runners-throws')).toContain('managers.runners() -> threw Error');
     expect(text('managers-many')).toContain('…ほか ');
     expect(text('managers-many')).toContain('台は省略（全 30 台のうち ');
-    // 呼びの並び（Promise.all の6つが始まる順）
+    // 呼びの並び（Promise.all の7つが始まる順。保持期間の1行の読み `journal.listPage` が日誌の2つの後ろに入る）
     expect(calls('everything#1')).toEqual([
       'context.runtime() -> facts',
       'context.runnerModels() -> 1 lines',
@@ -1641,6 +1643,7 @@ describe('self_status の出力と呼びの並びの固定（場面ごとの出�
       'codexAuth.get() -> record',
       `${TURN_CALL}5 items`,
       `${HTTP_CALL}3 items`,
+      'journal.listPage({"types":["journal_retention"],"order":"desc","limit":40}) -> record',
       'managers.runners() -> 5 runners',
     ]);
     expect(count(text('everything#1'), '\n## '), 'everything の節').toBeGreaterThanOrEqual(4);

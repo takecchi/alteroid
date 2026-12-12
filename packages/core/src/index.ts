@@ -273,9 +273,12 @@ export type {
   JournalRetentionTouched,
 } from './journal-retention-state.js';
 export {
+  describeJournalRetentionBand,
+  describeJournalRetentionLines,
   journalRetentionClassLabel,
   summarizeJournalRetention,
 } from './journal-retention-format.js';
+export type { JournalRetentionReadoutLike } from './journal-retention-format.js';
 /** 設定・区分ごとの最後の走行・次の走行を1つにまとめた読み出し（GET /journal/retention の中身）。 */
 export {
   buildJournalRetentionReadout,

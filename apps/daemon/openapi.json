@@ -11617,6 +11617,236 @@
         ]
       }
     },
+    "/journal/retention": {
+      "get": {
+        "operationId": "getJournalRetention",
+        "tags": ["journal"],
+        "summary": "日誌の保持期間（設定と、最後の走行の結果）",
+        "description": "日誌の保持期間の掃除の、いま効いている設定（`config`。環境変数 `ALTEROID_JOURNAL_RETENTION*`）と、区分ごとの最後の走行の結果（`classes`）、次に走る見込み（`nextRunAt`。`off` なら null）を返す。**`mode` が `dry` のあいだは数えただけで何も消していない**（`lastRun.deleted` は 0、`deletedThroughAt` は null）。`target` / `remaining` の `capped` が真なら「その件数以上」。`deletedThroughAt` は on で消した最も新しい時刻で、`truncated` が真なら古い走行を見落としているかもしれない。読むだけの口で、値を変える口・手で走らせる口は無い。",
+        "responses": {
+          "200": {
+            "description": "保持期間の設定と結果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "config": {
+                      "type": "object",
+                      "properties": {
+                        "mode": {
+                          "type": "string",
+                          "enum": ["on", "dry", "off"],
+                          "description": "on は消す・dry は数えるだけ・off は走らせない"
+                        },
+                        "days": {
+                          "type": "object",
+                          "properties": {
+                            "metrics": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "system_events": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "tool_use": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": ["metrics", "system_events", "tool_use"],
+                          "additionalProperties": false
+                        },
+                        "at": {
+                          "description": "走り始める時刻（ローカル、HH:MM）。off なら null",
+                          "type": ["string", "null"]
+                        },
+                        "maxRows": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991,
+                          "description": "1回の走行で消す行の上限（全区分の合計）"
+                        }
+                      },
+                      "required": ["mode", "days", "at", "maxRows"],
+                      "additionalProperties": false
+                    },
+                    "classes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "class": {
+                            "type": "string",
+                            "enum": ["metrics", "system_events", "tool_use"]
+                          },
+                          "lastRun": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "mode": {
+                                    "type": "string",
+                                    "enum": ["dry", "on"]
+                                  },
+                                  "at": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                  },
+                                  "skipped": {
+                                    "type": "boolean",
+                                    "description": "0日（消さない設定）で数えも消しもしなかった"
+                                  },
+                                  "target": {
+                                    "type": "object",
+                                    "properties": {
+                                      "count": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "capped": {
+                                        "type": "boolean",
+                                        "description": "真なら数え上げの上限で打ち切った（「count 件以上」）"
+                                      }
+                                    },
+                                    "required": ["count", "capped"],
+                                    "additionalProperties": false
+                                  },
+                                  "remaining": {
+                                    "type": "object",
+                                    "properties": {
+                                      "count": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "capped": {
+                                        "type": "boolean",
+                                        "description": "真なら数え上げの上限で打ち切った（「count 件以上」）"
+                                      }
+                                    },
+                                    "required": ["count", "capped"],
+                                    "additionalProperties": false
+                                  },
+                                  "oldestAt": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "format": "date-time",
+                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "deleted": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991,
+                                    "description": "その走行で消した件数（dry は 0）"
+                                  },
+                                  "complete": {
+                                    "type": "boolean"
+                                  },
+                                  "stoppedBy": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "enum": ["max_rows", "time_budget"]
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "error": {
+                                    "type": ["string", "null"]
+                                  }
+                                },
+                                "required": [
+                                  "mode",
+                                  "at",
+                                  "skipped",
+                                  "target",
+                                  "remaining",
+                                  "oldestAt",
+                                  "deleted",
+                                  "complete",
+                                  "stoppedBy",
+                                  "error"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "最後の走行が無い、またはその行にこの区分が無ければ null"
+                          },
+                          "deletedThroughAt": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "on で消した最も新しい時刻。この時刻以前の対象は消した。1行も消していなければ null"
+                          }
+                        },
+                        "required": ["class", "lastRun", "deletedThroughAt"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "lastRunAt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "nextRunAt": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "次に走る見込み。off なら null"
+                    },
+                    "truncated": {
+                      "type": "boolean",
+                      "description": "走査の上限に当たった（古い走行の deletedThroughAt を見落としているかもしれない）"
+                    }
+                  },
+                  "required": ["config", "classes", "lastRunAt", "nextRunAt", "truncated"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/journal/{id}": {
       "get": {
         "operationId": "getJournalById",

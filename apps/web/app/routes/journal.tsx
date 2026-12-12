@@ -14,7 +14,8 @@ import {
   Spinner,
   useMeasuredHeight,
 } from '@alteroid/ui';
-import { useJournalWindow, summarizeJournalEntry } from '@alteroid/swr';
+import { useJournalRetention, useJournalWindow, summarizeJournalEntry } from '@alteroid/swr';
+import { describeJournalRetentionBand } from '@alteroid/core/journal-retention-format';
 import {
   formatDateTime,
   formatRelative,
@@ -63,6 +64,7 @@ export default function Journal() {
     >
       {/* startMargin にここの実測の高さを渡す: scrollRef を Page のスクロール領域に向けており、直接の親でない祖先までの距離は自分で申告する必要があるため */}
       <div ref={headerRef}>
+        <RetentionBand />
         {/* 絞り込みを画面側で本文を突き合わせて捨てない: 窓に読み込んだぶんの中でしか探せず、CLI やクローンでできることが Web でだけできなくなるため */}
         <div className="mb-3 flex items-center gap-2">
           <div className="relative min-w-0 flex-1">
@@ -104,6 +106,34 @@ export default function Journal() {
         startMargin={headerHeight}
       />
     </Page>
+  );
+}
+
+// 保持期間の帯。取れなかったときは帯で失敗を言う: 何も出さないと「保持期間の設定が無い」と読め、消えた行を「記録が無かった」と読み違える
+function RetentionBand() {
+  const { data, error, isLoading, mutate } = useJournalRetention();
+  if (error !== undefined) {
+    return (
+      <LoadError what="日誌の保持期間" error={error} onRetry={() => mutate()} className="mb-3" />
+    );
+  }
+  if (isLoading || data === undefined) return null;
+  // 200 で形の違う応答（版ずれ・途中のプロキシ）でも画面ごと落とさず、帯で読めなかったと言う
+  if (!Array.isArray(data.classes) || typeof data.config?.days !== 'object') {
+    return (
+      <p role="alert" className="mb-3 text-[11px] text-destructive">
+        日誌の保持期間の応答を読めなかった（形が想定と違う）。
+      </p>
+    );
+  }
+  return (
+    <p
+      role="note"
+      aria-label="日誌の保持期間"
+      className="mb-3 rounded border border-border bg-muted/40 px-3 py-1.5 text-[11px] text-muted-foreground"
+    >
+      {describeJournalRetentionBand(data)}
+    </p>
   );
 }
 

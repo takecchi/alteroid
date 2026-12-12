@@ -237,18 +237,32 @@ describe('journalRetentionTouched と名乗りの文', () => {
 
   it('(c) 返した行のいちばん古い時刻が消した範囲の中なら、next が在っても付く', () => {
     expect(
-      journalRetentionTouched(state, { ...newestPage, oldestReturnedAt: '2026-02-01T00:00:00.000Z' }),
+      journalRetentionTouched(state, {
+        ...newestPage,
+        oldestReturnedAt: '2026-02-01T00:00:00.000Z',
+      }),
     ).toHaveLength(1);
     expect(
-      journalRetentionTouched(state, { ...newestPage, oldestReturnedAt: '2026-02-01T00:00:01.000Z' }),
+      journalRetentionTouched(state, {
+        ...newestPage,
+        oldestReturnedAt: '2026-02-01T00:00:01.000Z',
+      }),
     ).toEqual([]);
   });
 
   it('asc の先頭ページは (c) で付く。asc の続きのページは読み切っても付かない', () => {
-    const first = { order: 'asc' as const, hasMore: true, oldestReturnedAt: '2026-01-05T00:00:00.000Z' };
+    const first = {
+      order: 'asc' as const,
+      hasMore: true,
+      oldestReturnedAt: '2026-01-05T00:00:00.000Z',
+    };
     expect(journalRetentionTouched(state, first)).toHaveLength(1);
     expect(
-      journalRetentionTouched(state, { ...first, hasMore: false, oldestReturnedAt: '2026-03-01T00:00:00.000Z' }),
+      journalRetentionTouched(state, {
+        ...first,
+        hasMore: false,
+        oldestReturnedAt: '2026-03-01T00:00:00.000Z',
+      }),
     ).toEqual([]);
   });
 

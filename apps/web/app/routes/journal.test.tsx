@@ -9,9 +9,29 @@ import { JournalFeedProvider, summarizeJournalEntry } from '@alteroid/swr';
 import type { JournalLive } from '@alteroid/swr';
 import { formatDateTime, JOURNAL_TYPE_LABEL } from '@alteroid/logic';
 import type { JournalEntry } from '@alteroid/logic';
-import { json, Providers, stubFetch, storeTestBaseUrl } from '~/test-support';
+import { json, Providers, stubFetch as baseStubFetch, storeTestBaseUrl } from '~/test-support';
 
 import Journal from './journal';
+
+// 日誌の画面の上の保持期間の帯が `GET /journal/retention` を1本読む。この画面の試験は日誌の一覧だけを見たいので、
+// 帯の読みには決まった応答を返し、「日誌の一覧を呼んだ回数」には数えない（`isJournalList`）。帯そのものは journal.retention-band.test.tsx が測る
+const RETENTION_READOUT = {
+  config: {
+    mode: 'dry',
+    days: { metrics: 30, system_events: 30, tool_use: 90 },
+    at: '05:00',
+    maxRows: 1,
+  },
+  classes: [],
+  lastRunAt: null,
+  nextRunAt: null,
+  truncated: false,
+};
+const isJournalList = (url: string): boolean => new URL(url).pathname === '/journal';
+const stubFetch: typeof baseStubFetch = (route) =>
+  baseStubFetch((url, init) =>
+    new URL(url).pathname === '/journal/retention' ? json(RETENTION_READOUT) : route(url, init),
+  );
 
 // Spinner の消滅を読み込み完了の代理にする: virtua は jsdom で行を描かず、findByText では待てないため
 async function waitForLoaded(): Promise<void> {
@@ -118,7 +138,7 @@ describe('日誌の1行は、日報が書けなかった日を日報と呼ばな
 
   it('印の付いた日は「作れなかった」と理由まで言い、書けた日はこれまでどおり', async () => {
     stubFetch((url) => {
-      if (url.includes('/journal')) {
+      if (isJournalList(url)) {
         return json({ entries: [UNAVAILABLE, WRITTEN], scanned: 2 });
       }
       return undefined;
@@ -136,7 +156,7 @@ describe('日誌の1行は、日報が書けなかった日を日報と呼ばな
 describe('絞り込みチップが日誌の全種別を尽くす', () => {
   it('JOURNAL_ENTRY_TYPES の全種別ぶんのチップが、他のボタンを増やさずに出る', async () => {
     stubFetch((url) => {
-      if (url.includes('/journal')) return json({ entries: [], scanned: 0 });
+      if (isJournalList(url)) return json({ entries: [], scanned: 0 });
       return undefined;
     });
 
@@ -153,7 +173,7 @@ describe('絞り込みチップが日誌の全種別を尽くす', () => {
 describe('recent を履歴に重ねる', () => {
   it('再取得を待たずに recent の中身が出る（画面には出ない。歯は journal-window.test.ts 側）', async () => {
     stubFetch((url) => {
-      if (url.includes('/journal')) return json({ entries: [HISTORY_ONLY], scanned: 1 });
+      if (isJournalList(url)) return json({ entries: [HISTORY_ONLY], scanned: 1 });
       return undefined;
     });
 
@@ -167,7 +187,7 @@ describe('recent を履歴に重ねる', () => {
 
   it('同じ id のエントリが履歴側にも現れても二重に出ない（画面には出ない。歯は journal-window.test.ts 側）', async () => {
     stubFetch((url) => {
-      if (url.includes('/journal')) return json({ entries: [SHARED, HISTORY_ONLY], scanned: 2 });
+      if (isJournalList(url)) return json({ entries: [SHARED, HISTORY_ONLY], scanned: 2 });
       return undefined;
     });
 
@@ -179,7 +199,7 @@ describe('recent を履歴に重ねる', () => {
 
   it('種別フィルタに recent 側も従う（画面には出ないが、絞り込みは実際にサーバへ届く）', async () => {
     const stub = stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       const type = new URL(url).searchParams.get('type');
       if (type === 'exchange') return json({ entries: [SHARED], scanned: 1 });
       return json({ entries: [HISTORY_ONLY, SHARED], scanned: 2 });
@@ -195,7 +215,7 @@ describe('recent を履歴に重ねる', () => {
     await waitFor(() => {
       expect(
         stub.calls.some(
-          (url) => url.includes('/journal') && new URL(url).searchParams.get('type') === 'exchange',
+          (url) => isJournalList(url) && new URL(url).searchParams.get('type') === 'exchange',
         ),
       ).toBe(true);
     });
@@ -206,7 +226,7 @@ describe('recent を履歴に重ねる', () => {
 describe('turn_usage — 種別フィルタと1行の文言', () => {
   it('絞り込みボタンで type=turn_usage が実際にサーバへ届く（1行の文言は queries.test.ts 側）', async () => {
     const stub = stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       const type = new URL(url).searchParams.get('type');
       if (type === 'turn_usage') return json({ entries: [TURN_USAGE], scanned: 1 });
       return json({ entries: [HISTORY_ONLY, TURN_USAGE], scanned: 2 });
@@ -222,8 +242,7 @@ describe('turn_usage — 種別フィルタと1行の文言', () => {
     await waitFor(() => {
       expect(
         stub.calls.some(
-          (url) =>
-            url.includes('/journal') && new URL(url).searchParams.get('type') === 'turn_usage',
+          (url) => isJournalList(url) && new URL(url).searchParams.get('type') === 'turn_usage',
         ),
       ).toBe(true);
     });
@@ -231,7 +250,7 @@ describe('turn_usage — 種別フィルタと1行の文言', () => {
 
   it('画面の説明は新しい文で、旧い文は出ない', async () => {
     stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       return json({ entries: [], scanned: 0 });
     });
     renderJournal({ status: 'live', recent: [] });
@@ -265,7 +284,7 @@ describe('もっと遡る（過去方向のカーソル送り）', () => {
 
   it('afterId/afterAt には next の継続点を渡す。until は付けない', async () => {
     const stub = stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       if (new URL(url).searchParams.has('afterId')) {
         return json({ entries: [], scanned: 0, next: null });
       }
@@ -278,10 +297,10 @@ describe('もっと遡る（過去方向のカーソル送り）', () => {
     fireEvent.click(await screen.findByRole('button', { name: /もっと遡る/ }));
 
     await waitFor(() => {
-      expect(stub.calls.filter((url) => url.includes('/journal'))).toHaveLength(2);
+      expect(stub.calls.filter((url) => isJournalList(url))).toHaveLength(2);
     });
 
-    const secondCall = stub.calls.filter((url) => url.includes('/journal'))[1]!;
+    const secondCall = stub.calls.filter((url) => isJournalList(url))[1]!;
     const params = new URL(secondCall).searchParams;
     expect(params.get('afterId')).toBe(PAGE_NEXT.id);
     expect(params.get('afterAt')).toBe(PAGE_NEXT.at);
@@ -291,7 +310,7 @@ describe('もっと遡る（過去方向のカーソル送り）', () => {
   it('読み足しが失敗しても一覧は残り、「もう一度試す」で撃ち直せる。成功すると帯が消える', async () => {
     let olderCalls = 0;
     const stub = stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       if (new URL(url).searchParams.has('afterId')) {
         olderCalls += 1;
         if (olderCalls === 1) return json({ error: 'boom' }, 500);
@@ -314,13 +333,13 @@ describe('もっと遡る（過去方向のカーソル送り）', () => {
       expect(screen.queryByText(/日誌の続きを読み込めませんでした/)).toBeNull();
     });
     expect(olderCalls).toBe(2);
-    expect(stub.calls.filter((url) => url.includes('/journal'))).toHaveLength(3);
+    expect(stub.calls.filter((url) => isJournalList(url))).toHaveLength(3);
   });
 
   it('初回が失敗し SSE で1件入っても「もう一度試す」が在り、押して成功すると帯が消える', async () => {
     let calls = 0;
     stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       calls += 1;
       if (calls === 1) return json({ error: 'boom' }, 500);
       return json({ entries: [RECENT_EXCHANGE], scanned: 1 });
@@ -341,7 +360,7 @@ describe('もっと遡る（過去方向のカーソル送り）', () => {
     const short = PAGE.slice(0, 99);
     const cursor = { id: 'dropped-row', at: PAGE[99]!.at };
     const stub = stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       const params = new URL(url).searchParams;
       if (params.has('afterId')) return json({ entries: [pastDecision('older', 200)], next: null });
       return json({ entries: short, next: cursor });
@@ -356,7 +375,7 @@ describe('もっと遡る（過去方向のカーソル送り）', () => {
     await waitFor(() => {
       expect(screen.getByText(/これより古い記録は無い/)).toBeTruthy();
     });
-    const second = new URL(stub.calls.filter((url) => url.includes('/journal'))[1]!);
+    const second = new URL(stub.calls.filter((url) => isJournalList(url))[1]!);
     expect(second.searchParams.get('afterId')).toBe('dropped-row');
     expect(second.searchParams.get('afterAt')).toBe(cursor.at);
     expect(second.searchParams.has('until')).toBe(false);
@@ -366,7 +385,7 @@ describe('もっと遡る（過去方向のカーソル送り）', () => {
   it('next が無い応答は、件数が limit ちょうどでも続きがあると推定せず終端として扱う (#5708)', async () => {
     // `next` を返さなかった頃のデーモンの応答を再現する（今のデーモンは常に返す）
     const stub = stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       return json({ entries: PAGE, scanned: PAGE.length });
     });
 
@@ -375,7 +394,7 @@ describe('もっと遡る（過去方向のカーソル送り）', () => {
 
     expect(await screen.findByText(/これより古い記録は無い/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /もっと遡る/ })).toBeNull();
-    expect(stub.calls.filter((url) => url.includes('/journal'))).toHaveLength(1);
+    expect(stub.calls.filter((url) => isJournalList(url))).toHaveLength(1);
   });
 });
 
@@ -398,7 +417,7 @@ describe('日誌の地平（issue #1510 の積み残し）', () => {
   it('窓が地平より前にかかっていたら、「これより古い記録は無い」に続けて注記を出す', async () => {
     const OLDEST_AT = '2026-08-14T00:00:00.000Z';
     const stub = stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       if (new URL(url).searchParams.has('afterId')) {
         return json({ entries: [], next: null, oldestAt: OLDEST_AT, crossesHorizon: true });
       }
@@ -410,7 +429,7 @@ describe('日誌の地平（issue #1510 の積み残し）', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /もっと遡る/ }));
     await waitFor(() => {
-      expect(stub.calls.filter((url) => url.includes('/journal'))).toHaveLength(2);
+      expect(stub.calls.filter((url) => isJournalList(url))).toHaveLength(2);
     });
 
     expect(await screen.findByText(/これより古い記録は無い/)).toBeTruthy();
@@ -422,7 +441,7 @@ describe('日誌の地平（issue #1510 の積み残し）', () => {
 
   it('窓が地平より後ろなら（本当に終端だと言い切れる）、注記は出ない', async () => {
     const stub = stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       if (new URL(url).searchParams.has('afterId')) {
         return json({
           entries: [],
@@ -439,7 +458,7 @@ describe('日誌の地平（issue #1510 の積み残し）', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /もっと遡る/ }));
     await waitFor(() => {
-      expect(stub.calls.filter((url) => url.includes('/journal'))).toHaveLength(2);
+      expect(stub.calls.filter((url) => isJournalList(url))).toHaveLength(2);
     });
 
     expect(await screen.findByText(/これより古い記録は無い/)).toBeTruthy();
@@ -450,7 +469,7 @@ describe('日誌の地平（issue #1510 の積み残し）', () => {
     const OLDEST_AT = '2026-08-14T00:00:00.000Z';
     const SHORT_PAGE = PAGE.slice(0, 3);
     const stub = stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       if (new URL(url).searchParams.get('horizon') !== 'true') {
         return json({ entries: SHORT_PAGE });
       }
@@ -468,7 +487,7 @@ describe('日誌の地平（issue #1510 の積み残し）', () => {
     expect(screen.queryByText(/記憶ストア/)).toBeNull();
     expect(screen.getByText(/区別できない/)).toBeTruthy();
 
-    const firstCall = stub.calls.filter((url) => url.includes('/journal'))[0]!;
+    const firstCall = stub.calls.filter((url) => isJournalList(url))[0]!;
     expect(new URL(firstCall).searchParams.get('horizon')).toBe('true');
     expect(new URL(firstCall).searchParams.has('until')).toBe(false);
     expect(new URL(firstCall).searchParams.has('since')).toBe(false);
@@ -478,13 +497,13 @@ describe('日誌の地平（issue #1510 の積み残し）', () => {
 describe('日誌画面の検索欄（issue #250）', () => {
   function searchTerms(calls: readonly string[]): (string | null)[] {
     return calls
-      .filter((url) => url.includes('/journal'))
+      .filter((url) => isJournalList(url))
       .map((url) => new URL(url).searchParams.get('q'));
   }
 
   it('入力した語が GET /journal?q= としてサーバへ届く', async () => {
     const stub = stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       return json({ entries: [HISTORY_ONLY], scanned: 1 });
     });
 
@@ -504,7 +523,7 @@ describe('日誌画面の検索欄（issue #250）', () => {
 
   it('途中の打鍵ではサーバを撃たず、止まった後の語だけを撃つ', async () => {
     const stub = stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       return json({ entries: [HISTORY_ONLY], scanned: 1 });
     });
 
@@ -527,7 +546,7 @@ describe('日誌画面の検索欄（issue #250）', () => {
   // 時計を止めて待ちの長さそのものを測る: fireEvent.change の3連打は同じ同期のかたまりの中で起き、待ちが0でもタイマは発火せず、連打だけでは待つことを測れないため
   it('待ちの手前では撃たず、待ちを越えて初めて撃つ（時計を止めて測る）', async () => {
     const stub = stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       return json({ entries: [HISTORY_ONLY], scanned: 1 });
     });
 
@@ -557,7 +576,7 @@ describe('日誌画面の検索欄（issue #250）', () => {
 
   it('検索語が URL のクエリに載る', async () => {
     stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       return json({ entries: [HISTORY_ONLY], scanned: 1 });
     });
 
@@ -575,7 +594,7 @@ describe('日誌画面の検索欄（issue #250）', () => {
 
   it('URL に q が載った状態で開くと、その語で最初から探しに行く', async () => {
     const stub = stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       return json({ entries: [HISTORY_ONLY], scanned: 1 });
     });
 
@@ -591,7 +610,7 @@ describe('日誌画面の検索欄（issue #250）', () => {
 
     async function openWith(initial: string) {
       stubFetch((url) => {
-        if (!url.includes('/journal')) return undefined;
+        if (!isJournalList(url)) return undefined;
         return json({ entries: [HISTORY_ONLY], scanned: 1 });
       });
       const rendered = renderJournal({ status: 'live', recent: [] }, [initial]);
@@ -674,7 +693,7 @@ describe('日誌画面の検索欄（issue #250）', () => {
 
   it('当たらなかったら、その語では無いと言う（記録が無いとは言わない）', async () => {
     stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       return json({ entries: [], scanned: 0 });
     });
 
@@ -689,7 +708,7 @@ describe('日誌画面の検索欄（issue #250）', () => {
 
   it('種別チップで絞ったら、その種別では無いと言う（記録が無いとは言わない）', async () => {
     stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       return json({ entries: [], scanned: 0 });
     });
 
@@ -704,7 +723,7 @@ describe('日誌画面の検索欄（issue #250）', () => {
 
   it('種別チップと検索語の両方で絞ったら、両方を名指しする', async () => {
     stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       return json({ entries: [], scanned: 0 });
     });
 
@@ -723,7 +742,7 @@ describe('日誌画面の検索欄（issue #250）', () => {
 
   it('検索語が、新着が届いた後も URL に保たれる（絞りの当否は filterRecent 側で測る）', async () => {
     stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       return json({ entries: [], scanned: 0 });
     });
 
@@ -737,7 +756,7 @@ describe('日誌画面の検索欄（issue #250）', () => {
 
   it('探す対象に入っていない欄の断りは、語で探しているときだけ出る', async () => {
     stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       return json({ entries: [], scanned: 0 });
     });
 
@@ -766,7 +785,7 @@ describe('日誌画面の検索欄（issue #250）', () => {
     }));
 
     const stub = stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       if (new URL(url).searchParams.has('afterId')) {
         return json({ entries: [], scanned: 0, next: null });
       }
@@ -783,10 +802,10 @@ describe('日誌画面の検索欄（issue #250）', () => {
     fireEvent.click(await screen.findByRole('button', { name: /もっと遡る/ }));
 
     await waitFor(() => {
-      expect(stub.calls.filter((url) => url.includes('/journal'))).toHaveLength(2);
+      expect(stub.calls.filter((url) => isJournalList(url))).toHaveLength(2);
     });
 
-    const second = new URL(stub.calls.filter((url) => url.includes('/journal'))[1]!);
+    const second = new URL(stub.calls.filter((url) => isJournalList(url))[1]!);
     expect(second.searchParams.get('afterId')).toBe(page.at(-1)!.id);
     expect(second.searchParams.get('afterAt')).toBe(page.at(-1)!.at);
     expect(second.searchParams.get('q')).toBe('トマト');
@@ -794,7 +813,7 @@ describe('日誌画面の検索欄（issue #250）', () => {
 
   it('検索していないときは、対象外の欄の断り書きを出さない', async () => {
     stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       return json({ entries: [HISTORY_ONLY], scanned: 1 });
     });
 
@@ -806,7 +825,7 @@ describe('日誌画面の検索欄（issue #250）', () => {
 
   it('検索しているときは、対象外の欄の断り書きを出す', async () => {
     stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       return json({ entries: [HISTORY_ONLY], scanned: 1 });
     });
 
@@ -825,7 +844,7 @@ describe('日誌画面の検索欄（issue #250）', () => {
 describe('種別チップの選択が URL に載る（issue #2029）', () => {
   it('チップを押すと URL の types に種別が載る', async () => {
     stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       return json({ entries: [], scanned: 0 });
     });
 
@@ -853,7 +872,7 @@ describe('種別チップの選択が URL に載る（issue #2029）', () => {
 
   it('URL の types から初期状態が復元される（チップが押された状態で開く）', async () => {
     const stub = stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       return json({ entries: [], scanned: 0 });
     });
 
@@ -868,7 +887,7 @@ describe('種別チップの選択が URL に載る（issue #2029）', () => {
 
     await waitFor(() => {
       const types = stub.calls
-        .filter((url) => url.includes('/journal'))
+        .filter((url) => isJournalList(url))
         .map((url) => new URL(url).searchParams.get('type'));
       expect(types).toContain('exchange,decision');
     });
@@ -876,7 +895,7 @@ describe('種別チップの選択が URL に載る（issue #2029）', () => {
 
   it('URL に知らない種別が書かれていても落ちず、無視する', async () => {
     stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       return json({ entries: [], scanned: 0 });
     });
 
@@ -889,7 +908,7 @@ describe('種別チップの選択が URL に載る（issue #2029）', () => {
 
   it('チップの切り替えは履歴を汚さない（replace: true。検索語と同じ判断）', async () => {
     stubFetch((url) => {
-      if (!url.includes('/journal')) return undefined;
+      if (!isJournalList(url)) return undefined;
       return json({ entries: [], scanned: 0 });
     });
 

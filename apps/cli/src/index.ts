@@ -504,6 +504,21 @@ program
   });
 
 program
+  .command('journal')
+  .description(
+    '日誌を見る道具（いまは保持期間の `journal retention` だけ。日誌そのものは diagnostics export）',
+  )
+  .command('retention')
+  .addHelpText('after', HELP_EXAMPLES.journalRetention)
+  .description(
+    '日誌の保持期間の設定と、最後の走行の結果を見る（読むだけ。値は環境変数 ALTEROID_JOURNAL_RETENTION* で変える）',
+  )
+  .option('--json', '整形せず、デーモンの応答を JSON で出す')
+  .action(async (options: { json?: boolean }) => {
+    await (await import('./journal-retention.js')).journalRetentionCommand(options);
+  });
+
+program
   .command('dropped')
   .description('握り潰しの跡（記録・読み出しの失敗の跡。本文は含まない）を見る')
   .action(async () => {

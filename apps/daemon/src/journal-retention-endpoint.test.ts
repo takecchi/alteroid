@@ -66,7 +66,11 @@ describe('GET /journal/retention', () => {
     const body = await get(config());
     expect(body.config).toMatchObject({ mode: 'dry', at: '05:00' });
     expect(body.config.days).toEqual({ metrics: 30, system_events: 30, tool_use: 90 });
-    expect(body.classes.map((item) => item.class)).toEqual(['metrics', 'system_events', 'tool_use']);
+    expect(body.classes.map((item) => item.class)).toEqual([
+      'metrics',
+      'system_events',
+      'tool_use',
+    ]);
     expect(body.classes.every((item) => item.lastRun === null)).toBe(true);
     expect(body.classes.every((item) => item.deletedThroughAt === null)).toBe(true);
     expect(body.lastRunAt).toBeNull();

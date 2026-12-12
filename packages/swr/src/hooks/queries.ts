@@ -74,6 +74,7 @@ export const KEY = {
   health: { type: 'health' } as const,
   status: { type: 'status' } as const,
   attachmentLimits: { type: 'attachmentLimits' } as const,
+  journalRetention: { type: 'journalRetention' } as const,
   attachments: (query: AttachmentsQuery, limit: number, pages: number) =>
     ({
       type: 'attachments',
@@ -177,6 +178,16 @@ export function useAttachmentLimits() {
     revalidateOnFocus: false,
     revalidateOnReconnect: false,
     revalidateIfStale: false,
+    shouldRetryOnError: false,
+  });
+}
+
+// 日誌の保持期間の設定と最後の走行の結果（日誌の画面の帯）。1日1回しか動かないので、画面を開いたときに1度読めばよい
+export function useJournalRetention() {
+  const api = useApi();
+  return useSWR(KEY.journalRetention, () => api.api.GET('/journal/retention').then(unwrap), {
+    revalidateOnFocus: false,
+    revalidateOnReconnect: false,
     shouldRetryOnError: false,
   });
 }

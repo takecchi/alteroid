@@ -18,6 +18,10 @@ export const HELP_EXAMPLES = {
     'alteroid usage --layer clone --site session         # クローンの会話の分だけ',
     'alteroid usage --json                               # 整形せず JSON で（機械が読む）',
   ),
+  journalRetention: examples(
+    'alteroid journal retention          # 保持期間の設定と、区分ごとの最後の走行の結果',
+    'alteroid journal retention --json   # 整形せず JSON で（機械が読む）',
+  ),
   diagnosticsExport: examples(
     'alteroid diagnostics export > diag.jsonl                        # 直近 1 日の診断行',
     'alteroid diagnostics export --since 2026-11-01T00:00:00Z --until 2026-11-03T00:00:00Z',
