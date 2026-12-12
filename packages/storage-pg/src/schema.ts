@@ -108,6 +108,7 @@ export const schedulePhases = pgTable('schedule_phases', {
 // 順序と状態を持つ待ち行列（#5469 P2）。並びは行の欄（`task` jsonb）ではなく専用の列 `rank`（fractional rank）に持つ。
 // `rank` を jsonb の中に入れない: 並びは他の行との関係で決まる値で、`taskSchema` の「行そのもの」に混ぜると、
 // 行を読み書きする経路すべてが rank の整合を意識することになる。索引は張らない（開いている行が一覧の全件で、メモリ上で並べる）。
+// 閉じた行は読みの条件で外すだけで、DB の側は表を頭から読む。開いている行の部分索引は #6971 で扱う。
 export const tasks = pgTable('tasks', {
   id: text('id').primaryKey(),
   rank: doublePrecision('rank').notNull(),
