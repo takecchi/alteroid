@@ -16,6 +16,7 @@ import {
   verifyJournalStoreConversationIdContract,
   verifyJournalStoreDeletedConversationContract,
   verifyJournalStoreToolUseCountContract,
+  verifyJournalStoreRetentionContract,
   verifyJournalStoreConversationIdsAfterContract,
   verifyJournalStoreConversationPrefixContract,
   verifyJournalStoreWithdrawnContract,
@@ -36,7 +37,7 @@ import {
   type ManagerSummary,
 } from '@alteroid/core';
 import { eq, sql } from 'drizzle-orm';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Db } from './db.js';
 import { createPgStoresFromDb, migrate, seedPgWorkspace, type PgStores } from './index.js';
@@ -389,6 +390,111 @@ describe('PgJournalStore', () => {
       const counted = await stores.journal.countToolUsesByActor?.({ since: at, until: at });
 
       expect(counted).toEqual([{ actor: 'clone', count: 2 }]);
+    });
+  });
+
+  describe('保持期間の契約', () => {
+    it('区分の行だけが古い順に消え、before・throughAt・limit の境界と、守る行・件数のまとめ・地平が3実装と同じになる', async () => {
+      // Date だけを差し替えて at を決める（接続の待ちには触れない）
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        await verifyJournalStoreRetentionContract(stores.journal, {
+          setNow: (iso) => vi.setSystemTime(new Date(iso)),
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // 生 SQL で insert する: `at` を過去にし、`entry` に `type` / `at` を持たない行（PR #1471 以降の形）を、列だけから区分が決まることの確かめに使う
+    const insert = (id: string, at: string, type: string, entry: Record<string, unknown>) =>
+      db.execute(
+        sql`insert into journal (id, at, type, entry)
+            values (${id}, ${at}, ${type}, ${JSON.stringify(entry)}::jsonb)`,
+      );
+
+    it('entry に type / at を持たない行も、列で区分が決まり、消える', async () => {
+      await insert('tu-old', '2020-01-01T00:00:00.000Z', 'tool_use', { actor: 'clone', tool: 'Bash' });
+      await insert('tu-kept', '2020-01-01T00:00:00.000Z', 'tool_use', {
+        actor: 'clone',
+        tool: 'Bash',
+        answeredApprovalId: 'ap',
+      });
+      await insert('ev-old', '2020-01-01T00:00:00.000Z', 'external_event', {
+        source: 'heap-high',
+        summary: 's',
+      });
+      await insert('ev-ext', '2020-01-01T00:00:00.000Z', 'external_event', {
+        source: 'webhook',
+        summary: 's',
+      });
+
+      const before = new Date('2021-01-01T00:00:00.000Z');
+      const tool = await stores.journal.pruneRetentionBatch('tool_use', before, before.toISOString(), 10);
+      const system = await stores.journal.pruneRetentionBatch(
+        'system_events',
+        before,
+        before.toISOString(),
+        10,
+      );
+
+      expect(tool.deleted).toBe(1);
+      expect(system.deleted).toBe(1);
+      const left = await db.select({ id: journalTable.id }).from(journalTable);
+      expect(left.map((row) => row.id).sort()).toEqual(['ev-ext', 'tu-kept']);
+    });
+
+    it('tool_use の件数のまとめは UTC の日で切る（日本時間の同じ日でも UTC では別の日）', async () => {
+      // 2020-01-01T23:30Z は JST では 2020-01-02 08:30。UTC の日で数える
+      await insert('a', '2020-01-01T23:30:00.000Z', 'tool_use', { actor: 'clone', tool: 'Bash' });
+      await insert('b', '2020-01-02T00:30:00.000Z', 'tool_use', { actor: 'clone', tool: 'Bash' });
+
+      const counts = await stores.journal.toolUseCounts(
+        null,
+        '2020-01-03T00:00:00.000Z',
+        new Date('2021-01-01T00:00:00.000Z'),
+      );
+
+      expect(counts.map((row) => `${row.day}=${row.count}`).sort()).toEqual([
+        '2020-01-01=1',
+        '2020-01-02=1',
+      ]);
+    });
+
+    it('消した行は、返答の覚え（humanReplies）にも墓標の隠し集合にも影響しない', async () => {
+      await stores.journal.append({
+        type: 'exchange',
+        with: 'human',
+        role: 'outbound',
+        text: 'r',
+        conversationId: 'conv-retention',
+      });
+      await stores.journal.append({
+        type: 'conversation_deleted',
+        deletedConversationId: 'conv-other',
+        deletedBy: 'operator',
+        hiddenCount: 0,
+      });
+      await insert('tu-old', '2020-01-01T00:00:00.000Z', 'tool_use', { actor: 'clone', tool: 'Bash' });
+      const repliesBefore = await stores.journal.humanReplies?.();
+
+      const far = new Date('2100-01-01T00:00:00.000Z');
+      for (const cls of ['metrics', 'system_events', 'tool_use'] as const) {
+        await stores.journal.pruneRetentionBatch(cls, far, far.toISOString(), 100);
+      }
+
+      expect(await stores.journal.humanReplies?.()).toEqual(repliesBefore);
+      expect(await stores.journal.list({ types: ['conversation_deleted'] })).toHaveLength(1);
+      expect(await stores.journal.list({ types: ['exchange'] })).toHaveLength(1);
+    });
+
+    it('件数は上限 + 1 行までしか読まない（上限で capped になる）', async () => {
+      for (let i = 0; i < 5; i += 1) {
+        await insert(`m${i}`, `2020-01-0${i + 1}T00:00:00.000Z`, 'turn_timing', {});
+      }
+      const stats = await stores.journal.retentionStats('metrics', new Date('2021-01-01T00:00:00.000Z'), 2);
+      expect(stats.target).toEqual({ count: 2, capped: true });
+      expect(stats.oldestAt).toBe('2020-01-01T00:00:00.000Z');
     });
   });
 

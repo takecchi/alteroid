@@ -46,6 +46,7 @@ import {
   verifyJournalStoreConversationIdContract,
   verifyJournalStoreDeletedConversationContract,
   verifyJournalStoreToolUseCountContract,
+  verifyJournalStoreRetentionContract,
   verifyJournalStoreConversationIdsAfterContract,
   verifyJournalStoreConversationPrefixContract,
   verifyJournalStoreWithdrawnContract,
@@ -685,6 +686,74 @@ describe('FsJournalStore', () => {
   describe('tool_use の件数の契約', () => {
     it('窓の内の tool_use だけが actor ごとに数えられ、両端を含み、他の種別と墓標が名指しした行は数えない', async () => {
       await verifyJournalStoreToolUseCountContract(stores.journal);
+    });
+  });
+
+  describe('保持期間の契約', () => {
+    it('区分の行だけが古い順に消え、before・throughAt・limit の境界と、守る行・件数のまとめ・地平が3実装と同じになる', async () => {
+      // 時計を差し替えて at を決める（Date だけ。fs の書き込みは timers に頼らない）
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        await verifyJournalStoreRetentionContract(stores.journal, {
+          setNow: (iso) => vi.setSystemTime(new Date(iso)),
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    const retentionLine = (id: string, at: string, tool: string) =>
+      JSON.stringify({ type: 'tool_use', id, at, actor: 'clone', tool, input: {} });
+
+    it('読めない行は1バイトも変えずに残し、空になった日のファイルは消し、消さない日のファイルは触らない', async () => {
+      const journalDir = join(root, 'journal');
+      await mkdir(journalDir, { recursive: true });
+      const day1 = join(journalDir, '2020-01-01.jsonl');
+      const day2 = join(journalDir, '2020-01-02.jsonl');
+      const day3 = join(journalDir, '2020-01-03.jsonl');
+      const broken = 'これは JSON ではない';
+      await writeFile(
+        day1,
+        `${retentionLine('a', '2020-01-01T00:00:00.000Z', 'Bash')}\n${broken}\n`,
+        'utf8',
+      );
+      await writeFile(day2, `${retentionLine('b', '2020-01-02T00:00:00.000Z', 'Bash')}\n`, 'utf8');
+      const keep = `${retentionLine('c', '2020-01-03T00:00:00.000Z', 'Bash')}\n`;
+      await writeFile(day3, keep, 'utf8');
+
+      const result = await stores.journal.pruneRetentionBatch(
+        'tool_use',
+        new Date('2020-01-03T00:00:00.000Z'),
+        '2020-01-03T00:00:00.000Z',
+        100,
+      );
+
+      expect(result).toEqual({ deleted: 2, newestDeletedAt: '2020-01-02T00:00:00.000Z' });
+      expect(await readFile(day1, 'utf8')).toBe(`${broken}\n`);
+      await expect(stat(day2)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await readFile(day3, 'utf8')).toBe(keep);
+      expect((await readdir(journalDir)).filter((name) => name.includes('.tmp.'))).toEqual([]);
+    });
+
+    it('消している最中の追記は失われない（追記と同じ直列化の中で書き直す）', async () => {
+      const journalDir = join(root, 'journal');
+      await mkdir(journalDir, { recursive: true });
+      const day = new Date().toISOString().slice(0, 10);
+      await writeFile(
+        join(journalDir, `${day}.jsonl`),
+        `${retentionLine('old', `${day}T00:00:00.000Z`, 'Bash')}\n`,
+        'utf8',
+      );
+      const before = new Date(Date.now() + 60_000);
+      const [, , pruned] = await Promise.all([
+        stores.journal.append({ type: 'decision', decision: '追記1', grounds: 'g' }),
+        stores.journal.append({ type: 'decision', decision: '追記2', grounds: 'g' }),
+        stores.journal.pruneRetentionBatch('tool_use', before, before.toISOString(), 100),
+        stores.journal.append({ type: 'decision', decision: '追記3', grounds: 'g' }),
+      ]);
+      expect(pruned.deleted).toBe(1);
+      const decisions = await stores.journal.list({ types: ['decision'] });
+      expect(decisions).toHaveLength(3);
     });
   });
 

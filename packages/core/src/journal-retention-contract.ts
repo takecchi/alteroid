@@ -34,13 +34,26 @@ export async function verifyJournalStoreRetentionContract(
   options: { setNow: (iso: string) => void },
 ): Promise<void> {
   const seeded: Seeded[] = [];
-  const put = async (name: string, at: string, input: JournalEntryInput): Promise<Seeded> => {
-    options.setNow(at);
-    const entry = await journal.append(input);
-    if (entry.at !== at) fail('前提', `${name} の at を ${at} にできなかった（実際は ${entry.at}）`);
-    const row = { name, id: entry.id, at };
+  const pending: { row: Seeded; input: JournalEntryInput }[] = [];
+  // 行は先に登録し、まとめて時刻の順（同着は登録の順）に積む: インメモリ・fs の地平（`oldestAt`）は「積んだ順の先頭」で引くので、実運用と同じく積む順を時刻の順にそろえる
+  const put = (name: string, at: string, input: JournalEntryInput): Seeded => {
+    const row: Seeded = { name, id: '', at };
     seeded.push(row);
+    pending.push({ row, input });
     return row;
+  };
+  const flush = async (): Promise<void> => {
+    const ordered = pending
+      .map((item, index) => ({ item, index }))
+      .sort((a, b) => Date.parse(a.item.row.at) - Date.parse(b.item.row.at) || a.index - b.index);
+    for (const { item } of ordered) {
+      options.setNow(item.row.at);
+      const entry = await journal.append(item.input);
+      if (entry.at !== item.row.at) {
+        fail('前提', `${item.row.name} の at を ${item.row.at} にできなかった（実際は ${entry.at}）`);
+      }
+      item.row.id = entry.id;
+    }
   };
   const toolUse = (name: string, at: string, actor: string, tool: string) =>
     put(name, at, { type: 'tool_use', actor, tool, input: { n: name } });
@@ -57,18 +70,17 @@ export async function verifyJournalStoreRetentionContract(
   const selfEvent = (name: string, at: string, source: string) =>
     put(name, at, { type: 'external_event', source, summary: name });
 
-  // 追記の順を時刻の順にしない（T5 を T4 より先に積む）: 「古い順」が書いた順（`seq`）ではなく `at` の順であることを測るため
-  const t0 = await toolUse('t0', '2025-12-30T00:00:00.000Z', 'clone', 'Bash');
-  const t1 = await toolUse('t1', '2026-01-01T23:59:59.999Z', 'clone', 'Bash');
-  const t2 = await toolUse('t2', '2026-01-02T00:00:00.000Z', 'clone', 'Bash');
+  const t0 = toolUse('t0', '2025-12-30T00:00:00.000Z', 'clone', 'Bash');
+  const t1 = toolUse('t1', '2026-01-01T23:59:59.999Z', 'clone', 'Bash');
+  const t2 = toolUse('t2', '2026-01-02T00:00:00.000Z', 'clone', 'Bash');
   // t2 と同じ時刻（同着）。書いた順は t2 → t3
-  const t3 = await toolUse('t3', '2026-01-02T00:00:00.000Z', 'worker', 'Read');
-  const t5 = await toolUse('t5', '2026-01-03T00:00:00.000Z', 'clone', 'Read');
-  const t4 = await toolUse('t4', '2026-01-02T12:00:00.000Z', 'clone', 'Bash');
-  const t6 = await toolUse('t6', '2026-01-05T00:00:00.000Z', 'clone', 'Bash');
+  const t3 = toolUse('t3', '2026-01-02T00:00:00.000Z', 'worker', 'Read');
+  const t4 = toolUse('t4', '2026-01-02T12:00:00.000Z', 'clone', 'Bash');
+  const t5 = toolUse('t5', '2026-01-03T00:00:00.000Z', 'clone', 'Read');
+  const t6 = toolUse('t6', '2026-01-05T00:00:00.000Z', 'clone', 'Bash');
 
-  const m1 = await timing('m1', '2026-01-02T01:00:00.000Z');
-  const m2 = await put('m2', '2026-01-03T01:00:00.000Z', {
+  const m1 = timing('m1', '2026-01-02T01:00:00.000Z');
+  const m2 = put('m2', '2026-01-03T01:00:00.000Z', {
     type: 'http_timing',
     windowStartedAt: '2026-01-03T00:50:00.000Z',
     windowMs: 600_000,
@@ -76,78 +88,78 @@ export async function verifyJournalStoreRetentionContract(
     routes: [],
     slowest: [],
   });
-  const m3 = await timing('m3', '2026-01-04T01:00:00.000Z');
-  const m4 = await timing('m4', '2026-01-06T01:00:00.000Z');
+  const m3 = timing('m3', '2026-01-04T01:00:00.000Z');
+  const m4 = timing('m4', '2026-01-06T01:00:00.000Z');
 
-  const s1 = await selfEvent('s1', '2026-01-02T02:00:00.000Z', 'runner');
-  const s2 = await selfEvent('s2', '2026-01-03T02:00:00.000Z', 'loop-stall');
-  const s3 = await selfEvent('s3', '2026-01-04T02:00:00.000Z', 'runner');
+  const s1 = selfEvent('s1', '2026-01-02T02:00:00.000Z', 'runner');
+  const s2 = selfEvent('s2', '2026-01-03T02:00:00.000Z', 'loop-stall');
+  const s3 = selfEvent('s3', '2026-01-04T02:00:00.000Z', 'runner');
 
   // 守る行。どの区分の掃除でも1行も消えない。時刻は区分の行と混ぜる（掃除の範囲の中にも外にも置く）
   const protectedRows: Seeded[] = [];
-  const guard = async (name: string, at: string, input: JournalEntryInput): Promise<void> => {
-    protectedRows.push(await put(name, at, input));
+  const guard = (name: string, at: string, input: JournalEntryInput): void => {
+    protectedRows.push(put(name, at, input));
   };
-  await guard('p-human-in', '2025-12-31T00:00:00.000Z', {
+  guard('p-human-in', '2025-12-31T00:00:00.000Z', {
     type: 'exchange',
     with: 'human',
     role: 'inbound',
     text: 'h',
     conversationId: 'retention-contract-conv',
   });
-  await guard('p-human-out', '2026-01-02T03:00:00.000Z', {
+  guard('p-human-out', '2026-01-02T03:00:00.000Z', {
     type: 'exchange',
     with: 'human',
     role: 'outbound',
     text: 'h',
     conversationId: 'retention-contract-conv',
   });
-  await guard('p-manager', '2026-01-02T03:00:00.000Z', {
+  guard('p-manager', '2026-01-02T03:00:00.000Z', {
     type: 'exchange',
     with: 'manager',
     role: 'outbound',
     text: 'm',
   });
-  await guard('p-self', '2026-01-03T03:00:00.000Z', {
+  guard('p-self', '2026-01-03T03:00:00.000Z', {
     type: 'exchange',
     with: 'self',
     role: 'outbound',
     text: 's',
   });
-  await guard('p-decision', '2026-01-02T03:00:00.000Z', {
+  guard('p-decision', '2026-01-02T03:00:00.000Z', {
     type: 'decision',
     decision: 'd',
     grounds: 'g',
   });
-  await guard('p-escalation', '2026-01-03T03:00:00.000Z', {
+  guard('p-escalation', '2026-01-03T03:00:00.000Z', {
     type: 'escalation',
     question: 'q',
     approvalId: 'retention-contract-approval',
   });
-  await guard('p-memory', '2026-01-02T03:00:00.000Z', {
+  guard('p-memory', '2026-01-02T03:00:00.000Z', {
     type: 'memory_update',
     slug: 'retention-contract',
     cause: 'clone',
     summary: 's',
   });
-  await guard('p-daily-report', '2026-01-03T03:00:00.000Z', {
+  guard('p-daily-report', '2026-01-03T03:00:00.000Z', {
     type: 'daily_report',
     date: '2026-01-02',
     body: 'b',
   });
-  await guard('p-conversation-deleted', '2026-01-02T03:00:00.000Z', {
+  guard('p-conversation-deleted', '2026-01-02T03:00:00.000Z', {
     type: 'conversation_deleted',
     deletedConversationId: 'retention-contract-no-such-conversation',
     deletedBy: 'operator',
     hiddenCount: 0,
   });
-  await guard('p-token-rotation', '2026-01-02T03:00:00.000Z', {
+  guard('p-token-rotation', '2026-01-02T03:00:00.000Z', {
     type: 'token_rotation',
     event: 'rotated',
     text: 't',
   });
   // 承認に結び付く tool_use: 区分の tool_use と同じ actor・tool・時刻帯に置く（件数にも入れない）
-  await guard('p-tool-use-approved', '2026-01-02T04:00:00.000Z', {
+  guard('p-tool-use-approved', '2026-01-02T04:00:00.000Z', {
     type: 'tool_use',
     actor: 'clone',
     tool: 'Bash',
@@ -155,23 +167,25 @@ export async function verifyJournalStoreRetentionContract(
     answeredApprovalId: 'retention-contract-approval',
   });
   // 外部連携の合図（source が自己診断の名前でも、鍵が配達した印 `via` を持てば連携の合図）
-  await guard('p-external', '2026-01-02T04:00:00.000Z', {
+  guard('p-external', '2026-01-02T04:00:00.000Z', {
     type: 'external_event',
     source: 'github',
     summary: 'e',
   });
-  await guard('p-external-runner-via', '2026-01-02T04:00:00.000Z', {
+  guard('p-external-runner-via', '2026-01-02T04:00:00.000Z', {
     type: 'external_event',
     source: 'runner',
     summary: 'spoof',
     via: { keyId: 'retention-contract-key', name: 'k' },
   });
-  await guard('p-journal-retention', '2026-01-03T04:00:00.000Z', {
+  guard('p-journal-retention', '2026-01-03T04:00:00.000Z', {
     type: 'journal_retention',
     mode: 'dry',
     phase: 'done',
     classes: [],
   });
+
+  await flush();
 
   const ids = (rows: readonly Seeded[]): string => [...rows.map((row) => row.id)].sort().join(',');
   const names = (rows: readonly Seeded[]): string => rows.map((row) => row.name).join(',');
@@ -183,7 +197,7 @@ export async function verifyJournalStoreRetentionContract(
       .map((x) => x.row);
 
   const classRows: Record<JournalRetentionClass, Seeded[]> = {
-    tool_use: [t0, t1, t2, t3, t5, t4, t6],
+    tool_use: [t0, t1, t2, t3, t4, t5, t6],
     metrics: [m1, m2, m3, m4],
     system_events: [s1, s2, s3],
   };
