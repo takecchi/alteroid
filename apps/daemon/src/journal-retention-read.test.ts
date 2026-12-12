@@ -130,11 +130,12 @@ describe('GET /journal の retention（保持期間で消した範囲）', () =>
 
     it('asc の先頭ページ（返した行が消した範囲の中）には付き、続きのページには付かない', async () => {
       await seedTwoRows();
-      const first = await getJournal('?type=decision,journal_retention&order=asc&limit=1');
+      // 区分（tool_use）の種別と重ならない types では付かないので、tool_use を並べる（0件でも types は重なる）
+      const first = await getJournal('?type=decision,tool_use&order=asc&limit=1');
       expect(first).toHaveProperty('retention');
       const next = first['next'] as { id: string; at: string };
       const second = await getJournal(
-        `?type=decision,journal_retention&order=asc&limit=1&afterId=${next.id}&afterAt=${next.at}`,
+        `?type=decision,tool_use&order=asc&limit=1&afterId=${next.id}&afterAt=${next.at}`,
       );
       expect(second).not.toHaveProperty('retention');
     });

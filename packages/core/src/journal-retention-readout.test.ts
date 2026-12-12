@@ -1,10 +1,23 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 
 import {
   buildJournalRetentionReadout,
   nextJournalRetentionRunAt,
 } from './journal-retention-readout.js';
 import { buildJournalRetentionState } from './journal-retention-state.js';
+
+// 時間帯をテストの側で Asia/Tokyo に固定する: 器の時間帯に任せると CI（UTC）と手元（JST）で期待値が食い違うため
+// vi.hoisted にする: import が先に評価されると、後からの代入は効かないため
+const tzBeforeThisFile = vi.hoisted(() => {
+  const before = process.env.TZ;
+  process.env.TZ = 'Asia/Tokyo';
+  return before;
+});
+
+afterAll(() => {
+  if (tzBeforeThisFile === undefined) delete process.env.TZ;
+  else process.env.TZ = tzBeforeThisFile;
+});
 
 // ローカル時刻で作る（実装がローカル日付で「今日走ったか」を決めるため。TZ に依らず同じ形になる）
 const local = (hour: number, minute = 0, dayOffset = 0) =>

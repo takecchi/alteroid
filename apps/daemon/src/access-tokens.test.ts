@@ -477,6 +477,7 @@ describe('read のトークンの許可表（既定拒否）', () => {
       'GET /memory',
       'GET /memory/:slug',
       'GET /journal',
+      'GET /journal/retention',
       'GET /usage',
       'GET /self/prompt',
     ]);

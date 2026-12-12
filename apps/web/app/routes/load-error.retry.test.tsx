@@ -29,6 +29,19 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
 });
 
+const RETENTION_BAND_OK = {
+  config: {
+    mode: 'dry',
+    days: { metrics: 30, system_events: 30, tool_use: 90 },
+    at: '05:00',
+    maxRows: 1,
+  },
+  classes: [],
+  lastRunAt: null,
+  nextRunAt: null,
+  truncated: false,
+};
+
 type Mode = 'ok' | 'server' | 'network';
 
 interface Case {
@@ -95,6 +108,8 @@ function stub(ok: Case['ok'], mode: () => Mode): void {
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     const pathname = new URL(url).pathname;
+    // 日誌の帯（保持期間）は常に成功させる: この試験は本体の失敗の主文だけを見る（帯の失敗は journal.retention-band.test.tsx）
+    if (pathname === '/journal/retention') return json(RETENTION_BAND_OK);
     if (!(pathname in ok)) return Promise.reject(new TypeError(`Failed to fetch: ${url}`));
     const current = mode();
     if (current === 'network') return Promise.reject(new TypeError('Failed to fetch'));

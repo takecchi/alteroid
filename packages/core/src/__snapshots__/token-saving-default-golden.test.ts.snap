@@ -95,7 +95,9 @@ exports[`既定（S1 無効）の道具の応答の全文（output-pin の無い
 
 直近のターンの時間: まだ記録が無い（turn_timing は、この版でターンが1回終わると書かれる）。
 
-HTTP API の時間: まだ記録が無い（http_timing は、この版で要求を受けると 10 分ごとに書かれる）。"
+HTTP API の時間: まだ記録が無い（http_timing は、この版で要求を受けると 10 分ごとに書かれる）。
+
+日誌の保持期間: 走行の記録がまだ無い（初回の時刻の前か、off）。設定は GET /journal/retention（alteroid journal retention）で読める。"
 `;
 
 exports[`既定（S1 無効）の道具の応答の全文（output-pin の無い道具） > usage_read（台帳が空・記録が1件） 1`] = `
