@@ -1,12 +1,18 @@
+import { spawn } from 'node:child_process';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-import { query, type Settings } from '@anthropic-ai/claude-agent-sdk';
+import {
+  query,
+  type Settings,
+  type SpawnedProcess,
+  type SpawnOptions,
+} from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { makeTempDir } from '../../../vitest.tmpdir.js';
 
-import { NO_ATTRIBUTION_SETTINGS } from './claude-provider.js';
+import { NO_ATTRIBUTION_SETTINGS, SETTINGS_DELIVERY } from './claude-provider.js';
 
 /**
  * 同梱の CLI が帰属の行を付けさせる知らせを、`NO_ATTRIBUTION_SETTINGS` で親にも作業者にも載せないことを固定する（#4480）。
@@ -124,7 +130,16 @@ async function startFakeApi(captured: Captured): Promise<string> {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
-async function runProbe(settings: Settings | undefined): Promise<Captured> {
+interface ProbeLaunch {
+  readonly settingsDelivery?: 'argv' | 'initialize';
+  /** マネージャーと同じく、CLI を自分で起こす（SDK が `settingsDelivery` 未指定の警告を出す条件）。起こした argv を写す */
+  readonly spawnedArgs?: string[][];
+}
+
+async function runProbe(
+  settings: Settings | undefined,
+  launch: ProbeLaunch = {},
+): Promise<Captured> {
   const captured: Captured = { parent: [], worker: [] };
   const baseUrl = await startFakeApi(captured);
   const home = await makeTempDir('alteroid-real-cli-attribution-');
@@ -146,6 +161,22 @@ async function runProbe(settings: Settings | undefined): Promise<Captured> {
       },
       settingSources: [],
       ...(settings === undefined ? {} : { settings }),
+      ...(launch.settingsDelivery === undefined
+        ? {}
+        : { settingsDelivery: launch.settingsDelivery }),
+      ...(launch.spawnedArgs === undefined
+        ? {}
+        : {
+            spawnClaudeCodeProcess: (options: SpawnOptions) => {
+              launch.spawnedArgs?.push([...options.args]);
+              return spawn(options.command, options.args, {
+                cwd: options.cwd,
+                env: options.env,
+                signal: options.signal,
+                stdio: ['pipe', 'pipe', 'pipe'],
+              }) as unknown as SpawnedProcess;
+            },
+          }),
       cwd: home,
       env: {
         PATH: process.env.PATH ?? '',
@@ -181,5 +212,29 @@ describe('real CLI: 帰属の行の知らせ（#4480）', () => {
     expect(captured.worker.length).toBeGreaterThan(0);
     expect(marksIn(captured.parent)).toEqual([]);
     expect(marksIn(captured.worker)).toEqual([]);
+  }, 60_000);
+
+  it('マネージャーと同じく CLI を自分で起こしても、SETTINGS_DELIVERY なら警告を出さず、settings は --settings で届いて効く', async () => {
+    const warnings: string[] = [];
+    const onWarning = (warning: Error & { code?: string }): void => {
+      warnings.push(warning.code ?? warning.name);
+    };
+    process.on('warning', onWarning);
+    const spawnedArgs: string[][] = [];
+    try {
+      const captured = await runProbe(
+        { ...NO_ATTRIBUTION_SETTINGS },
+        { settingsDelivery: SETTINGS_DELIVERY, spawnedArgs },
+      );
+      expect(captured.parent.length).toBeGreaterThan(0);
+      expect(captured.worker.length).toBeGreaterThan(0);
+      expect(marksIn(captured.parent)).toEqual([]);
+      expect(marksIn(captured.worker)).toEqual([]);
+    } finally {
+      process.off('warning', onWarning);
+    }
+    expect(warnings).not.toContain('CLAUDE_SDK_SETTINGS_ARGV_DEPRECATED');
+    expect(spawnedArgs).toHaveLength(1);
+    expect(spawnedArgs[0]).toContain('--settings');
   }, 60_000);
 });

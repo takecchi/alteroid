@@ -517,6 +517,23 @@ export function withCliSessionEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 export const NO_ATTRIBUTION_SETTINGS = { attribution: { commit: '', pr: '' } } as const;
 
 /**
+ * inline の `settings` を CLI へ渡す経路。今の挙動（`--settings` の1本の旗）を明示して固定する。
+ *
+ * SDK 0.3.346 では、未指定は `'argv'` と同じに動く。違いは非推奨の警告（`CLAUDE_SDK_SETTINGS_ARGV_DEPRECATED`）が
+ * 出ることだけである（同梱の `sdk.mjs` を読んで確認）。警告が出るのは、`spawnClaudeCodeProcess` を渡すマネージャーだけ。
+ * クローン本体と蒸留にも置く: SDK は将来の版で既定を `'initialize'` に変えると予告しており、置かないと版を上げた日に
+ * 起動の形が黙って変わるため。
+ * `'initialize'` にしない: 同梱の CLI 2.1.346 を偽の API に向けた試しでは、settings はどちらでも親と作業者に効き、
+ * 最初の要求までの時間にも差は見えなかった。ただし `'initialize'` は「CLI が settings を確かめるまで、最初の prompt と
+ * Query の要求（`applyFlagSettings` など）を待たせ、確かめられなければセッションを終える」形である。
+ * alteroid の settings には資格が載らない（帰属・auto-memory・言語だけ）ので、command line に残っても困らない。
+ * 切り替えるなら、起動の失敗の扱いと合わせて別に決める。
+ */
+// [sdk-verbatim Options.settingsDelivery]
+// A future release defaults to `'initialize'`. Until then, an app that sets
+export const SETTINGS_DELIVERY = 'argv' as const;
+
+/**
  * 同梱の CLI は、`tools` を preset のままにすると Grep / Glob を外し、検索を Bash の `find` / `grep` へ寄せる
  * （CLI 2.1.318 で確認。`Grep` を呼ぶと `No such tool available: Grep` が返る）。Grep / Glob を `allowedTools` に
  * 名指しすると戻る。クローン・担当・作業者の全員に渡す（作業者は親の道具を継ぐ）。`real-cli-search-tools.test.ts` が本物の CLI で固定する。
@@ -566,6 +583,7 @@ function cloneBaseOptions(
     // `settingSources` を `[]` にしない: 人間が Claude Code で使っている MCP 連携がクローンから1つも見えなくなる（能力の削除）ため
     settingSources: ['user', 'project', 'local'],
     settings,
+    settingsDelivery: SETTINGS_DELIVERY,
     // `skills: 'all'` を明示し、名前を列挙しない: 省くと CLI の既定に委ねて器によって引けるものが変わり、列挙するとスキルが増えたときに追いつかないため
     skills: 'all',
     env: withCliSessionEnv(request.env),
@@ -814,6 +832,7 @@ export function buildManagerSessionOptions(request: ManagerSessionOptionsRequest
       ...(managerAutoMemoryEnabled ? {} : { autoMemoryEnabled: false }),
       ...(sdkLanguage === undefined ? {} : { language: sdkLanguage }),
     },
+    settingsDelivery: SETTINGS_DELIVERY,
     ...(resume === undefined ? {} : { resume }),
     ...(spawnClaudeCodeProcess === undefined ? {} : { spawnClaudeCodeProcess }),
     canUseTool,

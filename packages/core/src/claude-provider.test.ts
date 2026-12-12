@@ -2549,6 +2549,13 @@ describe('モデルを黙って古い版へ降ろさせない env（withNoModelF
     });
   });
 
+  it.each(builders)(
+    '%s: inline の settings を今の経路（argv）で渡すと明示する（未指定の非推奨の警告を出さない）',
+    (_, build) => {
+      expect(build({ PATH: '/bin' }).settingsDelivery).toBe('argv');
+    },
+  );
+
   it.each(builders)('%s: 人間が題名づけの値を置いていれば、その値のまま渡す', (_, build) => {
     expect(build({ CLAUDE_CODE_DISABLE_TERMINAL_TITLE: '0' }).env).toMatchObject({
       CLAUDE_CODE_DISABLE_TERMINAL_TITLE: '0',
@@ -2931,6 +2938,7 @@ describe('返す options の全体（キーと値・キーの順）を固定す�
             "pr": ""
           }
         },
+        "settingsDelivery": "argv",
         "skills": "all",
         "env": {
           "CLAUDE_CODE_NO_MODEL_FALLBACK": "1",
@@ -3084,6 +3092,7 @@ describe('返す options の全体（キーと値・キーの順）を固定す�
             "pr": ""
           }
         },
+        "settingsDelivery": "argv",
         "skills": "all",
         "env": {
           "CLAUDE_CODE_NO_MODEL_FALLBACK": "1",
@@ -3182,6 +3191,7 @@ describe('返す options の全体（キーと値・キーの順）を固定す�
           "autoMemoryEnabled": false,
           "language": "japanese"
         },
+        "settingsDelivery": "argv",
         "resume": "sess-1",
         "canUseTool": "[fn]",
         "hooks": {
