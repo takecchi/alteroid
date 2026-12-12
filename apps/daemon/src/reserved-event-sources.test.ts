@@ -5,6 +5,7 @@ import {
   createAuthProviderRegistry,
   createAuthService,
   createMemoryStores,
+  isJournalRetentionTarget,
 } from '@alteroid/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -92,7 +93,12 @@ describe('予約語の source は POST /events の入口で 400', () => {
   });
 
   // 日誌だけの自己診断（`JOURNAL_RETENTION_SYSTEM_EVENT_SOURCES`）を外から名乗れると、外部連携の合図が自己診断として保持期間の掃除に消される
-  it.each([...JOURNAL_RETENTION_SYSTEM_EVENT_SOURCES, 'Runner', ' LOOP-STALL\t', 'ＰＧ-ＴＩＭＥＯＵＴ'])(
+  it.each([
+    ...JOURNAL_RETENTION_SYSTEM_EVENT_SOURCES,
+    'Runner',
+    ' LOOP-STALL\t',
+    'ＰＧ-ＴＩＭＥＯＵＴ',
+  ])(
     '保持期間の掃除が自己診断とみなす source（%j）は POST /events・POST /events/:source で 400（既存の予約と同じ断り方）',
     async (source) => {
       const viaBody = await buildApp().request('/events', {
@@ -112,6 +118,35 @@ describe('予約語の source は POST /events の入口で 400', () => {
       expect(posted).toEqual([]);
     },
   );
+
+  it('所有者のトークンで許可リストの source を投げても、日誌に行が入らず system_events の区分にもならない（入れた形でも via があれば区分から外れる）', async () => {
+    for (const source of JOURNAL_RETENTION_SYSTEM_EVENT_SOURCES) {
+      const response = await buildApp().request('/events', {
+        method: 'POST',
+        headers: { ...OPERATOR, ...JSON_HEADERS },
+        body: JSON.stringify({ source, payload: { text: '外から' } }),
+      });
+      expect(response.status).toBe(400);
+    }
+    const written = await stores.journal.list({ types: ['external_event'] });
+    expect(written.filter((e) => isJournalRetentionTarget('system_events', e))).toEqual([]);
+    expect(written).toEqual([]);
+
+    // 予約を通らない経路が残っても（連携の取り込みは via を付ける）、区分には入らない
+    const viaRow = await stores.journal.append({
+      type: 'external_event',
+      source: 'runner',
+      summary: '外部連携の合図',
+      via: { keyId: 'k1', name: '連携' },
+    });
+    const selfRow = await stores.journal.append({
+      type: 'external_event',
+      source: 'runner',
+      summary: '自己診断',
+    });
+    expect(isJournalRetentionTarget('system_events', viaRow)).toBe(false);
+    expect(isJournalRetentionTarget('system_events', selfRow)).toBe(true);
+  });
 
   it('連携の鍵も、自己診断の source では発行できない', async () => {
     const response = await buildApp().request('/integration-keys', {

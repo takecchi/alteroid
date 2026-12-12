@@ -1,9 +1,5 @@
 import type { CloneHost, Stores } from '@alteroid/core';
-import {
-  createAuthProviderRegistry,
-  createAuthService,
-  createMemoryStores,
-} from '@alteroid/core';
+import { createAuthProviderRegistry, createAuthService, createMemoryStores } from '@alteroid/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createApp } from './app.js';

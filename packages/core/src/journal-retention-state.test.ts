@@ -157,7 +157,12 @@ describe('readJournalRetentionState（日誌から読む）', () => {
       mode: 'on',
       phase: 'done',
       classes: [
-        classResult({ class: 'tool_use', days: 90, deleted: 5, newestDeletedAt: '2025-12-01T00:00:00.000Z' }),
+        classResult({
+          class: 'tool_use',
+          days: 90,
+          deleted: 5,
+          newestDeletedAt: '2025-12-01T00:00:00.000Z',
+        }),
       ],
     });
     const state = await readJournalRetentionState(stores.journal);

@@ -169,6 +169,39 @@ describe('diagnosticsExportCommand', () => {
     expect(summary).toContain('reset を持つ turn_usage 2 行');
   });
 
+  it('窓が保持期間の消した範囲にかかれば、標準エラーに「記録が無いのではなく消した」注記を1回出す（JSONL は汚さない）', async () => {
+    const a = usageRow('a', '2026-11-13T01:00:00.000Z');
+    const retention = [
+      {
+        class: 'metrics',
+        types: ['turn_usage'],
+        days: 30,
+        deletedThroughAt: '2026-11-13T00:30:00.000Z',
+      },
+    ];
+    replies.push(
+      { status: 200, body: { entries: [a], next: { id: 'a', at: a.at }, retention } },
+      { status: 200, body: { entries: [], next: null, retention } },
+    );
+    const out = captureStdout();
+    const err = captureStderr();
+
+    await diagnosticsExportCommand({ now: NOW, pageSize: '1' });
+
+    expect(out().trim().split('\n')).toHaveLength(1);
+    const text = err();
+    expect(text).toContain('記録が無かったのではなく保持期間で消した');
+    expect(text.split('保持期間で消した')).toHaveLength(2);
+  });
+
+  it('retention が無ければ注記は出さない', async () => {
+    replies.push(page([], null));
+    captureStdout();
+    const err = captureStderr();
+    await diagnosticsExportCommand({ now: NOW });
+    expect(err()).not.toContain('保持期間');
+  });
+
   it('診断以外の型は、デーモンへ問い合わせる前に断る', async () => {
     const error = await failureOf(diagnosticsExportCommand({ now: NOW, type: 'exchange' }));
 

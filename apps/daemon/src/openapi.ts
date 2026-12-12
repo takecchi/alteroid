@@ -459,7 +459,8 @@ export const journalListResponseSchema = z.object({
         class: journalRetentionClassSchema,
         types: z.array(z.string()).describe('その区分が消す行の種別'),
         days: z.number().int().nonnegative().describe('その区分の保持日数（最新の走行の設定）'),
-        deletedThroughAt: isoDateTimeSchema.describe('この時刻以前の、その区分の行は保持期間で消した'),
+        deletedThroughAt:
+          isoDateTimeSchema.describe('この時刻以前の、その区分の行は保持期間で消した'),
       }),
     )
     .optional(),

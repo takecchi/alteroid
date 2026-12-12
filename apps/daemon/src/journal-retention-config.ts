@@ -51,7 +51,9 @@ function readMode(env: NodeJS.ProcessEnv, notes: string[]): JournalRetentionMode
   const value = raw.toLowerCase();
   if (value === 'on' || value === 'dry' || value === 'off') return value;
   // 不正値は消す側へ倒さない: 綴り違いで黙って消し始めないため（既定の dry へ倒す）
-  notes.push(`${JOURNAL_RETENTION_MODE_ENV}="${raw}" は on / dry / off として読めないので dry を使う`);
+  notes.push(
+    `${JOURNAL_RETENTION_MODE_ENV}="${raw}" は on / dry / off として読めないので dry を使う`,
+  );
   return 'dry';
 }
 

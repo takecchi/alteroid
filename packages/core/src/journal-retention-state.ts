@@ -94,7 +94,6 @@ export async function readJournalRetentionState(
 ): Promise<JournalRetentionState> {
   const rows: RetentionEntry[] = [];
   let after: { id: string; at: string } | undefined;
-  let truncated = false;
   for (;;) {
     const page = await journal.listPage({
       types: ['journal_retention'],
@@ -114,8 +113,7 @@ export async function readJournalRetentionState(
     }
     if (page.next === null) return state;
     if (rows.length >= JOURNAL_RETENTION_STATE_SCAN_ROWS) {
-      truncated = true;
-      return buildJournalRetentionState(rows, truncated);
+      return buildJournalRetentionState(rows, true);
     }
     after = page.next;
   }

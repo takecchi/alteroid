@@ -98,6 +98,26 @@ export function resolveDiagnosticsWindow(
   return { since: new Date(sinceMs).toISOString(), until: new Date(untilMs).toISOString() };
 }
 
+/**
+ * GET /journal の `retention`（窓がかかる、保持期間の掃除が消した範囲）から、診断の注記の1文を作る。
+ * かからなければ（鍵が無い・空）null。「行が見えない」を「記録が無い」と読ませないための名乗り。
+ */
+export function retentionNoteOf(retention: unknown): string | null {
+  if (!Array.isArray(retention) || retention.length === 0) return null;
+  const parts: string[] = [];
+  for (const item of retention) {
+    if (typeof item !== 'object' || item === null) continue;
+    const record = item as Record<string, unknown>;
+    const through = record['deletedThroughAt'];
+    if (typeof through !== 'string') continue;
+    const days = typeof record['days'] === 'number' ? `${String(record['days'])} 日` : '?';
+    const label = typeof record['class'] === 'string' ? record['class'] : '?';
+    parts.push(`${label}（保持 ${days}、${through} 以前を消した）`);
+  }
+  if (parts.length === 0) return null;
+  return `注記: 窓の一部が保持期間の掃除が消した範囲にかかる — ${parts.join('、')}。この範囲で行が見えないのは、記録が無かったのではなく保持期間で消したため`;
+}
+
 export function resolvePageSize(raw: string | undefined): number {
   if (raw === undefined) return PAGE_SIZE_DEFAULT;
   const value = Number(raw);
@@ -169,6 +189,10 @@ export async function diagnosticsExportCommand(
     }
     const page = await response.json();
     pages += 1;
+    if (pages === 1) {
+      const note = retentionNoteOf(page.retention);
+      if (note !== null) stderr.write(`${note}\n`);
+    }
 
     // 要求した型の外の行は出さずに止める: 相手が型の絞りを守らなかった場合に、本文を持つ型が混ざらないため
     for (const entry of page.entries) {

@@ -15,6 +15,7 @@ import {
   narrowDiagnosticsTypes,
   resolveDiagnosticsWindow,
   resolvePageSize,
+  retentionNoteOf,
 } from './diagnostics.js';
 import { describeFailedResponse } from './format.js';
 import { REMOTE_URL_ENV, remoteTarget, type Target } from './target.js';
@@ -82,6 +83,8 @@ export interface PullManifest {
   redaction: Record<string, RedactionRecord>;
   skippedNonManager: number | null;
   truncated: Truncation[];
+  // 窓が保持期間の掃除の消した範囲にかかった部分（かからなければ鍵ごと無い）
+  retentionNotes?: { part: string; note: string }[];
 }
 
 // ---- 接続先 ----
@@ -253,14 +256,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 interface JournalPage {
   entries: unknown[];
   next: { id: string; at: string } | null;
+  retention: unknown;
 }
 
 function asJournalPage(body: unknown): JournalPage | null {
   if (!isRecord(body) || !Array.isArray(body['entries'])) return null;
   const next = body['next'];
-  if (next === null || next === undefined) return { entries: body['entries'], next: null };
+  const retention: unknown = body['retention'];
+  if (next === null || next === undefined) {
+    return { entries: body['entries'], next: null, retention };
+  }
   if (isRecord(next) && typeof next['id'] === 'string' && typeof next['at'] === 'string') {
-    return { entries: body['entries'], next: { id: next['id'], at: next['at'] } };
+    return { entries: body['entries'], next: { id: next['id'], at: next['at'] }, retention };
   }
   return null;
 }
@@ -270,6 +277,7 @@ async function pageJournal(
   target: Target,
   baseQuery: Record<string, string>,
   onPage: (entries: unknown[]) => Promise<boolean>,
+  onRetention?: (retention: unknown) => void,
 ): Promise<{ failure: { status: number | null; reason: string } | null }> {
   let after: { id: string; at: string } | null = null;
   const seenNext = new Set<string>();
@@ -282,6 +290,7 @@ async function pageJournal(
     const page = asJournalPage(fetched.body);
     if (page === null)
       return { failure: { status: 200, reason: '日誌の応答の形が想定と違います' } };
+    if (after === null) onRetention?.(page.retention);
     if (!(await onPage(page.entries))) return { failure: null };
     if (page.next === null) return { failure: null };
     const key = `${page.next.id}\u0000${page.next.at}`;
@@ -476,7 +485,12 @@ async function pullJsonl(
 
   let result: { failure: { status: number | null; reason: string } | null };
   try {
-    result = await pageJournal(ctx.target, query, onPage);
+    result = await pageJournal(ctx.target, query, onPage, (retention) => {
+      const note = retentionNoteOf(retention);
+      if (note === null) return;
+      stderr.write(`${note}（${file}）\n`);
+      (ctx.manifest.retentionNotes ??= []).push({ part, note });
+    });
   } catch (error) {
     // 走査が落ちたら、ここまでの分も含めてファイルを残さない
     await state.sink?.abort();

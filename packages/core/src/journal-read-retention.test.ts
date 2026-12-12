@@ -74,7 +74,9 @@ describe('journal_read — 保持期間で消した範囲を名乗る', () => {
       types: ['tool_use'],
       since: '2025-11-01T00:00:00.000Z',
     });
-    expect(reply).toContain('道具の使用（tool_use）は保持期間（90 日）の掃除で、2025-12-01T00:00:00.000Z 以前を消した');
+    expect(reply).toContain(
+      '道具の使用（tool_use）は保持期間（90 日）の掃除で、2025-12-01T00:00:00.000Z 以前を消した',
+    );
     expect(reply).toContain('記録が無かったのではなく消したため');
     // 地平の文（日誌の最古がここ。それより前は判定できない）は、別の理由で出る別の文
     expect(reply).toContain('日誌の最古は 2026-02-20T00:00:00.000Z');

@@ -276,8 +276,10 @@ export type JournalRetentionTick =
   | { readonly kind: 'already_done' }
   | { readonly kind: 'ran'; readonly result: JournalRetentionRunResult };
 
-export interface JournalRetentionPollerOptions
-  extends Omit<JournalRetentionRunOptions, 'mode' | 'days' | 'maxRows'> {
+export interface JournalRetentionPollerOptions extends Omit<
+  JournalRetentionRunOptions,
+  'mode' | 'days' | 'maxRows'
+> {
   readonly config: Pick<JournalRetentionConfig, 'mode' | 'days' | 'at' | 'maxRows'>;
   readonly intervalMs?: number;
 }
