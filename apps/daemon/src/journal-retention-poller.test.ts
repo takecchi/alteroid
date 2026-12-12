@@ -5,7 +5,7 @@ import {
   type JournalEntryInput,
   type JournalStore,
 } from '@alteroid/core';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { readJournalRetentionConfig } from './journal-retention-config.js';
 import {
@@ -13,6 +13,18 @@ import {
   startJournalRetentionPolling,
   type JournalRetentionPoller,
 } from './journal-retention-poller.js';
+
+// 時間帯をテストの側で Asia/Tokyo に固定する: 器の時間帯に任せると CI（UTC）と手元で食い違いうるため
+const tzBeforeThisFile = vi.hoisted(() => {
+  const before = process.env.TZ;
+  process.env.TZ = 'Asia/Tokyo';
+  return before;
+});
+
+afterAll(() => {
+  if (tzBeforeThisFile === undefined) delete process.env.TZ;
+  else process.env.TZ = tzBeforeThisFile;
+});
 
 type RetentionRow = Extract<JournalEntry, { type: 'journal_retention' }>;
 
