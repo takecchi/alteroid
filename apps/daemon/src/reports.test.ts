@@ -62,6 +62,18 @@ function fakeJournal(appended: readonly JournalEntry[]) {
     async conversationIdsWithPrefix() {
       throw new Error('このテストでは使わない');
     },
+    async retentionStats() {
+      throw new Error('このテストでは使わない');
+    },
+    async retentionThroughAt() {
+      throw new Error('このテストでは使わない');
+    },
+    async toolUseCounts() {
+      throw new Error('このテストでは使わない');
+    },
+    async pruneRetentionBatch() {
+      throw new Error('このテストでは消さない');
+    },
   };
   return { journal, windows };
 }

@@ -66,16 +66,17 @@ export interface JournalRetentionSpec {
   readonly withoutAnsweredApprovalId?: true;
 }
 
-export const JOURNAL_RETENTION_SPECS: Readonly<Record<JournalRetentionClass, JournalRetentionSpec>> =
-  {
-    metrics: { types: JOURNAL_RETENTION_METRIC_TYPES },
-    system_events: {
-      types: ['external_event'],
-      sources: JOURNAL_RETENTION_SYSTEM_EVENT_SOURCES,
-      withoutVia: true,
-    },
-    tool_use: { types: ['tool_use'], withoutAnsweredApprovalId: true },
-  };
+export const JOURNAL_RETENTION_SPECS: Readonly<
+  Record<JournalRetentionClass, JournalRetentionSpec>
+> = {
+  metrics: { types: JOURNAL_RETENTION_METRIC_TYPES },
+  system_events: {
+    types: ['external_event'],
+    sources: JOURNAL_RETENTION_SYSTEM_EVENT_SOURCES,
+    withoutVia: true,
+  },
+  tool_use: { types: ['tool_use'], withoutAnsweredApprovalId: true },
+};
 
 /** fs・インメモリが使う判定。pg の SQL（`JOURNAL_RETENTION_SPECS` から組む）と同じ意味にする。時刻（`before` など）は見ない。 */
 export function isJournalRetentionTarget(cls: JournalRetentionClass, entry: JournalEntry): boolean {

@@ -50,7 +50,10 @@ export async function verifyJournalStoreRetentionContract(
       options.setNow(item.row.at);
       const entry = await journal.append(item.input);
       if (entry.at !== item.row.at) {
-        fail('前提', `${item.row.name} の at を ${item.row.at} にできなかった（実際は ${entry.at}）`);
+        fail(
+          '前提',
+          `${item.row.name} の at を ${item.row.at} にできなかった（実際は ${entry.at}）`,
+        );
       }
       item.row.id = entry.id;
     }
@@ -244,7 +247,8 @@ export async function verifyJournalStoreRetentionContract(
       );
     }
     const oldest = byAt(rows)[0]?.at ?? null;
-    if (all.oldestAt !== oldest) fail(`${cls} の oldestAt`, `[${all.oldestAt}]、期待は [${oldest}]`);
+    if (all.oldestAt !== oldest)
+      fail(`${cls} の oldestAt`, `[${all.oldestAt}]、期待は [${oldest}]`);
     const none = await stats(cls, FAR_PAST, 1000);
     if (none.target.count !== 0 || none.remaining.count !== rows.length) {
       fail(`${cls} の数え`, `before が最初の行より前なら対象 0 件・残り ${rows.length} 件のはず`);
@@ -264,11 +268,17 @@ export async function verifyJournalStoreRetentionContract(
   // 上限: 打ち切ったら capped と上限の値、ちょうど届いただけなら capped でない
   const capped = await stats('tool_use', FAR_FUTURE, 3);
   if (!capped.target.capped || capped.target.count !== 3) {
-    fail('上限', `対象 ${classRows.tool_use.length} 件を上限 3 で数えて ${JSON.stringify(capped.target)}`);
+    fail(
+      '上限',
+      `対象 ${classRows.tool_use.length} 件を上限 3 で数えて ${JSON.stringify(capped.target)}`,
+    );
   }
   const exact = await stats('tool_use', FAR_FUTURE, classRows.tool_use.length);
   if (exact.target.capped || exact.target.count !== classRows.tool_use.length) {
-    fail('上限', `上限と同じ件数（${classRows.tool_use.length}）は capped にしない: ${JSON.stringify(exact.target)}`);
+    fail(
+      '上限',
+      `上限と同じ件数（${classRows.tool_use.length}）は capped にしない: ${JSON.stringify(exact.target)}`,
+    );
   }
   const cappedRemaining = await stats('tool_use', FAR_PAST, 2);
   if (!cappedRemaining.remaining.capped || cappedRemaining.remaining.count !== 2) {
@@ -285,7 +295,11 @@ export async function verifyJournalStoreRetentionContract(
     expected: string | null,
   ): Promise<void> => {
     const actual = await through('tool_use', before, maxRows);
-    if (actual !== expected) fail(property, `maxRows=${maxRows} before=${before.toISOString()} で [${actual}]、期待は [${expected}]`);
+    if (actual !== expected)
+      fail(
+        property,
+        `maxRows=${maxRows} before=${before.toISOString()} で [${actual}]、期待は [${expected}]`,
+      );
   };
   await expectThrough('throughAt', FAR_FUTURE, 1, sortedTool[0]?.at ?? null);
   await expectThrough('throughAt', FAR_FUTURE, 3, sortedTool[2]?.at ?? null);
@@ -323,7 +337,10 @@ export async function verifyJournalStoreRetentionContract(
       const key = `${new Date(when).toISOString().slice(0, 10)}|${meta.actor}|${meta.tool}`;
       tally.set(key, (tally.get(key) ?? 0) + 1);
     }
-    return [...tally].map(([key, n]) => `${key}=${n}`).sort().join(' ');
+    return [...tally]
+      .map(([key, n]) => `${key}=${n}`)
+      .sort()
+      .join(' ');
   };
   const expectCounts = async (
     property: string,
@@ -348,7 +365,13 @@ export async function verifyJournalStoreRetentionContract(
     '2025-12-30|clone|Bash=1 2026-01-01|clone|Bash=1 2026-01-02|clone|Bash=2 2026-01-02|worker|Read=1 2026-01-03|clone|Read=1 2026-01-05|clone|Bash=1',
   );
   // 区間は (afterAt, throughAt]: afterAt の行は含めず、同着（t2・t3）もまとめて外れ、throughAt の行は含める
-  await expectCounts('下限は含めない', t2.at, t5.at, FAR_FUTURE, '2026-01-02|clone|Bash=1 2026-01-03|clone|Read=1');
+  await expectCounts(
+    '下限は含めない',
+    t2.at,
+    t5.at,
+    FAR_FUTURE,
+    '2026-01-02|clone|Bash=1 2026-01-03|clone|Read=1',
+  );
   await expectCounts(
     '上限は含める（同着の t3 も入る）',
     t1.at,
@@ -358,18 +381,30 @@ export async function verifyJournalStoreRetentionContract(
   );
   await expectCounts('前の区間の続き', t5.at, t6.at, FAR_FUTURE, '2026-01-05|clone|Bash=1');
   // before より新しい行は throughAt の内でも数えない（`at < before`）
-  await expectCounts('before で切れる', null, t6.at, new Date(t5.at), '2025-12-30|clone|Bash=1 2026-01-01|clone|Bash=1 2026-01-02|clone|Bash=2 2026-01-02|worker|Read=1');
+  await expectCounts(
+    'before で切れる',
+    null,
+    t6.at,
+    new Date(t5.at),
+    '2025-12-30|clone|Bash=1 2026-01-01|clone|Bash=1 2026-01-02|clone|Bash=2 2026-01-02|worker|Read=1',
+  );
   await expectCounts('空の区間', t6.at, t6.at, FAR_FUTURE, '');
 
   // 数えるだけでは何も消えない
-  await expectSurvivors('数えの副作用', '数える口（retentionStats / retentionThroughAt / toolUseCounts）が行を消した');
+  await expectSurvivors(
+    '数えの副作用',
+    '数える口（retentionStats / retentionThroughAt / toolUseCounts）が行を消した',
+  );
 
   // ---- pruneRetentionBatch: tool_use（limit・境界・2回目・同着・古い順） ----
   const prune = journal.pruneRetentionBatch.bind(journal);
   // before = t6（t6 は残す）・throughAt = t4（t5 は範囲の外）・limit 2 → 古い順に t0, t1 だけ。書いた順ではなく at の順
   const first = await prune('tool_use', new Date(t6.at), t4.at, 2);
   if (first.deleted !== 2 || first.newestDeletedAt !== t1.at) {
-    fail('limit', `limit 2 で ${first.deleted} 件・newest=[${first.newestDeletedAt}]、期待は 2 件・[${t1.at}]（古い順に limit で止める）`);
+    fail(
+      'limit',
+      `limit 2 で ${first.deleted} 件・newest=[${first.newestDeletedAt}]、期待は 2 件・[${t1.at}]（古い順に limit で止める）`,
+    );
   }
   markDeleted([t0, t1]);
   await expectSurvivors('limit で止まる', '1回目で t0・t1 だけが消えるはず');
@@ -377,23 +412,39 @@ export async function verifyJournalStoreRetentionContract(
   // 2回目: 1回目が止めた所（t2 と t3 は同じ時刻）から続けて、同じ引数で残りを消す
   const second = await prune('tool_use', new Date(t6.at), t4.at, 2);
   if (second.deleted !== 2 || second.newestDeletedAt !== t3.at) {
-    fail('2回目', `${second.deleted} 件・newest=[${second.newestDeletedAt}]、期待は 2 件（t2・t3）・[${t3.at}]`);
+    fail(
+      '2回目',
+      `${second.deleted} 件・newest=[${second.newestDeletedAt}]、期待は 2 件（t2・t3）・[${t3.at}]`,
+    );
   }
   markDeleted([t2, t3]);
   await expectSurvivors('2回目', '同着の t2・t3 が2回目で消えるはず');
   const third = await prune('tool_use', new Date(t6.at), t4.at, 2);
   if (third.deleted !== 1 || third.newestDeletedAt !== t4.at) {
-    fail('throughAt は含める', `t4（throughAt ちょうど）が消えるはずが ${third.deleted} 件・[${third.newestDeletedAt}]`);
+    fail(
+      'throughAt は含める',
+      `t4（throughAt ちょうど）が消えるはずが ${third.deleted} 件・[${third.newestDeletedAt}]`,
+    );
   }
   markDeleted([t4]);
   const fourth = await prune('tool_use', new Date(t6.at), t4.at, 100);
   if (fourth.deleted !== 0 || fourth.newestDeletedAt !== null) {
-    fail('範囲の外は消さない', `throughAt より新しい t5・before ちょうどの t6 を消した: ${JSON.stringify(fourth)}`);
+    fail(
+      '範囲の外は消さない',
+      `throughAt より新しい t5・before ちょうどの t6 を消した: ${JSON.stringify(fourth)}`,
+    );
   }
   await expectSurvivors('範囲の外', 't5 と t6 は残るはず');
   const statsAfter = await stats('tool_use', new Date(t6.at), 1000);
-  if (statsAfter.target.count !== 1 || statsAfter.remaining.count !== 1 || statsAfter.oldestAt !== t5.at) {
-    fail('消した後の数え', `target=1（t5）・remaining=1（t6）・oldestAt=${t5.at} のはずが ${JSON.stringify(statsAfter)}`);
+  if (
+    statsAfter.target.count !== 1 ||
+    statsAfter.remaining.count !== 1 ||
+    statsAfter.oldestAt !== t5.at
+  ) {
+    fail(
+      '消した後の数え',
+      `target=1（t5）・remaining=1（t6）・oldestAt=${t5.at} のはずが ${JSON.stringify(statsAfter)}`,
+    );
   }
   // 他の区分は動かない
   for (const cls of ['metrics', 'system_events'] as const) {
@@ -406,7 +457,10 @@ export async function verifyJournalStoreRetentionContract(
   // ---- metrics: before ちょうどは残す ----
   const metrics = await prune('metrics', new Date(m4.at), FAR_FUTURE.toISOString(), 100);
   if (metrics.deleted !== 3 || metrics.newestDeletedAt !== m3.at) {
-    fail('metrics', `${metrics.deleted} 件・newest=[${metrics.newestDeletedAt}]、期待は 3 件（m1〜m3。m4 は before ちょうどで残す）`);
+    fail(
+      'metrics',
+      `${metrics.deleted} 件・newest=[${metrics.newestDeletedAt}]、期待は 3 件（m1〜m3。m4 は before ちょうどで残す）`,
+    );
   }
   markDeleted([m1, m2, m3]);
   await expectSurvivors('metrics', 'm4 と、計測以外は残るはず');
@@ -414,10 +468,16 @@ export async function verifyJournalStoreRetentionContract(
   // ---- system_events: throughAt ちょうどは消す、鍵の配達は消さない ----
   const system = await prune('system_events', FAR_FUTURE, s2.at, 100);
   if (system.deleted !== 2 || system.newestDeletedAt !== s2.at) {
-    fail('system_events', `${system.deleted} 件・newest=[${system.newestDeletedAt}]、期待は 2 件（s1・s2。s3 は throughAt の外）`);
+    fail(
+      'system_events',
+      `${system.deleted} 件・newest=[${system.newestDeletedAt}]、期待は 2 件（s1・s2。s3 は throughAt の外）`,
+    );
   }
   markDeleted([s1, s2]);
-  await expectSurvivors('system_events', 's3 と、外部連携の合図（source が github・via つき）は残るはず');
+  await expectSurvivors(
+    'system_events',
+    's3 と、外部連携の合図（source が github・via つき）は残るはず',
+  );
 
   // ---- 全部を掃除しても、守る行は1行も消えない ----
   for (const cls of ['tool_use', 'metrics', 'system_events'] as const) {

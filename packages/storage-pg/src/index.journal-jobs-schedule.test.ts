@@ -414,7 +414,10 @@ describe('PgJournalStore', () => {
       );
 
     it('entry に type / at を持たない行も、列で区分が決まり、消える', async () => {
-      await insert('tu-old', '2020-01-01T00:00:00.000Z', 'tool_use', { actor: 'clone', tool: 'Bash' });
+      await insert('tu-old', '2020-01-01T00:00:00.000Z', 'tool_use', {
+        actor: 'clone',
+        tool: 'Bash',
+      });
       await insert('tu-kept', '2020-01-01T00:00:00.000Z', 'tool_use', {
         actor: 'clone',
         tool: 'Bash',
@@ -430,7 +433,12 @@ describe('PgJournalStore', () => {
       });
 
       const before = new Date('2021-01-01T00:00:00.000Z');
-      const tool = await stores.journal.pruneRetentionBatch('tool_use', before, before.toISOString(), 10);
+      const tool = await stores.journal.pruneRetentionBatch(
+        'tool_use',
+        before,
+        before.toISOString(),
+        10,
+      );
       const system = await stores.journal.pruneRetentionBatch(
         'system_events',
         before,
@@ -475,7 +483,10 @@ describe('PgJournalStore', () => {
         deletedBy: 'operator',
         hiddenCount: 0,
       });
-      await insert('tu-old', '2020-01-01T00:00:00.000Z', 'tool_use', { actor: 'clone', tool: 'Bash' });
+      await insert('tu-old', '2020-01-01T00:00:00.000Z', 'tool_use', {
+        actor: 'clone',
+        tool: 'Bash',
+      });
       const repliesBefore = await stores.journal.humanReplies?.();
 
       const far = new Date('2100-01-01T00:00:00.000Z');
@@ -492,7 +503,11 @@ describe('PgJournalStore', () => {
       for (let i = 0; i < 5; i += 1) {
         await insert(`m${i}`, `2020-01-0${i + 1}T00:00:00.000Z`, 'turn_timing', {});
       }
-      const stats = await stores.journal.retentionStats('metrics', new Date('2021-01-01T00:00:00.000Z'), 2);
+      const stats = await stores.journal.retentionStats(
+        'metrics',
+        new Date('2021-01-01T00:00:00.000Z'),
+        2,
+      );
       expect(stats.target).toEqual({ count: 2, capped: true });
       expect(stats.oldestAt).toBe('2020-01-01T00:00:00.000Z');
     });

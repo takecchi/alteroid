@@ -182,6 +182,9 @@ function invalidate(entry: JournalEntry, mutate: ReturnType<typeof useSWRConfig>
       break;
     case 'github_observation':
       break;
+    // 保持期間の走行の記録は、読み直す画面の材料を変えない（日誌の一覧に行が増えるだけ）
+    case 'journal_retention':
+      break;
     case 'conversation_deleted':
       // 墓標が積まれた瞬間から、その会話の発言は読み口から外れる:一覧・未読数・開いている本文を読み直す
       void mutate((key) => isKeyOfType(key, 'conversations'));

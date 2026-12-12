@@ -2,6 +2,7 @@ import { describeAnsweredVia } from '@alteroid/core/answered-via';
 import { approvalStateOf } from '@alteroid/core/approval-state';
 import { describeGithubCi } from '@alteroid/core/github-ci-format';
 import { summarizeJournalDiagnosticsEntry } from '@alteroid/core/journal-diagnostics-format';
+import { summarizeJournalRetention } from '@alteroid/core/journal-retention-format';
 import {
   isAlteroidReportSource,
   parseReportProblemJson,
@@ -107,6 +108,8 @@ function summarizeJournalEntryRaw(entry: JournalEntry, style: JournalSummaryStyl
       return `[${entry.event}] ${entry.text}`;
     case 'conversation_deleted':
       return `会話 ${entry.deletedConversationId} を削除した（${entry.hiddenCount} 件。${entry.deletedBy}）`;
+    case 'journal_retention':
+      return summarizeJournalRetention(entry);
     case 'github_observation':
       return entry.result.status === 'ok'
         ? `${entry.repo}: ${GITHUB_OPEN_LABEL.issue[style]} ${entry.result.openIssues} 件 / ${GITHUB_OPEN_LABEL.pull[style]} ${entry.result.openPulls} 件` +

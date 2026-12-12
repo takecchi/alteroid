@@ -563,13 +563,7 @@ export function createMemoryStores(): Stores {
       return toolUseCountsOf(entries, afterAt, throughAt, before);
     },
     async pruneRetentionBatch(cls, before, throughAt, limit) {
-      const { ids, newestDeletedAt } = retentionPruneIdsOf(
-        entries,
-        cls,
-        before,
-        throughAt,
-        limit,
-      );
+      const { ids, newestDeletedAt } = retentionPruneIdsOf(entries, cls, before, throughAt, limit);
       const kept = entries.filter((entry) => !ids.has(entry.id));
       entries.length = 0;
       entries.push(...kept);

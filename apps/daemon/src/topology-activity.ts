@@ -327,6 +327,8 @@ export const JOURNAL_ENTRY_TOPOLOGY_TRIGGER = {
   http_timing: 'always',
   github_observation: 'always',
   conversation_deleted: 'always',
+  // 保持期間の走行の記録。地図を動かさないはずだが、走行は稀で組み直しも安いので他の種別と同じく契機にする。
+  journal_retention: 'always',
 } as const satisfies Record<JournalEntry['type'], 'always' | 'when-mapped'>;
 
 export function journalEntryMayChangeTopology(entry: JournalEntry): boolean {

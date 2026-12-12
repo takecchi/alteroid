@@ -38,7 +38,9 @@ describe('verifyJournalStoreRetentionContract（インメモリ）', () => {
         // 全種別を対象にする（区分の条件を外した実装）
         const all = await stores.journal.list({ order: 'asc' });
         const victims = all
-          .filter((e) => Date.parse(e.at) < before.getTime() && Date.parse(e.at) <= Date.parse(throughAt))
+          .filter(
+            (e) => Date.parse(e.at) < before.getTime() && Date.parse(e.at) <= Date.parse(throughAt),
+          )
           .slice(0, limit);
         return { deleted: victims.length, newestDeletedAt: victims.at(-1)?.at ?? null };
       },
@@ -111,7 +113,12 @@ describe('isJournalRetentionTarget（構造の欄だけで決める）', () => {
     expect(isJournalRetentionTarget('metrics', timing)).toBe(true);
     expect(isJournalRetentionTarget('tool_use', timing)).toBe(false);
     expect(
-      isJournalRetentionTarget('metrics', { ...base, type: 'decision', decision: 'd', grounds: 'g' }),
+      isJournalRetentionTarget('metrics', {
+        ...base,
+        type: 'decision',
+        decision: 'd',
+        grounds: 'g',
+      }),
     ).toBe(false);
   });
 
