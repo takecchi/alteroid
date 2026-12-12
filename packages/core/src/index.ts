@@ -257,6 +257,21 @@ export type {
   JournalRetentionStats,
   JournalToolUseCount,
 } from './journal-retention.js';
+/** 「ここまで消した」を日誌の `journal_retention` の行から読む。読み手が「保持期間で消した」と「記録が無い」を分けて言うための口。 */
+export {
+  buildJournalRetentionState,
+  describeJournalRetentionNote,
+  journalRetentionTouched,
+  JOURNAL_RETENTION_STATE_SCAN_ROWS,
+  readJournalRetentionState,
+} from './journal-retention-state.js';
+export type {
+  JournalRetentionClassState,
+  JournalRetentionReadWindow,
+  JournalRetentionState,
+  JournalRetentionTouched,
+} from './journal-retention-state.js';
+export { journalRetentionClassLabel } from './journal-retention-format.js';
 export {
   listApprovalsSettledAroundFromApprovals,
   listApprovalSettledAtsFromApprovals,
@@ -738,6 +753,7 @@ export {
 } from './clone.js';
 export {
   DAEMON_HEAP_HIGH_SOURCE,
+  DAEMON_JOURNAL_ONLY_EVENT_SOURCES,
   DAEMON_RESERVED_EVENT_SOURCES,
   isReservedEventSource,
 } from './daemon-self-notice.js';

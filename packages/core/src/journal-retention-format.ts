@@ -22,6 +22,11 @@ const CLASS_LABEL: Readonly<Record<string, string>> = {
   tool_use: '道具の使用',
 };
 
+/** 区分の人向けの呼び名（読み手の「保持期間で消した」の文が使う）。知らない区分は名前のまま。 */
+export function journalRetentionClassLabel(cls: string): string {
+  return CLASS_LABEL[cls] ?? cls;
+}
+
 const STOPPED_BY_LABEL = {
   max_rows: '1回の上限の行数に達して止めた',
   time_budget: '1回の時間の上限に達して止めた',
