@@ -33,6 +33,8 @@ export const SEARCHABLE_FIELDS_BY_TYPE = {
   // `failed.reason` はネストした欄なので対象外。
   github_observation: [],
   conversation_deleted: [],
+  // 件数・時刻・区分の名前だけ（`error` は入れない: `tool_use` の `error` と同じ欄名なので探す欄が増えないよう、走行の失敗は種別で絞って読む）
+  journal_retention: [],
 } as const satisfies Record<JournalEntryType, readonly string[]>;
 
 // 表から導く: 断りを各所に手書きすると、表だけ直して断りが置き去りになる。

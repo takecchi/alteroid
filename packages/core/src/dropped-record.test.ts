@@ -1557,6 +1557,21 @@ describe('journalEntryShape の名簿（schema に足した欄の足し忘れを
         why: '外した日誌の行の id の並び（#4355）。数が多くなりうるうえ、跡の見分けに要らない。',
       },
     },
+    journal_retention: {
+      mode: { emit: 'tag', token: 'mode' },
+      phase: { emit: 'tag', token: 'phase' },
+      classes: { emit: 'raw', token: 'classes' },
+      toolUseCounts: {
+        emit: 'never',
+        why: '消す tool_use の件数のまとめ（最大 5,000 組）。数と名前の並びで、跡（stderr）の見分けに要らない。',
+      },
+      toolUseCountsOverflow: {
+        emit: 'never',
+        why: '`toolUseCounts` の溢れ分の件数。同じ判断で跡へ出さない。',
+      },
+      stoppedBy: { emit: 'tag', token: 'stoppedBy' },
+      error: { emit: 'size', token: 'error' },
+    },
   } satisfies { [T in JournalEntryType]: Record<ShapedFieldsOf<T>, FieldPlan> };
 
   const CONTEXT_USAGE_SHAPE_PLAN = {
@@ -2009,6 +2024,30 @@ describe('journalEntryShape の名簿（schema に足した欄の足し忘れを
       deletedBy: SECRET,
       hiddenCount: 4,
       hiddenEntryIds: [SECRET],
+    },
+    journal_retention: {
+      type: 'journal_retention',
+      mode: 'on',
+      phase: 'done',
+      classes: [
+        {
+          class: 'tool_use',
+          days: 90,
+          before: '2026-09-20T00:00:00.000Z',
+          skipped: 'disabled',
+          target: { count: 10, capped: false },
+          remaining: { count: 5, capped: false },
+          oldestAt: '2026-09-21T00:00:00.000Z',
+          throughAt: '2026-09-19T00:00:00.000Z',
+          deleted: 10,
+          newestDeletedAt: '2026-09-19T00:00:00.000Z',
+          complete: true,
+        },
+      ],
+      toolUseCounts: [{ day: '2026-09-19', actor: SECRET, tool: SECRET, count: 10 }],
+      toolUseCountsOverflow: 3,
+      stoppedBy: 'max_rows',
+      error: SECRET,
     },
   };
 

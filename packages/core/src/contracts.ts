@@ -6,6 +6,7 @@ export { verifyJournalStoreWithContract } from './journal-with-contract.js';
 export { verifyJournalStoreDeletedConversationContract } from './journal-deleted-conversation-contract.js';
 export { verifyJournalStoreWithdrawnContract } from './journal-withdrawn-contract.js';
 export { verifyJournalStoreToolUseCountContract } from './journal-tool-use-count-contract.js';
+export { verifyJournalStoreRetentionContract } from './journal-retention-contract.js';
 export { verifyJournalStoreConversationIdsAfterContract } from './journal-conversation-ids-after-contract.js';
 export { verifyJournalStoreConversationPrefixContract } from './journal-conversation-prefix-contract.js';
 export { verifyJournalStoreOrderContract } from './journal-order-with-contract.js';

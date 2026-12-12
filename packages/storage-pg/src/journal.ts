@@ -4,7 +4,9 @@ import {
   journalEntrySchema,
   JournalAnchorNotFoundError,
   journalRowType,
+  JOURNAL_RETENTION_SPECS,
   JOURNAL_SEARCH_FIELDS,
+  cappedCount,
   hasNul,
   stripNulDeep,
   noteDroppedJournalRow,
@@ -19,7 +21,12 @@ import type {
   JournalEntryInput,
   JournalPage,
   JournalQuery,
+  JournalRetentionClass,
+  JournalRetentionCount,
+  JournalRetentionPruneResult,
+  JournalRetentionStats,
   JournalStore,
+  JournalToolUseCount,
 } from '@alteroid/core';
 import { and, asc, desc, eq, gt, gte, inArray, lt, lte, sql, type SQL } from 'drizzle-orm';
 
@@ -371,6 +378,106 @@ export class PgJournalStore implements JournalStore {
     return rows.map((row) => ({ actor: row.actor, count: toNumber(row.count) }));
   }
 
+  // ---- 保持期間（`journal-retention.ts`）。区分の条件は `JOURNAL_RETENTION_SPECS` から組み、`journal_type_at_idx`（type, at）に乗せる。
+  // 墓標・隠した行の絞り（`hiddenConversationExchangeExcluded`）は通さない: 区分に exchange も墓標も入らないので、読み出しの口と違い行そのものを相手にする。
+  // 覚え（`#humanReplies`・`#hidden`）には触らない: 覚えが読むのは exchange（人間の往復）と墓標だけで、保持の区分はどちらも消さない。
+  // 構造の欄は列（`type`・`at`）と `entry`（`source`・`via`・`answeredApprovalId`）から読む。PR #1471 以降の行は `entry` に `type` / `at` を持たない
+
+  async retentionStats(
+    cls: JournalRetentionClass,
+    before: Date,
+    cap: number,
+  ): Promise<JournalRetentionStats> {
+    const where = retentionWhere(cls);
+    const beforeAt = before.toISOString();
+    // この問い合わせだけ JIT を切る（`withdrawnClientMessageIds` と同じ作法）
+    return this.#db.transaction(async (tx) => {
+      await tx.execute(sql`select set_config('jit', 'off', true)`);
+      // 上限 + 1 行で数えるのをやめる: 全表を読まないため
+      const countWithin = async (range: SQL): Promise<JournalRetentionCount> => {
+        const result = await tx.execute(
+          sql`select count(*)::int as n from (select 1 from ${journal} where ${where} and ${range} limit ${Math.max(0, cap) + 1}) s`,
+        );
+        const row = rowsOf(result)[0] as { n: number | string } | undefined;
+        return cappedCount(toNumber(row?.n ?? 0), cap);
+      };
+      const target = await countWithin(sql`${journal.at} < ${beforeAt}::timestamptz`);
+      const remaining = await countWithin(sql`${journal.at} >= ${beforeAt}::timestamptz`);
+      const oldest = await tx
+        .select({ at: journal.at })
+        .from(journal)
+        .where(where)
+        .orderBy(asc(journal.at))
+        .limit(1);
+      return { target, remaining, oldestAt: oldest[0]?.at.toISOString() ?? null };
+    });
+  }
+
+  async retentionThroughAt(
+    cls: JournalRetentionClass,
+    before: Date,
+    maxRows: number,
+  ): Promise<string | null> {
+    if (maxRows <= 0) return null;
+    // 古い順に maxRows 行だけ取り、その最後の行の時刻（満たなければ対象の最大）を返す
+    const result = await this.#db.execute(
+      sql`select max(s.at) as at from (select ${journal.at} as at from ${journal} where ${retentionWhere(cls)} and ${journal.at} < ${before.toISOString()}::timestamptz order by ${journal.at}, ${journal.seq} limit ${maxRows}) s`,
+    );
+    const row = rowsOf(result)[0] as { at: Date | string | null } | undefined;
+    return row?.at === null || row?.at === undefined ? null : toIso(row.at);
+  }
+
+  async toolUseCounts(
+    afterAt: string | null,
+    throughAt: string,
+    before: Date,
+  ): Promise<JournalToolUseCount[]> {
+    const day = sql<string>`to_char(${journal.at} at time zone 'UTC', 'YYYY-MM-DD')`;
+    const actor = sql<string>`coalesce(${journal.entry}->>'actor', '')`;
+    const tool = sql<string>`coalesce(${journal.entry}->>'tool', '')`;
+    const rows = await this.#db.transaction(async (tx) => {
+      await tx.execute(sql`select set_config('jit', 'off', true)`);
+      return tx
+        .select({ day, actor, tool, count: sql<number>`count(*)::int` })
+        .from(journal)
+        .where(
+          and(
+            retentionWhere('tool_use'),
+            ...(afterAt === null ? [] : [gt(journal.at, new Date(afterAt))]),
+            lte(journal.at, new Date(throughAt)),
+            lt(journal.at, before),
+          ),
+        )
+        .groupBy(day, actor, tool);
+    });
+    return rows.map((row) => ({
+      day: row.day,
+      actor: row.actor,
+      tool: row.tool,
+      count: toNumber(row.count),
+    }));
+  }
+
+  // 1回の呼び出しは1文（1つの短いトランザクション）: 副問い合わせで古い順に limit 行の `seq` を選び、その行だけを消す。長いロックを取らない
+  async pruneRetentionBatch(
+    cls: JournalRetentionClass,
+    before: Date,
+    throughAt: string,
+    limit: number,
+  ): Promise<JournalRetentionPruneResult> {
+    if (limit <= 0) return { deleted: 0, newestDeletedAt: null };
+    const result = await this.#db.execute(
+      sql`delete from ${journal} where ${journal.seq} in (select ${journal.seq} from ${journal} where ${retentionWhere(cls)} and ${journal.at} < ${before.toISOString()}::timestamptz and ${journal.at} <= ${throughAt}::timestamptz order by ${journal.at}, ${journal.seq} limit ${limit}) returning ${journal.at} as at`,
+    );
+    const rows = rowsOf(result) as { at: Date | string }[];
+    let newest: string | null = null;
+    for (const row of rows) {
+      const at = toIso(row.at);
+      if (newest === null || at > newest) newest = at;
+    }
+    return { deleted: rows.length, newestDeletedAt: newest };
+  }
+
   // 本文を流さず、前方一致する会話 id だけを、その会話の最新の発言（`seq` の最大）の新しい順に返す。
   // 絞りは `listPage({ types: ['exchange'], with: ['human'] })` と同じ式で、`journal_human_exchange_seq_idx` に乗る。
   // 型の確かめは `conversationIdsAfter` と同じ線（判定に使う欄と必須の欄まで）。`jsonb_to_record` で1行1回だけ開く: 欄ごとに `entry->'…'` を書くと、TOAST に出た本文を欄の数だけ展開し直すため
@@ -589,6 +696,20 @@ export class PgJournalStore implements JournalStore {
     this.#hidden = null;
     return removed.length;
   }
+}
+
+// 保持期間の区分の条件（`JOURNAL_RETENTION_SPECS` と `isJournalRetentionTarget` と同じ意味）。`jsonb_exists` は jsonb の `?` と同じ（`?` はパラメータの記法と紛れるので関数で書く）
+function retentionWhere(cls: JournalRetentionClass): SQL {
+  const spec = JOURNAL_RETENTION_SPECS[cls];
+  const parts: SQL[] = [inArray(journal.type, [...spec.types])];
+  if (spec.sources !== undefined) {
+    parts.push(inArray(sql`(${journal.entry}->>'source')`, [...spec.sources]));
+  }
+  if (spec.withoutVia === true) parts.push(sql`not jsonb_exists(${journal.entry}, 'via')`);
+  if (spec.withoutAnsweredApprovalId === true) {
+    parts.push(sql`not jsonb_exists(${journal.entry}, 'answeredApprovalId')`);
+  }
+  return sql`(${sql.join(parts, sql` and `)})`;
 }
 
 /** 読み出しから外す行の集合: 墓標（`conversation_deleted`）が消した会話の id と、墓標が名指しした行（`hiddenEntryIds`）の id */

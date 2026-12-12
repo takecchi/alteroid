@@ -120,6 +120,10 @@
       "types": "./dist/journal-diagnostics-format.d.ts",
       "import": "./dist/journal-diagnostics-format.js"
     },
+    "./journal-retention-format": {
+      "types": "./dist/journal-retention-format.d.ts",
+      "import": "./dist/journal-retention-format.js"
+    },
     "./mcp-servers-schema": {
       "types": "./dist/mcp-servers-schema.d.ts",
       "import": "./dist/mcp-servers-schema.js"

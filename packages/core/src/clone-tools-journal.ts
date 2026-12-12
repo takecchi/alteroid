@@ -21,6 +21,7 @@ import {
 import { describeTurnTimingBody, describeTurnTimingHead } from './turn-timing-format.js';
 import { describeTurnInputBody, describeTurnInputHead } from './turn-input-format.js';
 import { describeHttpTimingBody, describeHttpTimingHead } from './http-timing-format.js';
+import { summarizeJournalRetention } from './journal-retention-format.js';
 import { describeGithubCi } from './progress-github.js';
 import { describeMessageBreakdown } from './message-breakdown.js';
 import { JOURNAL_ENTRY_TYPES, describeAnsweredVia, type JournalEntry } from './schema.js';
@@ -468,7 +469,37 @@ function renderJournalEntry(
         head: '[conversation_deleted]',
         body: `会話 ${entry.deletedConversationId} を削除した（${entry.hiddenCount} 件。${entry.deletedBy}）`,
       };
+    case 'journal_retention':
+      return {
+        head: `[journal_retention ${entry.mode}/${entry.phase}]`,
+        body: describeJournalRetentionBody(entry),
+      };
   }
+}
+
+// 区分ごとの境界（`before`・`throughAt`）まで出す: 「どこまで消したか」を読み手が行から引くため。tool_use の件数のまとめは数だけ（本文は日誌 id で引く）
+function describeJournalRetentionBody(
+  entry: Extract<JournalEntry, { type: 'journal_retention' }>,
+): string {
+  const lines = [summarizeJournalRetention(entry)];
+  for (const item of entry.classes) {
+    lines.push(
+      `${item.class}: days=${item.days} before=${item.before}` +
+        (item.throughAt === undefined ? '' : ` throughAt=${item.throughAt}`) +
+        ` deleted=${item.deleted}` +
+        (item.newestDeletedAt === null ? '' : ` newestDeletedAt=${item.newestDeletedAt}`) +
+        ` oldestAt=${item.oldestAt ?? 'なし'} complete=${item.complete}`,
+    );
+  }
+  if (entry.toolUseCounts !== undefined) {
+    lines.push(
+      `tool_use の件数のまとめ: ${entry.toolUseCounts.length} 組` +
+        (entry.toolUseCountsOverflow === undefined
+          ? ''
+          : `（ほか ${entry.toolUseCountsOverflow} 件は組の上限で載せていない）`),
+    );
+  }
+  return lines.join('\n');
 }
 
 function safeJson(value: unknown): string {

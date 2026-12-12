@@ -12,6 +12,7 @@ import {
   type ExitCauseStreak,
 } from './exit-cause.js';
 import type { JournalDiagnosticsEntryLike } from './journal-diagnostics-format.js';
+import type { JournalRetentionEntryLike } from './journal-retention-format.js';
 import { stripNul } from './nul-guard.js';
 import type { SystemErrorFactsLike } from './system-error-format.js';
 import { systemErrorFactsSchema, type SystemErrorFacts } from './system-error.js';
@@ -29,6 +30,44 @@ export const turnFailureKindSchema = z.enum(['auth', 'quota', 'other']);
 export type TurnFailureKind = z.infer<typeof turnFailureKindSchema>;
 
 const isoDateTime = z.string().datetime({ offset: true });
+
+// 保持期間の区分の正本（`journal-retention.ts` が定義の持ち主。ここに置くのは、日誌の行の形が区分の名前を持つため）
+export const journalRetentionClassSchema = z.enum(['metrics', 'system_events', 'tool_use']);
+
+const retentionCountSchema = z.object({
+  count: z.number().int().nonnegative(),
+  // 上限で打ち切った（`count` は上限で、実際はそれより多い）
+  capped: z.boolean(),
+});
+
+const journalRetentionClassResultSchema = z.object({
+  class: journalRetentionClassSchema,
+  // 0 は「消さない」
+  days: z.number().int().nonnegative(),
+  // これより古い行が対象
+  before: isoDateTime,
+  skipped: z.literal('disabled').optional(),
+  target: retentionCountSchema,
+  // その区分で残る（`before` 以降の）行
+  remaining: retentionCountSchema,
+  // 走行の後の、その区分でいちばん古い行の時刻
+  oldestAt: isoDateTime.nullable(),
+  // plan で決めた、今回消す範囲の終わり（この時刻以下を消す）
+  throughAt: isoDateTime.optional(),
+  // done の行の消した件数。dry と plan は 0
+  deleted: z.number().int().nonnegative(),
+  newestDeletedAt: isoDateTime.nullable(),
+  // `before` より古い対象がもう残っていない
+  complete: z.boolean(),
+});
+
+const journalRetentionToolUseCountSchema = z.object({
+  // UTC の日付
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  actor: z.string(),
+  tool: z.string(),
+  count: z.number().int().positive(),
+});
 
 export const memorySlugSchema = z
   .string()
@@ -888,6 +927,22 @@ export const journalEntrySchema = z.discriminatedUnion('type', [
     // 会話 id を持たないが、この会話から生まれた本文を写している日誌の行（task〔古い行では廃止した台帳〕へ積んだ・直した・片付けた `decision`）。読む口はこの id の行も外す。行そのものは書き換えない
     hiddenEntryIds: z.array(z.string()).optional(),
   }),
+  // 保持期間の掃除の走行の記録（「消した」を日誌の中に持つ。読み手が「無い」と「消した」を分けるため）。この種別の行そのものは消さない
+  // on の走行は消す前に `plan`、消した後に `done` の2行。dry は `done` の1行だけ
+  z.object({
+    type: z.literal('journal_retention'),
+    id: z.string(),
+    at: isoDateTime,
+    mode: z.enum(['dry', 'on']),
+    phase: z.enum(['plan', 'done']),
+    classes: z.array(journalRetentionClassResultSchema),
+    // plan の行。消す `tool_use` を 日(UTC) × actor × tool で数えたまとめ（消した後も件数が嘘をつかないため）
+    toolUseCounts: z.array(journalRetentionToolUseCountSchema).optional(),
+    // 組の数が上限を超えて載せなかった件数
+    toolUseCountsOverflow: z.number().int().positive().optional(),
+    stoppedBy: z.enum(['max_rows', 'time_budget']).optional(),
+    error: z.string().optional(),
+  }),
 ]);
 
 export type JournalEntry = z.infer<typeof journalEntrySchema>;
@@ -914,6 +969,12 @@ export type _AssertJournalDiagnosticsMatchesLikeType = AssertTrue<
     JournalEntry,
     { type: 'turn_usage' | 'context_usage' }
   > extends JournalDiagnosticsEntryLike
+    ? true
+    : false
+>;
+
+export type _AssertJournalRetentionMatchesLikeType = AssertTrue<
+  Extract<JournalEntry, { type: 'journal_retention' }> extends JournalRetentionEntryLike
     ? true
     : false
 >;
@@ -947,6 +1008,7 @@ const journalEntryTypeNames = {
   http_timing: true,
   github_observation: true,
   conversation_deleted: true,
+  journal_retention: true,
 } satisfies Record<JournalEntryType, true>;
 
 export const JOURNAL_ENTRY_TYPES = Object.keys(journalEntryTypeNames) as [

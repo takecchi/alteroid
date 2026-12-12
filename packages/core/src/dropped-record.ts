@@ -744,6 +744,13 @@ export function journalEntryShape(entry: JournalEntryInput): string {
     // `deletedConversationId` / `deletedBy` は出さない（`exchange.conversationId` を出さないのと同じ判断）。
     case 'conversation_deleted':
       return `conversation_deleted hiddenCount=${entry.hiddenCount}`;
+    // 区分ごとの境界・件数は載せない（数と時刻で、跡の見分けには `mode` / `phase` と区分の数で足りる）。`error` は例外の文面（自由文）なので長さだけ
+    case 'journal_retention':
+      return (
+        `journal_retention mode=${tag(entry.mode)} phase=${tag(entry.phase)} classes=${entry.classes.length}` +
+        (entry.stoppedBy === undefined ? '' : ` stoppedBy=${tag(entry.stoppedBy)}`) +
+        (entry.error === undefined ? '' : ` ${size(entry.error, 'error')}`)
+      );
   }
 }
 

@@ -148,6 +148,10 @@ export function createSyntheticJournalStore(
       conversationIdsAfter: (query) => conversationIdsAfterFromPages({ listPage }, query),
       withdrawnClientMessageIds: (query) => withdrawnClientMessageIdsFromPages({ listPage }, query),
       conversationIdsWithPrefix: (query) => conversationIdsWithPrefixFromPages({ listPage }, query),
+      retentionStats: notImplemented('retentionStats'),
+      retentionThroughAt: notImplemented('retentionThroughAt'),
+      toolUseCounts: notImplemented('toolUseCounts'),
+      pruneRetentionBatch: notImplemented('pruneRetentionBatch'),
     },
     calls,
     get totalReturned() {

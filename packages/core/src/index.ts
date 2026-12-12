@@ -234,6 +234,29 @@ export {
 export type { JournalTombstones } from './journal-query.js';
 /** `JournalStore.list()` を `limit` なしで呼ばない: pg 実装が `Number.MAX_SAFE_INTEGER` を渡し、窓の中身が多い日に全件をヒープへ載せて落ちる。ページ単位で読み、1ページぶんより多くを同時に持たない。 */
 export { listPageByOverfetch } from './journal-page.js';
+/** 保持期間の区分の定義と、fs・インメモリが使う判定。pg は同じ `JOURNAL_RETENTION_SPECS` から SQL を組む。 */
+export {
+  isJournalRetentionClass,
+  isJournalRetentionTarget,
+  JOURNAL_RETENTION_CLASSES,
+  JOURNAL_RETENTION_METRIC_TYPES,
+  JOURNAL_RETENTION_SPECS,
+  JOURNAL_RETENTION_SYSTEM_EVENT_SOURCES,
+  JOURNAL_RETENTION_TOOL_USE_COUNTS_MAX,
+  cappedCount,
+  retentionPruneIdsOf,
+  retentionStatsOf,
+  retentionThroughAtOf,
+  toolUseCountsOf,
+} from './journal-retention.js';
+export type {
+  JournalRetentionClass,
+  JournalRetentionCount,
+  JournalRetentionPruneResult,
+  JournalRetentionSpec,
+  JournalRetentionStats,
+  JournalToolUseCount,
+} from './journal-retention.js';
 export {
   listApprovalsSettledAroundFromApprovals,
   listApprovalSettledAtsFromApprovals,

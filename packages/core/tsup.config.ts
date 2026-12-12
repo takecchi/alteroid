@@ -30,6 +30,7 @@ export default defineConfig({
     'src/exit-cause-format.ts',
     'src/unpushed-work-observation-format.ts',
     'src/journal-diagnostics-format.ts',
+    'src/journal-retention-format.ts',
     'src/approval-questions-format.ts',
     'src/denial-format.ts',
     'src/memory-freshness-format.ts',

@@ -14,6 +14,10 @@ import {
   journalRowType,
   listPageByOverfetch,
   matchesJournalQuery,
+  retentionPruneIdsOf,
+  retentionStatsOf,
+  retentionThroughAtOf,
+  toolUseCountsOf,
   stripNulDeep,
   noteDroppedJournalRow,
   noteDroppedJournalRowsSummary,
@@ -26,11 +30,15 @@ import type {
   JournalEntryInput,
   JournalPage,
   JournalQuery,
+  JournalRetentionClass,
+  JournalRetentionPruneResult,
+  JournalRetentionStats,
   JournalStore,
   JournalTombstones,
+  JournalToolUseCount,
 } from '@alteroid/core';
 
-import { readTextIfExists } from './atomic.js';
+import { readTextIfExists, writeFileAtomic } from './atomic.js';
 
 // 書き換えの口は用意しない: 聞かずに実行した判断が日誌に残ることが、人間の事後否定の実体だから
 export class FsJournalStore implements JournalStore {
@@ -174,6 +182,85 @@ export class FsJournalStore implements JournalStore {
 
   async conversationIdsWithPrefix(query: { prefix: string; limit: number }): Promise<string[]> {
     return conversationIdsWithPrefixFromPages(this, query);
+  }
+
+  async retentionStats(
+    cls: JournalRetentionClass,
+    before: Date,
+    cap: number,
+  ): Promise<JournalRetentionStats> {
+    return retentionStatsOf(await this.#readAllEntries(), cls, before, cap);
+  }
+
+  async retentionThroughAt(
+    cls: JournalRetentionClass,
+    before: Date,
+    maxRows: number,
+  ): Promise<string | null> {
+    return retentionThroughAtOf(await this.#readAllEntries(), cls, before, maxRows);
+  }
+
+  async toolUseCounts(
+    afterAt: string | null,
+    throughAt: string,
+    before: Date,
+  ): Promise<JournalToolUseCount[]> {
+    return toolUseCountsOf(await this.#readAllEntries(), afterAt, throughAt, before);
+  }
+
+  // 日付ごとのファイルを書き直す。`append` と同じ `#chain` の内側で行う（消している最中の追記が、書き直し前の中身を踏み戻さないため）。
+  // 読めない行（壊れた JSON・形の合わない行）は1バイトも変えずに残す: 何の行か分からないものを保持期間では消さない
+  async pruneRetentionBatch(
+    cls: JournalRetentionClass,
+    before: Date,
+    throughAt: string,
+    limit: number,
+  ): Promise<JournalRetentionPruneResult> {
+    const run = this.#chain.then(async () => {
+      const files = await this.#files('asc');
+      const loaded: { file: string; lines: string[]; entries: (JournalEntry | null)[] }[] = [];
+      const dropped = new Map<string, number>();
+      for (const file of files) {
+        const raw = await readFile(join(this.#dir, file), 'utf8');
+        const lines = raw.split('\n').filter((line) => line.length > 0);
+        loaded.push({ file, lines, entries: lines.map((line) => parseLine(line, dropped)) });
+      }
+      const { ids, newestDeletedAt } = retentionPruneIdsOf(
+        loaded.flatMap((item) => item.entries.filter((entry) => entry !== null)),
+        cls,
+        before,
+        throughAt,
+        limit,
+      );
+      if (ids.size === 0) return { deleted: 0, newestDeletedAt: null };
+      for (const item of loaded) {
+        const kept = item.lines.filter((_, index) => {
+          const entry = item.entries[index];
+          return entry === null || entry === undefined || !ids.has(entry.id);
+        });
+        if (kept.length === item.lines.length) continue;
+        const path = join(this.#dir, item.file);
+        if (kept.length === 0) await rm(path, { force: true });
+        else await writeFileAtomic(path, `${kept.join('\n')}\n`);
+      }
+      return { deleted: ids.size, newestDeletedAt };
+    });
+    this.#chain = run.catch(() => undefined);
+    return run;
+  }
+
+  // 墓標・隠した行の絞りを通さない全行（保持期間の数え・消しは、読み出しの口ではなく行そのものを相手にする）。読めない行は数えない
+  async #readAllEntries(): Promise<JournalEntry[]> {
+    const dropped = new Map<string, number>();
+    const found: JournalEntry[] = [];
+    for (const file of await this.#files('asc')) {
+      const raw = await readFile(join(this.#dir, file), 'utf8');
+      for (const line of raw.split('\n')) {
+        const entry = parseLine(line, dropped);
+        if (entry !== null) found.push(entry);
+      }
+    }
+    return found;
   }
 
   async get(id: string): Promise<JournalEntry | null> {

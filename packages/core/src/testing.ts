@@ -17,6 +17,12 @@ import {
 import { deriveMemoryFrontmatter, nextDescribedState, toMemoryCreatedAt } from './memory.js';
 import { listPageByOverfetch } from './journal-page.js';
 import {
+  retentionPruneIdsOf,
+  retentionStatsOf,
+  retentionThroughAtOf,
+  toolUseCountsOf,
+} from './journal-retention.js';
+import {
   conversationIdsAfterFromPages,
   conversationIdsWithPrefixFromPages,
   countToolUsesByActorFromPages,
@@ -546,6 +552,28 @@ export function createMemoryStores(): Stores {
     },
     async conversationIdsWithPrefix(query) {
       return conversationIdsWithPrefixFromPages(journal, query);
+    },
+    async retentionStats(cls, before, cap) {
+      return retentionStatsOf(entries, cls, before, cap);
+    },
+    async retentionThroughAt(cls, before, maxRows) {
+      return retentionThroughAtOf(entries, cls, before, maxRows);
+    },
+    async toolUseCounts(afterAt, throughAt, before) {
+      return toolUseCountsOf(entries, afterAt, throughAt, before);
+    },
+    async pruneRetentionBatch(cls, before, throughAt, limit) {
+      const { ids, newestDeletedAt } = retentionPruneIdsOf(
+        entries,
+        cls,
+        before,
+        throughAt,
+        limit,
+      );
+      const kept = entries.filter((entry) => !ids.has(entry.id));
+      entries.length = 0;
+      entries.push(...kept);
+      return { deleted: ids.size, newestDeletedAt };
     },
     async get(id: string) {
       const found = entries.find((entry) => entry.id === id) ?? null;

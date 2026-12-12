@@ -14,6 +14,12 @@ import type {
   ConversationReadRead,
 } from './conversation-read.js';
 import type { CredentialEntry } from './credentials.js';
+import type {
+  JournalRetentionClass,
+  JournalRetentionPruneResult,
+  JournalRetentionStats,
+  JournalToolUseCount,
+} from './journal-retention.js';
 import type { McpServers, StoredMcpServers, WriteMcpServersOptions } from './mcp-servers.js';
 import type { PluginInput, PluginSummary, StoredPlugin } from './plugins.js';
 import type {
@@ -375,6 +381,56 @@ export interface JournalStore {
    * 必須: 全ての器が持つ（頁で読み切る写しは `conversationIdsWithPrefixFromPages`）。
    */
   conversationIdsWithPrefix(query: { prefix: string; limit: number }): Promise<string[]>;
+
+  /**
+   * 保持期間の区分（`journal-retention.ts`）の行数を、上限つきで数える。契約は `verifyJournalStoreRetentionContract` が3実装に当てる。
+   * 墓標・隠した行の絞りは通さない（消す行を数える口で、読み出しの口ではない）。
+   *
+   * - `target`: `at < before` の対象の件数。`cap` を越えたら `{ count: cap, capped: true }`（全表を読まない。pg は `limit cap + 1` の副問い合わせで数える）
+   * - `remaining`: `at >= before` の対象の件数。同じ上限
+   * - `oldestAt`: その区分でいちばん古い行の `at`（無ければ `null`）。索引で最初の1行だけ引く
+   * 必須: 全ての器が持つ。
+   */
+  retentionStats(
+    cls: JournalRetentionClass,
+    before: Date,
+    cap: number,
+  ): Promise<JournalRetentionStats>;
+
+  /**
+   * 対象（`at < before`）を古い順（`at`, 同着は書いた順）に並べて `maxRows` 番目の行の `at`。対象が `maxRows` 件に満たなければ対象の最大の `at`、対象が無ければ `null`。
+   * 掃除の1走行が消す範囲の終わり（この時刻以下を消す）を決めるための口。同じ `at` の行が `throughAt` をまたいで並ぶことがあり、`pruneRetentionBatch` は `at <= throughAt` を全部消す。
+   * 必須: 全ての器が持つ。
+   */
+  retentionThroughAt(
+    cls: JournalRetentionClass,
+    before: Date,
+    maxRows: number,
+  ): Promise<string | null>;
+
+  /**
+   * `tool_use` 区分の対象のうち `afterAt < at <= throughAt`（`afterAt` が `null` なら下限なし）かつ `at < before` の行を、日（UTC）× actor × tool で数える。並びは契約しない。
+   * 消す前に件数のまとめを `journal_retention` の行へ残すための口（消した後も、digest の件数が嘘をつかないため）。
+   * 必須: 全ての器が持つ。
+   */
+  toolUseCounts(
+    afterAt: string | null,
+    throughAt: string,
+    before: Date,
+  ): Promise<JournalToolUseCount[]>;
+
+  /**
+   * 区分の対象のうち `at < before` かつ `at <= throughAt` の行を、古い順（`at`, 同着は書いた順）に最大 `limit` 行消す。守る行（区分の外）は1行も消さない。
+   * 日誌が「追記専用」である契約への例外のひとつ（`clear()` と同じく、呼ぶのは保持期間の掃除だけ。何を消すかは `JOURNAL_RETENTION_SPECS` が決める）。
+   * pg は1回の呼び出しを1文（1つの短いトランザクション）にする: 長いロックを取らない。
+   * 必須: 全ての器が持つ。
+   */
+  pruneRetentionBatch(
+    cls: JournalRetentionClass,
+    before: Date,
+    throughAt: string,
+    limit: number,
+  ): Promise<JournalRetentionPruneResult>;
 
   /**
    * `tool_use` の行を `actor` ごとに数える（`since` 以降・`until` 以前。両端を含む。`listPage` の `since` / `until` と同じ境界）。並びは契約しない。

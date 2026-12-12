@@ -81,6 +81,18 @@ function fakeJournal(entries: JournalEntry[]): JournalStore {
     conversationIdsAfter: (query) => conversationIdsAfterFromPages(journal, query),
     withdrawnClientMessageIds: (query) => withdrawnClientMessageIdsFromPages(journal, query),
     conversationIdsWithPrefix: (query) => conversationIdsWithPrefixFromPages(journal, query),
+    async retentionStats() {
+      throw new Error('このテストでは使わない');
+    },
+    async retentionThroughAt() {
+      throw new Error('このテストでは使わない');
+    },
+    async toolUseCounts() {
+      throw new Error('このテストでは使わない');
+    },
+    async pruneRetentionBatch() {
+      throw new Error('このテストでは消さない');
+    },
   };
   return journal;
 }
