@@ -17,7 +17,13 @@ export const SINGLE_CHUNK_MAX_BYTES = 262_144;
 // DismissableLayer（IME 変換中の Esc で閉じない・iOS Safari のタップ）のチャンク。総量は遅延読み込みのチャンクも数えるので
 // 遅延化では減らず、IME の修正を捨てる固定もしない。+2 KiB（1_341_440 → 1_343_488）。+1 KiB では 440 B 足りない。
 // 実測 1,342,904 B、残り 584 B。
-export const TOTAL_MAX_BYTES = 1_343_488;
+// 2026-12-14、上の +2 KiB の余白は #6936 が入る前に main の Web の増加（#6967 の日誌の保持の帯など）で使われ、
+// main 単体が 1,340,569 → 1,342,699 B になっていた。そこへ #6936 が radix-ui 1.8.1 → 1.8.4 で +2,785 B
+// （Dialog・DismissableLayer の IME／iOS Safari の対応）、react-router 8.5.3 → 8.5.4 で +821 B、他の更新の合計 -455 B を載せ、
+// 1,345,850 B で 2,362 B 超えた（PR 枝で1つずつ main の版に戻したビルドの差。dedupe では 1 B も減らず、重複の同梱ではない）。
+// radix-ui を据え置くと IME の修正を捨てるので据え置かない。+3 KiB（1_343_488 → 1_346_560）。+2 KiB では 314 B 足りない。
+// #6936 込みの実測 1,345,850 B、残り 710 B。
+export const TOTAL_MAX_BYTES = 1_346_560;
 
 export function judgeBundleSize(files) {
   const sorted = [...files].sort((a, b) => b.bytes - a.bytes);
