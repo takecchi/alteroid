@@ -174,6 +174,7 @@ export async function tokenListCommand(): Promise<void> {
   }
 
   const now = Date.now();
+  stdout.write(`本数: ${describePoolCounts(view.tokens, now)}\n`);
   stdout.write('\n');
   for (const token of [...view.tokens].sort((a, b) => a.order - b.order)) {
     const identity = `sha256=${token.sha256 ?? '（指紋が取れていない）'}`;
@@ -240,6 +241,47 @@ function describeStamps(token: AgentTokenView): string | null {
   return parts.length === 0 ? null : parts.join(' / ');
 }
 
+type ModelCooldownView = NonNullable<
+  NonNullable<AgentTokenView['modelCooldowns']>[keyof NonNullable<AgentTokenView['modelCooldowns']>]
+>;
+
+function liveModelCooldownsOf(token: AgentTokenView, now: number): [string, ModelCooldownView][] {
+  return Object.entries(token.modelCooldowns ?? {}).flatMap(([family, cooldown]) =>
+    cooldown !== undefined && cooldown.until > now
+      ? [[family, cooldown] as [string, ModelCooldownView]]
+      : [],
+  );
+}
+
+// 一覧の頭の本数。冷却中を、鍵まるごとと系列だけに分けて数える（合算すると、Fable だけ止まった鍵がまるごと止まっているように読める）。外した・失効した鍵は数えない
+export function describePoolCounts(tokens: readonly AgentTokenView[], now: number): string {
+  let ready = 0;
+  let wholeKey = 0;
+  let familyOnly = 0;
+  const byFamily = new Map<string, number>();
+  for (const token of tokens) {
+    if (token.disabledAt !== undefined || token.invalidatedAt !== undefined) continue;
+    if (token.cooldownUntil !== undefined && token.cooldownUntil > now) {
+      wholeKey += 1;
+      continue;
+    }
+    const scoped = liveModelCooldownsOf(token, now);
+    if (scoped.length === 0) {
+      ready += 1;
+      continue;
+    }
+    familyOnly += 1;
+    for (const [family] of scoped) byFamily.set(family, (byFamily.get(family) ?? 0) + 1);
+  }
+  const family =
+    familyOnly === 0
+      ? ''
+      : ` / 系列だけ止まっている ${String(familyOnly)} 本（${[...byFamily]
+          .map(([name, count]) => `${name} ${String(count)}`)
+          .join('・')}）`;
+  return `使える ${String(ready)} 本${family} / 冷却中（鍵まるごと） ${String(wholeKey)} 本`;
+}
+
 function describeStatus(token: AgentTokenView, now: number): string | null {
   const parts: string[] = [];
   if (token.disabledAt !== undefined) {
@@ -251,6 +293,14 @@ function describeStatus(token: AgentTokenView, now: number): string | null {
   if (token.cooldownUntil !== undefined && token.cooldownUntil > now) {
     const remainingMinutes = Math.ceil((token.cooldownUntil - now) / 60_000);
     parts.push(`冷却中（あと約 ${String(remainingMinutes)} 分。${describeCooldownSource(token)}）`);
+  }
+  // 系列だけの冷却は鍵まるごとの冷却とは別の語で出す（#6973）: 他の系列では使える
+  for (const [family, cooldown] of liveModelCooldownsOf(token, now)) {
+    const remainingMinutes = Math.ceil((cooldown.until - now) / 60_000);
+    parts.push(
+      `系列 ${family} だけ休止中（あと約 ${String(remainingMinutes)} 分。明け ${new Date(cooldown.until).toISOString()}。` +
+        `原文: ${cooldown.reason}）`,
+    );
   }
   if (token.lastRejectedReason !== undefined) {
     parts.push(`最後の拒否: ${token.lastRejectedReason}（${token.lastRejectedAt ?? '?'}）`);
@@ -364,6 +414,31 @@ type TokenTryView =
 const TRY_SCOPE_NOTE =
   '確かめられるのはクローンのモデル（cloneModel）の枠だけです（モデル別の枠では、通っても層は通らないことがあります）。\n';
 
+const TRY_MODELS_NOTE =
+  '試したのは使われている系列（クローンのモデルと、名乗った manager・作業者のモデル）です。使われていない系列は確かめていません。\n';
+
+type TryModelResult = NonNullable<Extract<TokenTryView, { models?: unknown }>['models']>[number];
+
+// 例: fable: 上限（You've hit your Fable limit …）・冷却を記録／opus: 通った・冷却を解いた
+function describeTryModels(models: readonly TryModelResult[]): string {
+  return models
+    .map((one) => {
+      const label = one.family ?? one.model;
+      switch (one.kind) {
+        case 'passed':
+          return `${label}: 通った${one.cooldownCleared === true ? '・冷却を解いた' : ''}`;
+        case 'rejected':
+          return `${label}: 上限（${one.reason ?? '理由は分かりません'}）${one.cooldownKept === true ? '・冷却を記録' : ''}`;
+        case 'undecidable':
+          return `${label}: 判定できなかった（${one.reason ?? '理由は分かりません'}）`;
+        // 型で塞いだ分岐にも倒れ先を持つ: CLI とデーモンは別に配られ、知らない語が来うるため
+        default:
+          return `${label}: この CLI が知らない結果（CLI が古い）`;
+      }
+    })
+    .join('／');
+}
+
 const NOT_TRYABLE_CAUSE: Readonly<Record<string, string>> = {
   disabled: '外されている（disabled）ので',
   invalidated: '失効している（invalidated）ので',
@@ -390,6 +465,15 @@ export async function tokenTryCommand(id: string): Promise<void> {
     throw new Error(
       `トークン（id ${id}）は${NOT_TRYABLE_CAUSE[view.cause] ?? '試せない状態なので'}試しませんでした。`,
     );
+  }
+  // 系列ごとの結果が在れば、それを出す。無い応答（古いデーモン）は今までの文
+  if ('models' in view && view.models !== undefined && view.models.length > 0) {
+    stdout.write(`トークン（id ${id}）: ${describeTryModels(view.models)}\n`);
+    stdout.write(
+      '冷却は、冷却中だった系列だけ書き換えます（冷却中でない系列と判定できなかった系列は何も書きません）。\n',
+    );
+    stdout.write(TRY_MODELS_NOTE);
+    return;
   }
   if (view.result === 'passed') {
     stdout.write(

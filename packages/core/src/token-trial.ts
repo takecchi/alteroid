@@ -90,9 +90,13 @@ export interface TokenTrialModel {
   family?: ModelFamily;
 }
 
-export function trialModelsOf(port: Pick<TokenTrialPort, 'model' | 'modelsInUse'>): TokenTrialModel[] {
+export function trialModelsOf(
+  port: Pick<TokenTrialPort, 'model' | 'modelsInUse'>,
+): TokenTrialModel[] {
   const inUse = port.modelsInUse?.() ?? [];
-  const models = foldModelsByFamily(inUse.length > 0 ? inUse : port.model === undefined ? [] : [port.model]);
+  const models = foldModelsByFamily(
+    inUse.length > 0 ? inUse : port.model === undefined ? [] : [port.model],
+  );
   if (models.length === 0) return [{}];
   return models.map((model) => {
     const family = modelFamilyOf(model);

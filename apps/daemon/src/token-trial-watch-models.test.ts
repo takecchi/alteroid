@@ -95,7 +95,9 @@ describe('token-trial-watch: 試す系列を鍵の冷却に合わせる', () => 
     const { tried, recorded } = await runOnce({
       token: { id: 'k', label: 'k', order: 1, value: 'v-k', cooldownUntil: AT + 3 * HOUR },
       modelsInUse: [FABLE, OPUS],
-      verdicts: { [FABLE]: { verdict: 'unusable', reason: 'fable の上限', retryAt: AT + 4 * HOUR } },
+      verdicts: {
+        [FABLE]: { verdict: 'unusable', reason: 'fable の上限', retryAt: AT + 4 * HOUR },
+      },
     });
 
     expect(tried).toEqual([FABLE, OPUS]);

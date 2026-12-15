@@ -17,7 +17,11 @@ export const SINGLE_CHUNK_MAX_BYTES = 262_144;
 // DismissableLayer（IME 変換中の Esc で閉じない・iOS Safari のタップ）のチャンク。総量は遅延読み込みのチャンクも数えるので
 // 遅延化では減らず、IME の修正を捨てる固定もしない。+2 KiB（1_341_440 → 1_343_488）。+1 KiB では 440 B 足りない。
 // 実測 1,342,904 B、残り 584 B。
-export const TOTAL_MAX_BYTES = 1_343_488;
+// 2026-12-15、#6973 の3（系列ごとの冷却を /tokens 画面に出す）で 1,345,000 B になり 1,512 B 超えた。増えたのは
+// tokens-describe.ts の系列ごとの冷却の数え方・文言と tokens.tsx の表示で、画面に出す機能そのもの。Web は core を
+// import しない（tree-shake の都合）ので数え方の写しは減らせない。+2 KiB（1_343_488 → 1_345_536）。+1 KiB では 512 B 足りない。
+// 実測 1,345,000 B、残り 536 B。
+export const TOTAL_MAX_BYTES = 1_345_536;
 
 export function judgeBundleSize(files) {
   const sorted = [...files].sort((a, b) => b.bytes - a.bytes);

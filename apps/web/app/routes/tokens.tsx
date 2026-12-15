@@ -62,12 +62,16 @@ import {
   describeCooldownSource,
   describeDistribution,
   describeFingerprint,
+  describePoolCounts,
   describeRecovery,
   describeRotateOn,
   describeTokenLoad,
   describeTryResult,
   DISTRIBUTION_OPTIONS,
+  isWholeKeyCooling,
+  liveModelCooldowns,
   ROTATE_ON_OPTIONS,
+  summarizePool,
   TOKEN_TRY_SCOPE_NOTE,
   tokenAvailabilityAt,
   weeklyResetSchedule,
@@ -289,6 +293,12 @@ function PoolCard({
           「いま試す」は本物の1ターンを使います。{TOKEN_TRY_SCOPE_NOTE}。
         </p>
       )}
+      {sorted.length > 0 && (
+        // 鍵まるごとの冷却と系列だけの冷却を分けて数える: 合算すると、Fable だけ止まった鍵が「まるごと止まっている」と読めるため
+        <p className="px-4 pt-1 text-xs text-muted-foreground" data-testid="pool-counts">
+          {describePoolCounts(summarizePool(sorted))}
+        </p>
+      )}
       {targetMissing && (
         <WarnNote className="m-4">
           <code className="font-mono break-all">{targetTokenId}</code>{' '}
@@ -405,7 +415,15 @@ function TokenRow({
   const weekly =
     token.weeklyReset === undefined ? undefined : weeklyResetSchedule(token.weeklyReset);
   const availability = tokenAvailabilityAt(token);
-  const state = describeAvailability(availability);
+  const familyCooldowns = liveModelCooldowns(token);
+  // 系列だけ冷えた鍵は「休止中」と言わない: 他の系列では使える
+  const familyOnly = availability === 'cooling' && !isWholeKeyCooling(token);
+  const state = familyOnly
+    ? {
+        label: `一部の系列だけ休止中（${familyCooldowns.map((one) => one.family).join('・')}）`,
+        tone: 'warn' as const,
+      }
+    : describeAvailability(availability);
   const rejected = token.lastRejectedAt !== undefined || token.lastRejectedReason !== undefined;
   const setDisabled = useSetTokenDisabled();
   const removeToken = useRemoveToken();
@@ -548,6 +566,22 @@ function TokenRow({
                 { label: '期限の出所', value: describeCooldownSource(token.cooldownSource) },
               ]
             : []),
+          // 系列だけの冷却は鍵まるごとの休止とは別の行にする（#6973）
+          ...familyCooldowns.map(({ family, cooldown }) => ({
+            label: `系列 ${family} の休止`,
+            value: (
+              <div className="flex flex-col gap-1">
+                <span>
+                  明け {formatEpochMs(cooldown.until)}（{formatEpochMsRelative(cooldown.until)}）。
+                  {describeCooldownSource(cooldown.source)}
+                </span>
+                <span className="font-mono text-[11px] break-words whitespace-pre-wrap">
+                  {cooldown.reason}
+                </span>
+                <span className="text-muted-foreground">{describeRecovery(cooldown.recovery)}</span>
+              </div>
+            ),
+          })),
           // 欄ごと無い（鍵ごとに測らない構成か古いデーモン）なら行も出さない: 「まだ測っていない」と書くと、待てば出ると読めるため
           ...(load !== undefined
             ? [

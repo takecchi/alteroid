@@ -168,14 +168,16 @@ async function tryEnabledToken(deps: AppDeps, tokenId: string, actor: string): P
                   : '（冷却中ではないので何も変えていない）'
               }`
             : `${head}: ${describeTryModels(result.models)}`;
-        detail = result.models === undefined ? 'cloneModel の枠だけを確かめた。' : TRY_MODELS_DETAIL;
+        detail =
+          result.models === undefined ? 'cloneModel の枠だけを確かめた。' : TRY_MODELS_DETAIL;
         break;
       case 'rejected':
         decision =
           result.models === undefined
             ? `${head}: 拒否された（${result.reason}）`
             : `${head}: ${describeTryModels(result.models)}`;
-        detail = result.models === undefined ? 'cloneModel の枠だけを確かめた。' : TRY_MODELS_DETAIL;
+        detail =
+          result.models === undefined ? 'cloneModel の枠だけを確かめた。' : TRY_MODELS_DETAIL;
         break;
       case 'undecidable':
         decision = `${head}が、判定できなかった（${result.reason}）`;

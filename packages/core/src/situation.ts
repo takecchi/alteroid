@@ -274,14 +274,13 @@ function describeModelScopedTokens(input: {
           .map(([family, count]) => `${family} ${String(count)}`)
           .join('・')}）`;
   const usable = (families: readonly ModelFamily[]): string =>
-    String(
-      tokens.filter((row) => tokenAvailabilityFor(row, families, at) === 'ready').length,
-    );
+    String(tokens.filter((row) => tokenAvailabilityFor(row, families, at) === 'ready').length);
   const parts: string[] = [];
   const clone = input.uses?.clone;
   if (clone !== undefined) parts.push(`clone（${clone}）に使える ${usable([clone])} 本`);
   const manager = input.uses?.manager ?? [];
-  if (manager.length > 0) parts.push(`manager（${manager.join('+')}）に使える ${usable(manager)} 本`);
+  if (manager.length > 0)
+    parts.push(`manager（${manager.join('+')}）に使える ${usable(manager)} 本`);
   // 系列だけ止まっている鍵が無い回は出さない: そのとき「使える N」と系列ごとの本数は必ず一致し、毎ターン載る節に同じ数を足すだけになるため
   return {
     stopped,

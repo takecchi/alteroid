@@ -30,7 +30,9 @@ describe('毎ターンの認証トークンの行: 系列だけの冷却を鍵�
     expect(text).toContain(
       'プール 4 本: 使える 1 / 系列だけ止まっている 2（fable 2） / 冷却中（鍵まるごと） 1',
     );
-    expect(text).toContain('借りる系列ごと: clone（fable）に使える 1 本・manager（opus+sonnet）に使える 3 本');
+    expect(text).toContain(
+      '借りる系列ごと: clone（fable）に使える 1 本・manager（opus+sonnet）に使える 3 本',
+    );
   });
 
   it('系列だけ止まっている鍵が無ければ、行は今までと同じ（系列ごとの本数は足さない）', () => {

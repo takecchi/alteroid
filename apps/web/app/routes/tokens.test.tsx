@@ -1828,6 +1828,52 @@ describe('/tokens 画面 — 週の枠のリセット（#6651）', () => {
   });
 });
 
+describe('/tokens 画面 — 系列だけの冷却（#6973）', () => {
+  it('系列だけ冷えた鍵は「休止中」と言わず、系列と明けを別の行に出し、一覧の本数も鍵まるごとと分けて数える', async () => {
+    const future = Date.now() + 3 * 24 * 60 * 60 * 1000;
+    stubScreen({
+      tokens: [
+        { id: 't-ready', label: 'ready-token', order: 0, sha256: 'a'.repeat(12), source: 'stored' },
+        {
+          id: 't-fable',
+          label: 'fable-token',
+          order: 1,
+          sha256: 'b'.repeat(12),
+          source: 'stored',
+          modelCooldowns: {
+            fable: {
+              until: future,
+              rejectedAt: '2026-12-15T00:00:00.000Z',
+              reason: "You've hit your Fable limit",
+              recovery: 'time',
+            },
+          },
+        },
+        {
+          id: 't-whole',
+          label: 'whole-token',
+          order: 2,
+          sha256: 'c'.repeat(12),
+          source: 'stored',
+          cooldownUntil: Date.now() + 60 * 60 * 1000,
+        },
+      ],
+    });
+
+    renderTokens();
+    await waitForPoolLoaded();
+
+    const row = screen.getByText('fable-token').closest('li') as HTMLElement;
+    expect(within(row).getByText('一部の系列だけ休止中（fable）')).toBeTruthy();
+    expect(within(row).queryByText('休止中')).toBeNull();
+    expect(within(row).getByText('系列 fable の休止')).toBeTruthy();
+    expect(within(row).getByText("You've hit your Fable limit")).toBeTruthy();
+    expect(screen.getByTestId('pool-counts').textContent).toBe(
+      '使える 1 本 / 系列だけ止まっている 1 本（fable 1） / 冷却中（鍵まるごと） 1 本',
+    );
+  });
+});
+
 describe('/tokens 画面 — いま試す', () => {
   function stubTry(reply: { status: number; body: unknown }) {
     const posts: string[] = [];
@@ -1885,6 +1931,37 @@ describe('/tokens 画面 — いま試す', () => {
     ).toBeTruthy();
   });
 
+  it('models が在れば、系列ごとの結果を出す（fable は上限・冷却を記録、opus は通った・冷却を解いた）', async () => {
+    stubTry({
+      status: 200,
+      body: {
+        result: 'passed',
+        cooldownCleared: true,
+        note: 'x',
+        models: [
+          {
+            family: 'fable',
+            model: 'claude-fable-5',
+            kind: 'rejected',
+            reason: "You've hit your Fable limit",
+            cooldownKept: true,
+          },
+          { family: 'opus', model: 'claude-opus-4-8', kind: 'passed', cooldownCleared: true },
+        ],
+      },
+    });
+    renderTokens();
+    await waitForPoolLoaded();
+
+    fireEvent.click(screen.getByRole('button', { name: 'token-a をいま試す' }));
+
+    expect(
+      await screen.findByText(
+        /fable: 上限（You've hit your Fable limit）・冷却を記録／opus: 通った・冷却を解いた/,
+      ),
+    ).toBeTruthy();
+  });
+
   it('間隔内（429）は、あと何秒かを出す', async () => {
     stubTry({
       status: 429,
@@ -1898,7 +1975,7 @@ describe('/tokens 画面 — いま試す', () => {
     expect(await screen.findByText(/あと 200 秒で試せます/)).toBeTruthy();
   });
 
-  it('無効化した行では押せない。注記（cloneModel の枠だけ）が見える', async () => {
+  it('無効化した行では押せない。注記（使われている系列の枠だけ）が見える', async () => {
     stubTry({ status: 200, body: { result: 'passed', note: 'x' } });
     renderTokens();
     await waitForPoolLoaded();
@@ -1909,6 +1986,10 @@ describe('/tokens 画面 — いま試す', () => {
     expect(
       (screen.getByRole('button', { name: 'token-a をいま試す' }) as HTMLButtonElement).disabled,
     ).toBe(false);
-    expect(screen.getByText(/確かめられるのはクローンのモデルの枠だけです/)).toBeTruthy();
+    expect(
+      screen.getByText(
+        /確かめられるのは、使われている系列（クローンのモデルと、名乗った manager・作業者のモデル）の枠だけです/,
+      ),
+    ).toBeTruthy();
   });
 });
