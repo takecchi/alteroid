@@ -35039,6 +35039,40 @@
                             "required": ["at", "zone", "observedAt"],
                             "additionalProperties": false
                           },
+                          "modelCooldowns": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string",
+                              "enum": ["fable", "opus", "sonnet", "haiku"]
+                            },
+                            "additionalProperties": {
+                              "type": "object",
+                              "properties": {
+                                "until": {
+                                  "type": "number"
+                                },
+                                "source": {
+                                  "type": "string",
+                                  "enum": ["quota_reset", "overage_reset", "notice_text", "default"]
+                                },
+                                "rejectedAt": {
+                                  "type": "string"
+                                },
+                                "reason": {
+                                  "type": "string"
+                                },
+                                "rateLimitType": {
+                                  "type": "string"
+                                },
+                                "recovery": {
+                                  "type": "string",
+                                  "enum": ["time", "action", "unknown"]
+                                }
+                              },
+                              "required": ["until", "rejectedAt", "reason", "recovery"],
+                              "additionalProperties": false
+                            }
+                          },
                           "recovery": {
                             "type": "string",
                             "enum": ["time", "action", "unknown"]
@@ -35512,6 +35546,40 @@
                             "required": ["at", "zone", "observedAt"],
                             "additionalProperties": false
                           },
+                          "modelCooldowns": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string",
+                              "enum": ["fable", "opus", "sonnet", "haiku"]
+                            },
+                            "additionalProperties": {
+                              "type": "object",
+                              "properties": {
+                                "until": {
+                                  "type": "number"
+                                },
+                                "source": {
+                                  "type": "string",
+                                  "enum": ["quota_reset", "overage_reset", "notice_text", "default"]
+                                },
+                                "rejectedAt": {
+                                  "type": "string"
+                                },
+                                "reason": {
+                                  "type": "string"
+                                },
+                                "rateLimitType": {
+                                  "type": "string"
+                                },
+                                "recovery": {
+                                  "type": "string",
+                                  "enum": ["time", "action", "unknown"]
+                                }
+                              },
+                              "required": ["until", "rejectedAt", "reason", "recovery"],
+                              "additionalProperties": false
+                            }
+                          },
                           "recovery": {
                             "type": "string",
                             "enum": ["time", "action", "unknown"]
@@ -35721,6 +35789,45 @@
                                 },
                                 "required": ["at", "zone", "observedAt"],
                                 "additionalProperties": false
+                              },
+                              "modelCooldowns": {
+                                "type": "object",
+                                "propertyNames": {
+                                  "type": "string",
+                                  "enum": ["fable", "opus", "sonnet", "haiku"]
+                                },
+                                "additionalProperties": {
+                                  "type": "object",
+                                  "properties": {
+                                    "until": {
+                                      "type": "number"
+                                    },
+                                    "source": {
+                                      "type": "string",
+                                      "enum": [
+                                        "quota_reset",
+                                        "overage_reset",
+                                        "notice_text",
+                                        "default"
+                                      ]
+                                    },
+                                    "rejectedAt": {
+                                      "type": "string"
+                                    },
+                                    "reason": {
+                                      "type": "string"
+                                    },
+                                    "rateLimitType": {
+                                      "type": "string"
+                                    },
+                                    "recovery": {
+                                      "type": "string",
+                                      "enum": ["time", "action", "unknown"]
+                                    }
+                                  },
+                                  "required": ["until", "rejectedAt", "reason", "recovery"],
+                                  "additionalProperties": false
+                                }
                               },
                               "recovery": {
                                 "type": "string",
@@ -35977,6 +36084,40 @@
                             },
                             "required": ["at", "zone", "observedAt"],
                             "additionalProperties": false
+                          },
+                          "modelCooldowns": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string",
+                              "enum": ["fable", "opus", "sonnet", "haiku"]
+                            },
+                            "additionalProperties": {
+                              "type": "object",
+                              "properties": {
+                                "until": {
+                                  "type": "number"
+                                },
+                                "source": {
+                                  "type": "string",
+                                  "enum": ["quota_reset", "overage_reset", "notice_text", "default"]
+                                },
+                                "rejectedAt": {
+                                  "type": "string"
+                                },
+                                "reason": {
+                                  "type": "string"
+                                },
+                                "rateLimitType": {
+                                  "type": "string"
+                                },
+                                "recovery": {
+                                  "type": "string",
+                                  "enum": ["time", "action", "unknown"]
+                                }
+                              },
+                              "required": ["until", "rejectedAt", "reason", "recovery"],
+                              "additionalProperties": false
+                            }
                           },
                           "recovery": {
                             "type": "string",

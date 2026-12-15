@@ -233,6 +233,38 @@ describe('PgTokenPoolStore', () => {
     expect(b).not.toHaveProperty('weeklyReset');
   });
 
+  it('系列だけの冷却（modelCooldowns）も往復する。記録していない行は欄を持たない（#6973）', async () => {
+    const fable = {
+      until: 1794402000000,
+      source: 'notice_text' as const,
+      rejectedAt: '2026-11-09T12:00:00.000Z',
+      reason: "You've used your included Fable usage for this week",
+      rateLimitType: 'seven_day_overage_included',
+    };
+    await stores.tokens.replace([
+      { id: 'tok-a', label: 'a', value: 'tok-aaa', order: 0, modelCooldowns: { fable } },
+      { id: 'tok-b', label: 'b', value: 'tok-bbb', order: 1 },
+    ]);
+    const [a, b] = await stores.tokens.list();
+    expect(a?.modelCooldowns).toEqual({ fable });
+    expect(b).not.toHaveProperty('modelCooldowns');
+  });
+
+  it('系列の冷却の壊れた項目だけ落とし、行ごとは落とさない（#6973）', async () => {
+    await stores.tokens.replace([{ id: 'tok-a', label: 'a', value: 'tok-aaa', order: 0 }]);
+    const opus = {
+      until: 1794402000000,
+      rejectedAt: '2026-11-09T12:00:00.000Z',
+      reason: "You've hit your Opus limit",
+    };
+    await db.execute(
+      sql`update agent_tokens set model_cooldowns = ${JSON.stringify({ fable: { until: 'x' }, opus, unknown_family: opus })}::jsonb where id = 'tok-a'`,
+    );
+    const [a] = await stores.tokens.list();
+    expect(a?.id).toBe('tok-a');
+    expect(a?.modelCooldowns).toEqual({ opus });
+  });
+
   it('invalidatedAt / invalidatedReason も往復する（3つ目の状態を落とさない）', async () => {
     await stores.tokens.replace([
       {

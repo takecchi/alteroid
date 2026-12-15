@@ -620,6 +620,11 @@ export {
   classifyTokenPoolChange,
   TokenPoolVersionMismatchError,
   tokenAvailabilityAt,
+  tokenAvailabilityFor,
+  tokenCoolingUntil,
+  modelCooldownSchema,
+  type ModelCooldown,
+  type ModelCooldowns,
   tokenRotationPolicySchema,
   activeAgentTokenSchema,
   tokenRotationSettingsSchema,
@@ -634,6 +639,13 @@ export {
   type TokenPolicyChange,
   type TokenRotationSettings,
 } from './token-pool.js';
+export {
+  limitScopeOf,
+  modelFamilyOf,
+  modelFamilySchema,
+  type LimitScope,
+  type ModelFamily,
+} from './token-model-scope.js';
 /** `TokenPoolService` と `TokenRotator` は同じ鍵を共有する: `apps/daemon/src/index.ts` が1つ作って両方へ渡す。 */
 export { createTokenPoolWriteLock } from './token-pool-write-lock.js';
 export { createTokenPoolService, type TokenPoolService } from './token-pool-service.js';

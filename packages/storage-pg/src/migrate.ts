@@ -323,6 +323,9 @@ export const STATEMENTS = [
   `alter table agent_tokens add column if not exists weekly_reset_zone text`,
   `alter table agent_tokens add column if not exists weekly_reset_observed_at timestamptz`,
 
+  // モデルの系列だけの冷却（#6973）。null を許し既定値を付けない: 記録していない鍵は「無い」であって空の記録ではないため
+  `alter table agent_tokens add column if not exists model_cooldowns jsonb`,
+
   // `agent_tokens` の列にしない: 2行が同時に現役だと主張する形を作らない。
   `create table if not exists agent_token_active (
      id text primary key,

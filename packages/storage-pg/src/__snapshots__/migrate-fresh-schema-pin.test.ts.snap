@@ -21,6 +21,7 @@ exports[`新しい DB を移行した後のスキーマ > 表・列・索引・�
   "agent_tokens | label | text | text | NO | null | null | null | null | null | NO | NEVER | null",
   "agent_tokens | last_rejected_at | timestamp with time zone | timestamptz | YES | null | null | null | null | 6 | NO | NEVER | null",
   "agent_tokens | last_rejected_reason | text | text | YES | null | null | null | null | null | NO | NEVER | null",
+  "agent_tokens | model_cooldowns | jsonb | jsonb | YES | null | null | null | null | null | NO | NEVER | null",
   "agent_tokens | order_index | integer | int4 | NO | null | null | 32 | 0 | null | NO | NEVER | null",
   "agent_tokens | source | text | text | YES | null | null | null | null | null | NO | NEVER | null",
   "agent_tokens | updated_at | timestamp with time zone | timestamptz | YES | null | null | null | null | 6 | NO | NEVER | null",
