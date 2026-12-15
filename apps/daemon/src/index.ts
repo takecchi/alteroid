@@ -899,7 +899,7 @@ export async function main(): Promise<void> {
     onUsageObservation: async (observation) => {
       // 成功の観測は `observe` へ渡さない: あちらは枠の観測しか扱わず、成功は別の生産者（`reconsider` の `turn_success`）へ振るため。
       if (observation.succeeded === true) {
-        tokenWatch?.observeTurnSuccess(observation.observedBy);
+        tokenWatch?.observeTurnSuccess(observation.observedBy, observation.model);
         return;
       }
       if (isRejectionForTrialBackoff(observation)) {
@@ -987,17 +987,21 @@ export async function main(): Promise<void> {
   ): Promise<void> {
     if (outcome.kind === 'ignored') return;
     if (outcome.kind === 'cooled') {
-      const until =
-        outcome.cooldownUntil === undefined
-          ? ''
-          : `（${new Date(outcome.cooldownUntil).toISOString()} まで）`;
+      const cooldownAt =
+        outcome.cooldownUntil === undefined ? undefined : new Date(outcome.cooldownUntil).toISOString();
+      // 系列だけを冷やしたときは、全体の枠が尽きたと読まれない文にする: 他の系列ではこの鍵は止まっていない
+      const head =
+        outcome.modelFamily === undefined
+          ? `認証トークン: 割り当てた「${outcome.label}」（id ${outcome.tokenId}）が枠に当たったので休ませた${cooldownAt === undefined ? '' : `（${cooldownAt} まで）`}。`
+          : `認証トークン: 割り当てた「${outcome.label}」（id ${outcome.tokenId}）は、系列 ${outcome.modelFamily} だけ止まった${cooldownAt === undefined ? '' : `（明け ${cooldownAt}）`}。他の系列ではこの鍵は止まっていない。`;
       await appendTokenRotationJournal({
         type: 'token_rotation',
         event: 'cooled',
         signal: outcome.signal,
         freshness: 'current',
+        ...(outcome.modelFamily === undefined ? {} : { modelFamily: outcome.modelFamily }),
         text:
-          `認証トークン: 割り当てた「${outcome.label}」（id ${outcome.tokenId}）が枠に当たったので休ませた${until}。` +
+          head +
           '使用中のトークン（現役）は切り替えていない。' +
           (noticeText === undefined ? '' : `\n当たった文言: ${noticeText}`),
       });
@@ -1201,6 +1205,8 @@ export async function main(): Promise<void> {
 
   // 自動の試しと手動の試しで同じ口を使う（偽陽性の性質も同じ）。
   const tokenTrialPort: TokenTrialPort = {
+    // 試したモデルを記録の口へ渡す: 系列だけの上限なら、その系列の冷却だけを書き・消すため
+    model: cloneModel,
     trial: (token) =>
       runTokenTrial(query, {
         token: token.value,

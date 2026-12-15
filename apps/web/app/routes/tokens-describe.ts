@@ -10,13 +10,15 @@ import type {
 
 // token-pool.ts の tokenAvailabilityAt を import せず書き写す: core の1関数のつもりでも sideEffects 未宣言でバンドラがパッケージ全体を tree-shake できず、1.2MB のチャンクを作った事故があるため
 export function tokenAvailabilityAt(
-  token: Pick<AgentTokenView, 'disabledAt' | 'invalidatedAt' | 'cooldownUntil'>,
+  token: Pick<AgentTokenView, 'disabledAt' | 'invalidatedAt' | 'cooldownUntil' | 'modelCooldowns'>,
   // 既定引数に Date.now() を持つ: コンポーネント本体で直接 Date.now() を呼ぶと react-hooks/purity に落ちるため
   at: number = Date.now(),
 ): TokenAvailability {
   if (token.disabledAt !== undefined) return 'disabled';
   if (token.invalidatedAt !== undefined) return 'invalidated';
   if (token.cooldownUntil !== undefined && token.cooldownUntil > at) return 'cooling';
+  // 系列だけの冷却も冷却中と読む（(a) は保守側。core の tokenAvailabilityAt と同じ見え方。系列ごとの表示は #6973 の (c)）
+  if (Object.values(token.modelCooldowns ?? {}).some((one) => one.until > at)) return 'cooling';
   return 'ready';
 }
 

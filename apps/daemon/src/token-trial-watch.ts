@@ -87,7 +87,11 @@ export function startTokenTrialWatch(options: TokenTrialWatchOptions): TokenTria
     const count = (failureCount.get(token.id) ?? 0) + 1;
     failureCount.set(token.id, count);
     if (verdict.verdict === 'unusable') {
-      await options.recordTrialVerdict({ tokenId: token.id, verdict });
+      await options.recordTrialVerdict({
+        tokenId: token.id,
+        verdict,
+        ...(options.trial.model === undefined ? {} : { model: options.trial.model }),
+      });
       writeStderrLine(
         `alteroidd: 認証トークンの試し（id ${token.id} / 「${token.label}」）は通らなかった` +
           `（${verdict.reason}）。連続不通過: ${String(count)}\n`,
@@ -107,7 +111,10 @@ export function startTokenTrialWatch(options: TokenTrialWatchOptions): TokenTria
     const fold = describeTrialFailureFold(failedBefore);
 
     // 現役かどうかは回し手が自分の直列のキューの中で読んで決める: こちらで読むと、読んだ後に回転が割り込むため。
-    const outcome = await options.recordTrialSuccess({ tokenId: token.id });
+    const outcome = await options.recordTrialSuccess({
+      tokenId: token.id,
+      ...(options.trial.model === undefined ? {} : { model: options.trial.model }),
+    });
     await options.onOutcome(annotateOutcome(outcome, fold));
   }
 

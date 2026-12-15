@@ -1,6 +1,7 @@
 import type { RateLimitFacts, UsageLimitNotice } from './usage-limits.js';
 import {
   tokenAvailabilityAt,
+  tokenCooling,
   type ActiveAgentToken,
   type AgentToken,
   type AuthoritativeCooldownSource,
@@ -240,12 +241,14 @@ export function selectNextToken(
   const ready = eligible.find((token) => tokenAvailabilityAt(token, options.at) === 'ready');
   if (ready !== undefined) return { kind: 'candidate', token: ready };
 
+  // 系列だけの冷却も含めた「使えるようになる時刻」で並べる（tokenCooling）: (a) は保守側で、系列だけ冷えた鍵も冷却中として扱うため
   const cooling = eligible
     .filter((token) => tokenAvailabilityAt(token, options.at) === 'cooling')
-    .sort((a, b) => (a.cooldownUntil ?? 0) - (b.cooldownUntil ?? 0));
+    .map((token) => ({ token, cooling: tokenCooling(token) }))
+    .sort((a, b) => (a.cooling?.until ?? 0) - (b.cooling?.until ?? 0));
 
   const first = cooling[0];
-  if (first?.cooldownUntil === undefined) {
+  if (first?.cooling === undefined) {
     return {
       kind: 'none',
       why:
@@ -258,11 +261,11 @@ export function selectNextToken(
   return {
     kind: 'none',
     earliest: {
-      tokenId: first.id,
-      label: first.label,
-      cooldownUntil: first.cooldownUntil,
-      ...(first.cooldownSource === undefined ? {} : { cooldownSource: first.cooldownSource }),
+      tokenId: first.token.id,
+      label: first.token.label,
+      cooldownUntil: first.cooling.until,
+      ...(first.cooling.source === undefined ? {} : { cooldownSource: first.cooling.source }),
     },
-    why: `候補が全部冷却中である。いちばん早く戻るのは「${first.label}」`,
+    why: `候補が全部冷却中である。いちばん早く戻るのは「${first.token.label}」`,
   };
 }

@@ -14,7 +14,13 @@ import { detachedProcessesWhileDoneOf } from './manager-detached-processes.js';
 import { MANAGER_SILENT_TURN_MS } from './manager-silent-turn.js';
 import type { RunnerLiveness } from './runner-protocol.js';
 import { sectionBlock } from './section-block.js';
-import type { CooldownSource } from './token-pool.js';
+import {
+  tokenAvailabilityAt,
+  tokenCooling,
+  type CooldownSource,
+  type ModelCooldown,
+} from './token-pool.js';
+import type { ModelFamily } from './token-model-scope.js';
 import { READING, readingRef } from './turn-readings.js';
 import { RESTART_BEFORE_CHECK_ADVICE_CODE_SPAN } from './usage-limits.js';
 
@@ -270,13 +276,14 @@ export function describeTokenSituation(input: {
       return '現役として記録された行がプールに無い（人間が消した）';
     }
     const state = tokenStateOf(row, input.at);
+    const cooling = state === 'cooling' ? tokenCooling(row) : undefined;
     const until =
-      state === 'cooling' && row.cooldownUntil !== undefined
+      cooling !== undefined
         ? '。冷却明けは ' +
-          new Date(row.cooldownUntil).toISOString() +
+          new Date(cooling.until).toISOString() +
           // 出所を添える: その期限が推測なのかどうかが判断に効くため
           '（' +
-          (TOKEN_COOLDOWN_SOURCE_LABEL[row.cooldownSource ?? 'unrecorded'] ?? '出所の記録が無い') +
+          (TOKEN_COOLDOWN_SOURCE_LABEL[cooling.source ?? 'unrecorded'] ?? '出所の記録が無い') +
           '）'
         : '';
     return '現役は「' + row.label + '」（記録上は ' + TOKEN_STATE_LABEL[state] + until + '）';
@@ -314,6 +321,8 @@ export interface TokenSituationRow {
   readonly cooldownUntil?: number;
   // 既定で埋めない: 「推測だと観測した」という嘘になるため
   readonly cooldownSource?: CooldownSource;
+  // 系列だけの冷却。(a) は保守側: モデルを知らないこの読み手には、系列だけ冷えた鍵も冷却中に見える（tokenAvailabilityAt）
+  readonly modelCooldowns?: Partial<Record<ModelFamily, Pick<ModelCooldown, 'until' | 'source'>>>;
 }
 
 // 入れ子の三項演算子で書かず Record にする: 値が増えたとき tsc が落ち、新しい値だけが静かに嘘を言わないため。
@@ -344,15 +353,12 @@ export const TOKEN_INVARIANT =
   '**冷却中でも「1手も始まらない」とは言えない**（記録の冷却は観測から書いた見立てで、' +
   '実際に通るかは試すまで分からない）。**心配なら本数を絞る。見送りは選ばない。**';
 
-// 判定順を崩さない
+// 自前で判定を書かず tokenAvailabilityAt に寄せる: 2か所で書くと、系列の冷却のような新しい欄が片方にだけ効くため
 function tokenStateOf(
   row: TokenSituationRow,
   at: number,
 ): 'ready' | 'cooling' | 'disabled' | 'invalidated' {
-  if (row.disabledAt !== undefined) return 'disabled';
-  if (row.invalidatedAt !== undefined) return 'invalidated';
-  if (row.cooldownUntil !== undefined && row.cooldownUntil > at) return 'cooling';
-  return 'ready';
+  return tokenAvailabilityAt(row, at);
 }
 
 // 「読めなかった」と「0件」を同じ「行が無い」に潰さない: 受信箱の pending() は読めないことがあり、潰すと「読めなかった」が「0件」と見分けが付かなくなるため。

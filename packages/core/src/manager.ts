@@ -5184,7 +5184,14 @@ class Pool implements ManagerPool {
               `managerId=${event.managerId} tokenId=${heldTokenId}` +
               '（作業者は担当と同じ鍵で走るので、担当本体が当たるのを待つと作業者だけが何度も落ちる）',
           });
-          await this.#observeForTokenRotation(event.managerId, { notice: heldKeyNotice });
+          // 作業者のモデルを載せる: 落ちたのは担当本体ではなく作業者のセッションで、系列だけの上限ならその作業者のモデルの系列が当たっているため
+          // （名乗りが無ければ載せない。担当本体のモデルで代えない）
+          await this.#observeForTokenRotation(
+            event.managerId,
+            { notice: heldKeyNotice },
+            undefined,
+            'worker',
+          );
         }
 
         // 逃すと自動で追いついたセッションにまで `manager_list` / `runner_list` の世代の食い違いが出続ける。世代の値は受け取らない: runner は世代を知らず、daemon が現役の身元を読み直す。
@@ -5924,12 +5931,22 @@ class Pool implements ManagerPool {
     if (record !== undefined) record.reattachedAcrossRestart = undefined;
   }
 
+  // runner が hello で名乗った値だけを返す（`managerModelsOf` と同じ。既定の帯では埋めない: 動いていないモデルを名乗ることになるため）。
+  // 像に無い担当・名乗りの無い runner は undefined: 系列が決まらず、鍵まるごとの記録に倒れる（安全側）
+  #reportedModelOf(managerId: string, layer: 'manager' | 'worker'): string | undefined {
+    const runnerId = this.#records.get(managerId)?.job.runnerId;
+    if (runnerId === undefined) return undefined;
+    return this.#runnerModels.get(runnerId)?.[layer];
+  }
+
   // 投げてもマネージャーの経路を壊さない: 回せなかったことは枠に当たったこととは別の失敗で、後者の報告を前者で置き換えない。
   async #observeForTokenRotation(
     managerId: string,
     observation: Omit<TokenRotatorObservation, 'observedBy'>,
     // 像を外した後に呼ぶときに、外す前に控えた指紋（`UsageWake#wakeIfHeldTokenStale` と同じ）
     heldFingerprint: string | undefined = this.#sessionTokenFingerprintOf(managerId),
+    // どの層のセッションが出した観測か。作業者の上限の原文を流す経路は 'worker'
+    modelLayer: 'manager' | 'worker' = 'manager',
   ): Promise<void> {
     if (this.#onUsageObservation === undefined) return;
     const identity = this.#tokenIdentities.get(managerId);
@@ -5938,9 +5955,12 @@ class Pool implements ManagerPool {
     const fingerprint =
       identity === undefined && observation.succeeded !== true ? heldFingerprint : undefined;
     const observedBy = identity ?? (fingerprint === undefined ? undefined : { fingerprint });
+    // 観測を出したセッションのモデル（その runner が hello で名乗った値）。作業者の層は workerModel、それ以外は managerModel
+    const model = observation.model ?? this.#reportedModelOf(managerId, modelLayer);
     try {
       await this.#onUsageObservation({
         ...observation,
+        ...(model === undefined ? {} : { model }),
         ...(observedBy === undefined ? {} : { observedBy }),
       });
     } catch (error) {

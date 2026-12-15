@@ -536,16 +536,36 @@ function availabilityOf(
 
 // 全体の期限と系列の期限のうち、いちばん遅いもの（過ぎたものも含む）。「この鍵がいつ使えるようになるか」を言う読み手が使う。
 // 全体の枠の resetsAt と突き合わせる読み手はこれを使わず cooldownUntil を読む
-export function tokenCoolingUntil(
-  token: Pick<AgentToken, 'cooldownUntil'> & {
-    modelCooldowns?: Partial<Record<ModelFamily, Pick<ModelCooldown, 'until'>>>;
-  },
-): number | undefined {
-  const untils = [
-    ...(token.cooldownUntil === undefined ? [] : [token.cooldownUntil]),
-    ...Object.values(token.modelCooldowns ?? {}).map((one) => one.until),
+export function tokenCoolingUntil(token: CoolingReadable): number | undefined {
+  return tokenCooling(token)?.until;
+}
+
+type CoolingReadable = Pick<AgentToken, 'cooldownUntil' | 'cooldownSource'> & {
+  modelCooldowns?: Partial<Record<ModelFamily, Pick<ModelCooldown, 'until' | 'source'>>>;
+};
+
+// 期限と、その期限を決めた記録の出所。同じ期限なら全体の欄を先にする
+export function tokenCooling(
+  token: CoolingReadable,
+): { until: number; source?: CooldownSource } | undefined {
+  const candidates: { until: number; source?: CooldownSource }[] = [
+    ...(token.cooldownUntil === undefined
+      ? []
+      : [
+          {
+            until: token.cooldownUntil,
+            ...(token.cooldownSource === undefined ? {} : { source: token.cooldownSource }),
+          },
+        ]),
+    ...Object.values(token.modelCooldowns ?? {}).map((one) => ({
+      until: one.until,
+      ...(one.source === undefined ? {} : { source: one.source }),
+    })),
   ];
-  return untils.length === 0 ? undefined : Math.max(...untils);
+  return candidates.reduce<{ until: number; source?: CooldownSource } | undefined>(
+    (best, one) => (best === undefined || one.until > best.until ? one : best),
+    undefined,
+  );
 }
 
 // 現役の指名をプールの行や設定と別に持つ: 行に active: boolean を置くと2行が同時に現役だと主張する形が作れ、設定の updatedAt に混ぜると回すたびに「人間が設定を変えた」ことになるため

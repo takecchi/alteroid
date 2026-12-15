@@ -7,7 +7,7 @@ import type { Job, JournalEntryInput } from './schema.js';
 import type { Stores } from './store.js';
 import type { SynthesizedNoticeLabel } from './synthesized-notice.js';
 import { matchNoticeResetAgainstPool, type NoticeResetMatch } from './token-reset-match.js';
-import type { AgentToken } from './token-pool.js';
+import { tokenCoolingUntil, type AgentToken } from './token-pool.js';
 import type { TokenRotatorObservation } from './token-rotator.js';
 import {
   parseRateLimitMemoryKey,
@@ -291,7 +291,8 @@ export class UsageWake {
           const stoppedAt = Date.parse(job.usageStoppedAt);
           const row = await readRow(identity.tokenId);
           if (!Number.isNaN(stoppedAt) && row !== undefined) {
-            const until = row.cooldownUntil;
+            // 系列だけの冷却も含めた最後の期限（tokenCoolingUntil）: (a) は保守側で、系列だけ冷えていた鍵も明けたら起こすため
+            const until = tokenCoolingUntil(row);
             const updatedAt = row.updatedAt === undefined ? NaN : Date.parse(row.updatedAt);
             returned =
               // 冷却明け: 止まった後に明けていて、もう過ぎている

@@ -679,6 +679,7 @@ export function journalEntryShape(entry: JournalEntryInput): string {
         (entry.generation === undefined ? '' : ` generation=${entry.generation}`) +
         (entry.earliestAt === undefined ? '' : ` earliestAt=${tag(entry.earliestAt)}`) +
         (entry.cooldownSource === undefined ? '' : ` cooldownSource=${tag(entry.cooldownSource)}`) +
+        (entry.modelFamily === undefined ? '' : ` modelFamily=${tag(entry.modelFamily)}`) +
         (entry.recoveredSource === undefined
           ? ''
           : ` recoveredSource=${tag(entry.recoveredSource)}`) +

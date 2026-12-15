@@ -57,13 +57,22 @@ export function createManualTokenTry(options: ManualTokenTryOptions): ManualToke
     const cooling = tokenAvailabilityAt(token, at) === 'cooling';
     if (verdict.verdict === 'usable') {
       if (!cooling) return { kind: 'passed', cooldownCleared: false } as const;
-      const outcome = await options.recordTrialSuccess({ tokenId: token.id });
+      const outcome = await options.recordTrialSuccess({
+        tokenId: token.id,
+        ...(options.trial.model === undefined ? {} : { model: options.trial.model }),
+      });
       await options.onOutcome(outcome);
       return { kind: 'passed', cooldownCleared: true, outcome } as const;
     }
     if (verdict.verdict === 'unusable') {
       // 冷却中でない鍵の拒否を `recordTrialVerdict` へ渡さない: retryAt 付きだと冷却を書き、確認として返すだけの約束が破れるため
-      if (cooling) await options.recordTrialVerdict({ tokenId: token.id, verdict });
+      if (cooling) {
+        await options.recordTrialVerdict({
+          tokenId: token.id,
+          verdict,
+          ...(options.trial.model === undefined ? {} : { model: options.trial.model }),
+        });
+      }
       return { kind: 'rejected', reason: verdict.reason, cooldownKept: cooling } as const;
     }
     return { kind: 'undecidable', reason: verdict.reason } as const;

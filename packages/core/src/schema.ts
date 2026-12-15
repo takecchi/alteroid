@@ -23,6 +23,7 @@ import type {
 } from './unpushed-work-observation-format.js';
 // 書き写さず `usage.js` から読む: 日誌の `turn_usage.layer` / `.site` / `.models` は台帳（`UsageStore`）の同名の列と同じ値であるべきなため
 import { MEMORY_SLUG_RULE, PRACTICE_SLUG_RULE } from './slug-rule.js';
+import { modelFamilySchema } from './token-model-scope.js';
 import { usageLayerSchema, usageSiteSchema, usageTotalsSchema } from './usage.js';
 
 export const turnFailureKindSchema = z.enum(['auth', 'quota', 'other']);
@@ -599,6 +600,8 @@ export const journalEntrySchema = z.discriminatedUnion('type', [
     earliestAt: isoDateTime.optional(),
     // `default` で埋めない: 無いことは「推測ではない」ではなく、出所を持たない行（この欄を書かない版・以前の行）のため
     cooldownSource: z.enum(['quota_reset', 'overage_reset', 'notice_text', 'default']).optional(),
+    // 系列だけを冷やした回だけ入る（#6973）。無いことは「鍵まるごと」: 欄を持たない版・以前の行と同じ読み方になる
+    modelFamily: modelFamilySchema.optional(),
     // `turn_success` は残す: 試しの成功を `turn_success` と書いていた版の行が日誌に残っており、読めなくなるため
     recoveredSource: z.enum(['account_probe', 'turn_success', 'trial']).optional(),
     noticeText: z.string().optional(),
