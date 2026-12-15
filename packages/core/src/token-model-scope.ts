@@ -13,6 +13,19 @@ export function modelFamilyOf(model: string | undefined): ModelFamily | undefine
   return modelFamilySchema.options.find((family) => lower.includes(family));
 }
 
+// 系列の重なりは先に出た1つに畳む。系列が分からないモデル文字列は落とさず、文字列そのもので1件に畳む（落とすと、使われているモデルが試されない）
+export function foldModelsByFamily(models: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const kept: string[] = [];
+  for (const model of models) {
+    const key = modelFamilyOf(model) ?? `model:${model}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    kept.push(model);
+  }
+  return kept;
+}
+
 export type LimitScope =
   | { kind: 'global' }
   | {

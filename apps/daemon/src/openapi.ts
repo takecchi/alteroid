@@ -2105,6 +2105,9 @@ export async function buildOpenApiDocument(): Promise<unknown> {
     reportedModelFamilies() {
       throw new Error('spec 生成専用のスタブ: runner のモデルの名乗りは持たない');
     },
+    reportedModels() {
+      throw new Error('spec 生成専用のスタブ: runner のモデルの名乗りは持たない');
+    },
     runnerReportedAnthropicRoute() {
       throw new Error('spec 生成専用のスタブ: runner の経路の名乗りは持たない');
     },

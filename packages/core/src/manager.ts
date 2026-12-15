@@ -5,7 +5,7 @@ import type { ArchiveReceiver } from './archive-receiver.js';
 import type { AutoFold } from './auto-fold.js';
 import { DAEMON_RUNNER_REGISTRY_SOURCE } from './daemon-self-notice.js';
 import type { DenialRenotifier } from './denial-renotify.js';
-import { modelFamilyOf, type ModelFamily } from './token-model-scope.js';
+import { foldModelsByFamily, modelFamilyOf, type ModelFamily } from './token-model-scope.js';
 import {
   journalEntryShape,
   noteBackgroundFailure,
@@ -1001,6 +1001,8 @@ export interface ManagerPool {
   runnerReportedModels(runnerId: string): { manager?: string; worker?: string } | undefined;
   /** 名乗った runner の manager・作業者のモデルの系列（重複なし）。鍵を借りている系列を回し手が知るために使う。 */
   reportedModelFamilies(): ModelFamily[];
+  /** 名乗った runner の manager・作業者のモデル（系列ごとに先に名乗られた1つ。系列が分からない文字列も残す）。鍵の試しが使われている系列を試すために使う。 */
+  reportedModels(): string[];
   /** 表示用。`undefined` は不明で、`[]` の「何も置かれていない」とは別。 */
   runnerReportedAnthropicRoute(runnerId: string): readonly string[] | undefined;
   /**
@@ -3702,6 +3704,16 @@ class Pool implements ManagerPool {
       }
     }
     return [...families];
+  }
+
+  reportedModels(): string[] {
+    const models: string[] = [];
+    for (const reported of this.#runnerModels.values()) {
+      for (const model of [reported.manager, reported.worker]) {
+        if (model !== undefined) models.push(model);
+      }
+    }
+    return foldModelsByFamily(models);
   }
 
   runnerReportedAnthropicRoute(runnerId: string): readonly string[] | undefined {

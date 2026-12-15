@@ -63,12 +63,15 @@ export {
   doubledTrialIntervalMs,
   runTokenTrial,
   selectTokenForTrial,
+  trialModelsOf,
+  type TokenTrialModel,
   type TokenTrialPort,
 } from './token-trial.js';
 export {
   MANUAL_TOKEN_TRY_MIN_INTERVAL_MS,
   createManualTokenTry,
   type ManualTokenTry,
+  type ManualTokenTryModelResult,
   type ManualTokenTryRefusal,
   type ManualTokenTryResult,
 } from './token-manual-try.js';
@@ -640,6 +643,7 @@ export {
   type TokenRotationSettings,
 } from './token-pool.js';
 export {
+  foldModelsByFamily,
   limitScopeOf,
   modelFamilyOf,
   modelFamilySchema,

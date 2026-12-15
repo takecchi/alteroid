@@ -42,6 +42,7 @@ import {
   noteDroppedRecord,
   DAILY_REPORT_RETRY_DELAYS_MS,
   tokenAvailabilityAt,
+  foldModelsByFamily,
   modelFamilyOf,
   distributionOf,
   DEFAULT_TOKEN_ROTATION_SETTINGS,
@@ -806,6 +807,7 @@ export async function main(): Promise<void> {
   // 器の環境変数（`CLAUDE_CODE_OAUTH_TOKEN`）へフォールバックしない: トークンプールは DB 駆動のみで、通る行が無い状態を環境変数で埋め合わせる経路を残さないため。
   // 鍵を借りている系列: クローンと、名乗った runner の manager・作業者。クローンは後で作るので、作った後に差し込む
   let managerFamiliesInUse: () => ModelFamily[] = () => [];
+  let managerModelsInUse: () => string[] = () => [];
   const tokenRotator = createTokenRotator({
     stores,
     writeLock: tokenPoolWriteLock,
@@ -953,6 +955,7 @@ export async function main(): Promise<void> {
   });
 
   managerFamiliesInUse = () => clone.managers.reportedModelFamilies();
+  managerModelsInUse = () => clone.managers.reportedModels();
 
   // 写しを読み直してから見る: 非同期で読むため、空のまま見ると正本に置かれた接続先を見落とす。
   await credentialService.fingerprints().catch(() => undefined);
@@ -1232,12 +1235,14 @@ export async function main(): Promise<void> {
   const tokenTrialPort: TokenTrialPort = {
     // 試したモデルを記録の口へ渡す: 系列だけの上限なら、その系列の冷却だけを書き・消すため
     model: cloneModel,
-    trial: (token) =>
+    // clone のモデルが先頭、続いて runner が名乗った manager・作業者のモデル。名乗りが無ければ clone のモデルだけ
+    modelsInUse: () => foldModelsByFamily([cloneModel, ...managerModelsInUse()]),
+    trial: (token, trialOptions) =>
       runTokenTrial(query, {
         token: token.value,
         cwd: paths.root,
-        // クローンの層と同じモデルを渡す: 枠がモデル別のことがあり、層とモデルが違うと試しが通っても層は通らない偽陽性になるため。
-        model: cloneModel,
+        // 層と同じモデルを渡す: 枠がモデル別のことがあり、層とモデルが違うと試しが通っても層は通らない偽陽性になるため。
+        model: trialOptions?.model ?? cloneModel,
         withheldEnvKeys: storage.withheldEnvKeys,
       }),
   };

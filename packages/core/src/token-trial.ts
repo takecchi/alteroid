@@ -10,6 +10,7 @@ import {
   type AgentToken,
   type TokenCredential,
 } from './token-pool.js';
+import { foldModelsByFamily, modelFamilyOf, type ModelFamily } from './token-model-scope.js';
 import { toRateLimitFacts } from './usage-limits.js';
 import { redactEnvSecrets } from './redact-env-secrets.js';
 import { describeProbeError } from './usage-probe.js';
@@ -74,7 +75,29 @@ export function describeTrialFailureFold(failureCount: number): string {
 export interface TokenTrialPort {
   // 試しが走るモデル（別名でも完全な id でもよい）。試しの結果を記録する口（recordTrialVerdict / recordTrialSuccess）へ渡す。無ければ系列は決まらず、鍵まるごとの記録になる
   readonly model?: string;
-  trial(token: { id: string } & TokenCredential): Promise<TokenCandidateVerdict>;
+  // 使われている系列ごとの代表のモデル（clone の系列が先頭。#6973 の3）。無いか空なら `model` だけで試す
+  modelsInUse?(): readonly string[];
+  // `options.model` を渡さなければ `model` で試す
+  trial(
+    token: { id: string } & TokenCredential,
+    options?: { model?: string },
+  ): Promise<TokenCandidateVerdict>;
+}
+
+export interface TokenTrialModel {
+  // 試すモデル。ポートに model も modelsInUse も無いときだけ無い（試しの口の既定のモデルで1回試す）
+  model?: string;
+  family?: ModelFamily;
+}
+
+export function trialModelsOf(port: Pick<TokenTrialPort, 'model' | 'modelsInUse'>): TokenTrialModel[] {
+  const inUse = port.modelsInUse?.() ?? [];
+  const models = foldModelsByFamily(inUse.length > 0 ? inUse : port.model === undefined ? [] : [port.model]);
+  if (models.length === 0) return [{}];
+  return models.map((model) => {
+    const family = modelFamilyOf(model);
+    return { model, ...(family === undefined ? {} : { family }) };
+  });
 }
 
 const TOKEN_TRIAL_PROMPT_TEXT = 'ping';
