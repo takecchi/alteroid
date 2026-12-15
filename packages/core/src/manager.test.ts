@@ -2681,6 +2681,37 @@ describe('消費を台帳へ積む', () => {
     await s.pool.stop();
   });
 
+  it('観測の model: runner が hello で名乗った managerModel を、成功の観測に載せる（#6973）', async () => {
+    const stores = createMemoryStores();
+    await stores.jobs.putJob(runningJob);
+    const fake = swappableRunner();
+    const seen: TokenRotatorObservation[] = [];
+    const s = setup(undefined, {
+      stores,
+      runner: fake.runner,
+      tokenIdentity: () => ({ tokenId: 'tok-a', generation: 5 }),
+      onUsageObservation: async (o) => {
+        seen.push(o);
+      },
+    });
+    await s.pool.restore();
+
+    fake.helloWithModels({ managerModel: 'claude-fable-5-2', workerModel: 'sonnet' });
+    await expect
+      .poll(() => s.pool.runnerReportedModels?.('runner-primary'))
+      .toEqual({ manager: 'claude-fable-5-2', worker: 'sonnet' });
+    fake.usage('mgr-spend', { opus: usage({ costUsd: 1 }) }, 'sess-1', true);
+    await expect.poll(() => seen.length, { timeout: 2000 }).toBeGreaterThan(0);
+
+    expect(seen[0]).toEqual({
+      succeeded: true,
+      model: 'claude-fable-5-2',
+      observedBy: { tokenId: 'tok-a', generation: 5 },
+    });
+
+    await s.pool.stop();
+  });
+
   // 枠で落ちたターンを成功と読まない: usage の到着だけで成功を渡すと、recovered → 委譲 → また枠、を無限に往復するため。
   it.each([
     ['応答ではなかった（answered: false。枠で落ちた is_error のターン）', false],

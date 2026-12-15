@@ -2965,11 +2965,14 @@ describe('冷却の記録に、期限の出所を残す', () => {
     const at = Date.parse('2026-09-08T09:00:00.000Z');
     const { row } = await coolWith({ kind: 'seven_day_opus', status: 'rejected', resetsAt: at });
 
-    expect(row?.cooldownUntil).toBe(at);
-    expect(row?.lastRejectedReason).toContain('枠: seven_day_opus');
-    expect(row?.lastRejectedReason).toContain('status: rejected');
-    expect(row?.lastRejectedReason).toContain('冷却の期限は枠の resetsAt から');
-    expect(row?.lastRejectedReason).toContain('2026-09-08T09:00:00.000Z');
+    // seven_day_opus は系列だけの冷却（#6973）: 鍵まるごとの欄ではなく modelCooldowns.opus に残る
+    expect(row?.cooldownUntil).toBeUndefined();
+    const entry = row?.modelCooldowns?.opus;
+    expect(entry?.until).toBe(at);
+    expect(entry?.reason).toContain('枠: seven_day_opus');
+    expect(entry?.reason).toContain('status: rejected');
+    expect(entry?.reason).toContain('冷却の期限は枠の resetsAt から');
+    expect(entry?.reason).toContain('2026-09-08T09:00:00.000Z');
   });
 
   it('課金枠の overageResetsAt から採ったなら、そう書く', async () => {

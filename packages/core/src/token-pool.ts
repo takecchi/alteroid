@@ -478,7 +478,8 @@ export function markTokenUsable(
   // 消す側を数え上げる（残す側ではなく）: 残す側を並べると、列が増えたとき成功したときだけ黙って落ち、いちばん気づきにくいため
   const next: AgentToken = { ...token, updatedAt: at };
   if (options?.family !== undefined && token.modelCooldowns !== undefined) {
-    const { [options.family]: _cleared, ...rest } = token.modelCooldowns;
+    const rest = { ...token.modelCooldowns };
+    delete rest[options.family];
     if (Object.keys(rest).length === 0) delete next.modelCooldowns;
     else next.modelCooldowns = rest;
   }

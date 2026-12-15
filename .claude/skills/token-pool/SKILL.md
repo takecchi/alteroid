@@ -252,6 +252,7 @@ probe が読むのは**アカウントの枠**（`five_hour` / `seven_day` / …
 | `createdAt` / `updatedAt`              | 行を置いた時刻 / 最後に変わった時刻                                                                                                                                                                                                    |
 | `recovery`（**保存されない。導出値**） | その文言が時間で戻るか（`time` / `action` / `unknown`）。読むたびに文言から導く                                                                                                                                                        |
 
+- **系列だけの冷却は `modelCooldowns[系列]` に別に残る**（#6973）。`seven_day_opus` / `seven_day_sonnet`、または通知の文言（Fable / Opus / Sonnet / Haiku の枠）が系列を指すときだけで、`five_hour` / `seven_day` / `overage` は文言より先に鍵まるごと扱い。系列だけのときは `cooldownUntil` 等の鍵まるごとの欄を書かない。系列を読まない読み手は「冷えている」と読む（保守側）。成功で消えるのは同じ系列の記録だけ。`seven_day_overage_included` の系列の読みは推測（未検証）。
 - **使えることを確認できたら、上の記録は消える**（`markTokenUsable`）。消えるのは記録だけで、値も `disabledAt`（人間が外した印）も残る
 - **`updatedAt` は「実際に変わった行」にだけ立つ。** `PUT /tokens` は全文置換だが、全行に判を押すと「最後に誰かが `PUT` を打った時刻」に化けて、どの行がいつ変わったかが取れなくなる
 - **`createdAt` が無い行がある。** PR1 の版で置かれた行がそれで、**`now()` で埋め直していない**（埋めると「いま作られた」という嘘になる）。CLI はその行を出さない

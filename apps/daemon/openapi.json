@@ -4015,6 +4015,10 @@
                           "type": "string",
                           "enum": ["quota_reset", "overage_reset", "notice_text", "default"]
                         },
+                        "modelFamily": {
+                          "type": "string",
+                          "enum": ["fable", "opus", "sonnet", "haiku"]
+                        },
                         "recoveredSource": {
                           "type": "string",
                           "enum": ["account_probe", "turn_success", "trial"]
@@ -9754,6 +9758,10 @@
                                 "type": "string",
                                 "enum": ["quota_reset", "overage_reset", "notice_text", "default"]
                               },
+                              "modelFamily": {
+                                "type": "string",
+                                "enum": ["fable", "opus", "sonnet", "haiku"]
+                              },
                               "recoveredSource": {
                                 "type": "string",
                                 "enum": ["account_probe", "turn_success", "trial"]
@@ -12205,6 +12213,10 @@
                         "cooldownSource": {
                           "type": "string",
                           "enum": ["quota_reset", "overage_reset", "notice_text", "default"]
+                        },
+                        "modelFamily": {
+                          "type": "string",
+                          "enum": ["fable", "opus", "sonnet", "haiku"]
                         },
                         "recoveredSource": {
                           "type": "string",
@@ -16784,6 +16796,10 @@
                                   "type": "string",
                                   "enum": ["quota_reset", "overage_reset", "notice_text", "default"]
                                 },
+                                "modelFamily": {
+                                  "type": "string",
+                                  "enum": ["fable", "opus", "sonnet", "haiku"]
+                                },
                                 "recoveredSource": {
                                   "type": "string",
                                   "enum": ["account_probe", "turn_success", "trial"]
@@ -18837,6 +18853,10 @@
                                 "cooldownSource": {
                                   "type": "string",
                                   "enum": ["quota_reset", "overage_reset", "notice_text", "default"]
+                                },
+                                "modelFamily": {
+                                  "type": "string",
+                                  "enum": ["fable", "opus", "sonnet", "haiku"]
                                 },
                                 "recoveredSource": {
                                   "type": "string",
@@ -20892,6 +20912,10 @@
                                 "type": "string",
                                 "enum": ["quota_reset", "overage_reset", "notice_text", "default"]
                               },
+                              "modelFamily": {
+                                "type": "string",
+                                "enum": ["fable", "opus", "sonnet", "haiku"]
+                              },
                               "recoveredSource": {
                                 "type": "string",
                                 "enum": ["account_probe", "turn_success", "trial"]
@@ -22936,6 +22960,10 @@
                               "cooldownSource": {
                                 "type": "string",
                                 "enum": ["quota_reset", "overage_reset", "notice_text", "default"]
+                              },
+                              "modelFamily": {
+                                "type": "string",
+                                "enum": ["fable", "opus", "sonnet", "haiku"]
                               },
                               "recoveredSource": {
                                 "type": "string",

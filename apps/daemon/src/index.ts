@@ -988,7 +988,9 @@ export async function main(): Promise<void> {
     if (outcome.kind === 'ignored') return;
     if (outcome.kind === 'cooled') {
       const cooldownAt =
-        outcome.cooldownUntil === undefined ? undefined : new Date(outcome.cooldownUntil).toISOString();
+        outcome.cooldownUntil === undefined
+          ? undefined
+          : new Date(outcome.cooldownUntil).toISOString();
       // 系列だけを冷やしたときは、全体の枠が尽きたと読まれない文にする: 他の系列ではこの鍵は止まっていない
       const head =
         outcome.modelFamily === undefined
