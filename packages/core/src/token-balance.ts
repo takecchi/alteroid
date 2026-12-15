@@ -76,7 +76,8 @@ export interface BalancedTokenPickInput {
 export function selectBalancedToken(input: BalancedTokenPickInput): TokenSelection {
   const excluded = new Set(input.exclude ?? []);
   const isReady =
-    input.isReady ?? ((token: AgentToken, at: number) => tokenAvailabilityAt(token, at) === 'ready');
+    input.isReady ??
+    ((token: AgentToken, at: number) => tokenAvailabilityAt(token, at) === 'ready');
   const ready = input.tokens.filter((token) => !excluded.has(token.id) && isReady(token, input.at));
   if (ready.length === 0) {
     return selectNextToken(input.tokens, {

@@ -122,6 +122,8 @@ export type TokenRotationOutcome =
       reason?: TokenReconsiderReason;
       recovered?: { tokenId: string; label: string; source: TokenVerdictOrigin['source'] };
       reopened?: { tokenId: string; label: string; cooldownUntil: string };
+      // 系列だけの上限で回さなかった回に入る
+      modelFamily?: ModelFamily;
       staleRun?: number;
       why: string;
     }
@@ -190,6 +192,11 @@ interface TokenRotatorOptions {
   spread: TokenSpreadPort;
   now?: () => Date;
   writeLock?: TokenPoolWriteLock;
+  /**
+   * いま鍵を借りている系列（クローンの系列と、名乗った runner の manager・作業者の系列）。
+   * 全体の冷却で回すとき、これらすべてで使える鍵を先に選び、無ければ全体の冷却が無い鍵を選ぶ。渡さなければ保守側（系列の冷却が生きている鍵は選ばない）。
+   */
+  familiesInUse?: () => readonly ModelFamily[];
 }
 
 export type TokenRestoreOutcome =
@@ -264,6 +271,21 @@ export interface CandidateSweep {
   ranOut?: Extract<TokenSelection, { kind: 'none' }>;
   stoppedByBudget: boolean;
 }
+
+// 回す先の候補の選び方。primary が先、無ければ fallback。どちらも無ければ保守側（tokenAvailabilityAt。系列だけ冷えた鍵も冷却中）
+interface SweepReadiness {
+  primary?: (token: AgentToken, at: number) => boolean;
+  fallback?: (token: AgentToken, at: number) => boolean;
+}
+
+function defaultReadiness(): SweepReadiness {
+  return {};
+}
+
+const readyIn =
+  (families: readonly ModelFamily[]) =>
+  (token: AgentToken, at: number): boolean =>
+    tokenAvailabilityFor(token, families, at) === 'ready';
 
 // 遅い鍵へ park し直さない: 増えた世代が走行中の観測を全部 stale にするため
 function parkImprovesOn(
@@ -436,6 +458,11 @@ export function createTokenRotator(options: TokenRotatorOptions): TokenRotator {
       .map((entry) => entry.facts);
   }
 
+  function wholeCooldownReadiness(): SweepReadiness {
+    const inUse = options.familiesInUse?.();
+    return inUse === undefined ? {} : { primary: readyIn(inUse), fallback: readyIn([]) };
+  }
+
   // 並列に回さない: 同じ文言が2本同時に届くとプールを一気に食うため
   const { run: serial } = createSerialQueue();
 
@@ -502,6 +529,7 @@ export function createTokenRotator(options: TokenRotatorOptions): TokenRotator {
     startTokens: readonly AgentToken[],
     exclude: readonly string[],
     settings: TokenRotationSettings,
+    readiness: SweepReadiness = defaultReadiness(),
   ): Promise<CandidateSweep> {
     const tried = new Set<string>(exclude);
     const sweepStartedAt = now().getTime();
@@ -516,10 +544,20 @@ export function createTokenRotator(options: TokenRotatorOptions): TokenRotator {
     let stoppedByBudget = false;
 
     for (;;) {
-      const selection = selectNextToken(sweptTokens, {
-        at: now().getTime(),
+      const selectAt = now().getTime();
+      const primary = selectNextToken(sweptTokens, {
+        at: selectAt,
         exclude: [...tried],
+        ...(readiness.primary === undefined ? {} : { isReady: readiness.primary }),
       });
+      const selection =
+        primary.kind === 'none' && readiness.fallback !== undefined
+          ? selectNextToken(sweptTokens, {
+              at: selectAt,
+              exclude: [...tried],
+              isReady: readiness.fallback,
+            })
+          : primary;
       if (selection.kind === 'none') {
         ranOut = selection;
         break;
@@ -878,15 +916,38 @@ export function createTokenRotator(options: TokenRotatorOptions): TokenRotator {
         }
 
         const outgoingId = active?.tokenId;
+        const scope = scopeOfObservation(observation);
         const afterCoolDown =
           outgoingId === undefined
             ? tokens
-            : await coolDown(outgoingId, settings, observation, scopeOfObservation(observation));
+            : await coolDown(outgoingId, settings, observation, scope);
+
+        // 系列だけの上限: その系列で使える候補が現役以外に無ければ回さない（park も exhausted もしない）。
+        // 他の系列は現役の鍵のまま走れるので、回すと走っている manager・作業者を巻き添えにする
+        if (outgoingId !== undefined && scope.kind === 'model') {
+          const family = scope.family;
+          const checkedAt = now().getTime();
+          const hasCandidate = afterCoolDown.some(
+            (token) => token.id !== outgoingId && readyIn([family])(token, checkedAt),
+          );
+          if (!hasCandidate) {
+            return {
+              kind: 'ignored' as const,
+              signal: decision.signal,
+              freshness,
+              modelFamily: family,
+              why: `系列 ${family} だけ止まった。${family} で使える候補が無いので回さない（他の系列は、この鍵のまま走れる）`,
+            };
+          }
+        }
 
         const sweep = await sweepCandidates(
           afterCoolDown,
           outgoingId === undefined ? [] : [outgoingId],
           settings,
+          scope.kind === 'model' && outgoingId !== undefined
+            ? { primary: readyIn([scope.family]) }
+            : wholeCooldownReadiness(),
         );
         return finishSweep({
           sweep,
@@ -1077,7 +1138,12 @@ export function createTokenRotator(options: TokenRotatorOptions): TokenRotator {
     if (currentId === undefined) {
       const unnominated = unnominatedDecision({ reason, settingsRead });
       if (unnominated.kind === 'ignored') return unnominated.outcome;
-      const sweep = await sweepCandidates(tokens, [], unnominated.settings);
+      const sweep = await sweepCandidates(
+        tokens,
+        [],
+        unnominated.settings,
+        wholeCooldownReadiness(),
+      );
       return finishSweep({
         sweep,
         active: null,
@@ -1095,7 +1161,7 @@ export function createTokenRotator(options: TokenRotatorOptions): TokenRotator {
     const respreadTarget = respreadTargetOf({ reason, currentRow, spreadMark, active });
     if (
       respreadTarget !== undefined &&
-      tokenAvailabilityAt(respreadTarget.currentRow, now().getTime()) === 'ready'
+      tokenAvailabilityFor(respreadTarget.currentRow, [], now().getTime()) === 'ready'
     ) {
       const placed = await nominateRow(
         respreadTarget.currentRow,
@@ -1172,7 +1238,14 @@ export function createTokenRotator(options: TokenRotatorOptions): TokenRotator {
     }
 
     const row = pool.find((token) => token.id === currentId);
-    const availability = row === undefined ? 'dangling' : tokenAvailabilityAt(row, now().getTime());
+    // 「現役が通らないか」は全体の冷却だけで見る: 系列だけ冷えた現役を、毎目盛り回そうとしない・exhausted にしない
+    // （他の系列で走っている manager・作業者を巻き添えにしないため。系列だけの上限で回すかは observe が決める）
+    // 時刻は1度だけ読む（以下の reopened の判定も同じ時刻で見る）
+    const checkedAt = row === undefined ? undefined : now().getTime();
+    const availability =
+      row === undefined || checkedAt === undefined
+        ? 'dangling'
+        : tokenAvailabilityFor(row, [], checkedAt);
 
     if (availability === 'ready') {
       // reopened の判定より前に置く: 後ろだと明けた合図を出して返り、probe で通らないと観測した事実が消えるため
@@ -1188,9 +1261,12 @@ export function createTokenRotator(options: TokenRotatorOptions): TokenRotator {
       // rotateOn: 'off' でも出す: あれは勝手に鍵を移すなであって、止まったままにしておけではないため
       // 全体と系列の期限のうち最後のものを合図の鍵にする（tokenCoolingUntil。過ぎた期限は掃除していないので最後の期限が残っている）: 系列だけ冷えていた現役も、明けたら層を起こすため
       const lastCooldownUntil = row === undefined ? undefined : tokenCoolingUntil(row);
+      // 系列の冷却がまだ生きているあいだは出さない: 明けたのは全体だけで、止まっていたクローンを起こしても通らないため
       if (
         row !== undefined &&
         lastCooldownUntil !== undefined &&
+        checkedAt !== undefined &&
+        tokenAvailabilityAt(row, checkedAt) === 'ready' &&
         announcedReopen.get(row.id) !== lastCooldownUntil
       ) {
         announcedReopen.set(row.id, lastCooldownUntil);
@@ -1210,7 +1286,12 @@ export function createTokenRotator(options: TokenRotatorOptions): TokenRotator {
     const strandedDecision = strandedDecisionOf({ reason, stranded, settingsRead });
     if (strandedDecision.kind === 'ignored') return strandedDecision.outcome;
 
-    const sweep = await sweepCandidates(pool, [currentId], strandedDecision.settings);
+    const sweep = await sweepCandidates(
+      pool,
+      [currentId],
+      strandedDecision.settings,
+      wholeCooldownReadiness(),
+    );
     return finishSweep({
       sweep,
       active,
@@ -1437,7 +1518,13 @@ export function tokenRotationEntry(
       label: outcome.reopened.label,
     };
   }
-  return { ...common, event: 'not_rotated' };
+  return {
+    ...common,
+    event: 'not_rotated',
+    ...(outcome.kind === 'ignored' && outcome.modelFamily !== undefined
+      ? { modelFamily: outcome.modelFamily }
+      : {}),
+  };
 }
 
 export function tokenRestoreEntry(outcome: TokenRestoreOutcome): TokenRotationEntry | null {

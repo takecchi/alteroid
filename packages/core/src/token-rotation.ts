@@ -242,7 +242,8 @@ export function selectNextToken(
   const eligible = ordered.filter((token) => !excluded.has(token.id));
 
   const isReady =
-    options.isReady ?? ((token: AgentToken, at: number) => tokenAvailabilityAt(token, at) === 'ready');
+    options.isReady ??
+    ((token: AgentToken, at: number) => tokenAvailabilityAt(token, at) === 'ready');
   const ready = eligible.find((token) => isReady(token, options.at));
   if (ready !== undefined) return { kind: 'candidate', token: ready };
 

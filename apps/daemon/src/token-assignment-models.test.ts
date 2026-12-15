@@ -1,0 +1,146 @@
+import type { AccountUsageState, AgentToken } from '@alteroid/core';
+import { describe, expect, it } from 'vitest';
+
+import { CLONE_ASSIGNMENT_UNIT, createTokenAssignmentBook } from './token-assignment.js';
+
+const AT = Date.parse('2026-12-15T10:00:00Z');
+const LATER = AT + 60_000;
+
+const CLONE_HINT = { models: { tiers: [['fable' as const]] } };
+const MANAGER_HINT = {
+  models: { tiers: [['opus' as const, 'sonnet' as const], ['opus' as const]] },
+};
+
+function token(id: string, order: number, extra: Partial<AgentToken> = {}): AgentToken {
+  return { id, label: `label-${id}`, value: `tok-fake-${id}`, order, ...extra };
+}
+
+const cooled = (family: 'fable' | 'opus' | 'sonnet'): Pick<AgentToken, 'modelCooldowns'> => ({
+  modelCooldowns: { [family]: { until: LATER, rejectedAt: '2026-12-15T10:00:00Z', reason: 'x' } },
+});
+
+function usage(windows: { kind: string; utilization: number }[]): AccountUsageState {
+  return {
+    state: 'ok',
+    usage: { at: '2026-12-15T10:00:00Z', limitsAvailable: true, windows },
+  } as AccountUsageState;
+}
+
+function book(tokens: AgentToken[], loads: Record<string, AccountUsageState> = {}) {
+  const state = { tokens, loads };
+  const b = createTokenAssignmentBook({
+    readTokens: async () => state.tokens,
+    balanced: async () => true,
+    loads: () => Object.entries(state.loads).map(([tokenId, s]) => ({ tokenId, state: s })),
+    now: () => AT,
+  });
+  return { b, state };
+}
+
+describe('借りる側のモデルを見た割り当て（#6973 の2）', () => {
+  it('Fable だけ冷えた鍵は、manager（opus+sonnet）には配られ、clone（fable）には配られない', async () => {
+    const { b } = book([token('a', 0, cooled('fable'))]);
+    expect(await b.assign(CLONE_ASSIGNMENT_UNIT, CLONE_HINT)).toBeUndefined();
+    expect((await b.assign('mgr-1', MANAGER_HINT))?.tokenId).toBe('a');
+  });
+
+  it('全体の冷却の鍵は、manager にも clone にも配られない', async () => {
+    const { b } = book([token('a', 0, { cooldownUntil: LATER })]);
+    expect(await b.assign(CLONE_ASSIGNMENT_UNIT, CLONE_HINT)).toBeUndefined();
+    expect(await b.assign('mgr-1', MANAGER_HINT)).toBeUndefined();
+  });
+
+  it('manager は opus でも sonnet でも使える鍵を先に選ぶ。sonnet だけ冷えた鍵しか無ければそれを配る（止めない）', async () => {
+    const both = book([token('a', 0, cooled('sonnet')), token('b', 1)]);
+    expect((await both.b.assign('mgr-1', MANAGER_HINT))?.tokenId).toBe('b');
+    const only = book([token('a', 0, cooled('sonnet'))]);
+    expect((await only.b.assign('mgr-1', MANAGER_HINT))?.tokenId).toBe('a');
+  });
+
+  it('models を渡さない作業単位は今と同じ（系列の冷却が生きている鍵を使わない）', async () => {
+    const { b } = book([token('a', 0, cooled('fable'))]);
+    expect(await b.assign('mgr-1')).toBeUndefined();
+    expect(await b.assign(CLONE_ASSIGNMENT_UNIT)).toBeUndefined();
+  });
+
+  it('Fable の冷却で evacuate しても manager は移らず、clone だけが移る', async () => {
+    const { b, state } = book([token('a', 0)]);
+    await b.assign(CLONE_ASSIGNMENT_UNIT, CLONE_HINT);
+    await b.assign('mgr-1', MANAGER_HINT);
+    const managerBefore = b.target('mgr-1');
+    expect(managerBefore?.tokenId).toBe('a');
+    state.tokens = [token('a', 0, cooled('fable')), token('b', 1)];
+
+    const result = await b.evacuate('a');
+
+    expect(result.moved.map((move) => move.unitId)).toEqual([CLONE_ASSIGNMENT_UNIT]);
+    expect(b.target('mgr-1')).toEqual(managerBefore);
+    expect(b.target(CLONE_ASSIGNMENT_UNIT)?.tokenId).toBe('b');
+  });
+
+  it('使える鍵が無ければ clone は割り当て待ちになり、Fable で使える鍵ができた reconcile で from の無い moved として割り当てられる', async () => {
+    const { b, state } = book([token('a', 0)]);
+    await b.assign(CLONE_ASSIGNMENT_UNIT, CLONE_HINT);
+    await b.assign('mgr-1', MANAGER_HINT);
+    state.tokens = [token('a', 0, cooled('fable'))];
+    const evacuated = await b.evacuate('a');
+    expect(evacuated.stranded).toEqual([CLONE_ASSIGNMENT_UNIT]);
+    expect(b.target('mgr-1')?.tokenId).toBe('a');
+
+    expect((await b.reconcile()).moved).toEqual([]);
+    state.tokens = [token('a', 0, cooled('fable')), token('b', 1)];
+    const result = await b.reconcile();
+
+    expect(result.moved).toHaveLength(1);
+    expect(result.moved[0]?.unitId).toBe(CLONE_ASSIGNMENT_UNIT);
+    expect(result.moved[0]?.from).toBeUndefined();
+    expect(result.moved[0]?.to.tokenId).toBe('b');
+    expect(b.target(CLONE_ASSIGNMENT_UNIT)?.tokenId).toBe('b');
+    // 取れた後は待たない
+    expect((await b.reconcile()).moved).toEqual([]);
+  });
+
+  it('reconcile を何度呼んでも、段が下がっただけの manager は移らない', async () => {
+    const { b, state } = book([token('a', 0), token('b', 1)], {
+      a: usage([{ kind: 'five_hour', utilization: 10 }]),
+      b: usage([{ kind: 'five_hour', utilization: 50 }]),
+    });
+    const first = await b.assign('mgr-1', MANAGER_HINT);
+    expect(first?.tokenId).toBe('a');
+    state.tokens = [token('a', 0, cooled('sonnet')), token('b', 1)];
+    for (let i = 0; i < 3; i += 1) {
+      expect((await b.reconcile()).moved).toEqual([]);
+    }
+    expect(b.target('mgr-1')?.generation).toBe(first?.generation);
+    expect(b.target('mgr-1')?.tokenId).toBe('a');
+    // 続きの鍵も、より上の段の鍵が他に在れば替わる（新しい作業を移す側）が、評価は assign のときだけ
+    expect((await b.assign('mgr-1', { ...MANAGER_HINT, prior: 'a' }))?.tokenId).toBe('b');
+  });
+
+  it('同じ runner（コンテナ）の新しい委譲は、同じ鍵へ寄る（今と同じ）', async () => {
+    const { b } = book([token('a', 0), token('b', 1)], {
+      a: usage([{ kind: 'five_hour', utilization: 10 }]),
+      b: usage([{ kind: 'five_hour', utilization: 20 }]),
+    });
+    const first = await b.assign('mgr-1', { ...MANAGER_HINT, container: 'runner-1' });
+    const second = await b.assign('mgr-2', { ...MANAGER_HINT, container: 'runner-1' });
+    expect(second?.tokenId).toBe(first?.tokenId);
+  });
+
+  it('Fable の窓が 100%・全体の窓が 10% の鍵は、opus の作業単位から見て 90% 規則で追い出されない', async () => {
+    const { b } = book([token('a', 0), token('b', 1)], {
+      a: usage([
+        { kind: 'five_hour', utilization: 10 },
+        { kind: 'seven_day_overage_included', utilization: 100 },
+      ]),
+      b: usage([{ kind: 'five_hour', utilization: 50 }]),
+    });
+    const first = await b.assign('mgr-1', { models: { tiers: [['opus']] }, container: 'r' });
+    expect(first?.tokenId).toBe('a');
+    const next = await b.assign('mgr-2', { models: { tiers: [['opus']] }, container: 'r' });
+    expect(next?.tokenId).toBe('a');
+    // clone（fable）から見れば同じ鍵は混んでいる
+    const clone = await b.assign(CLONE_ASSIGNMENT_UNIT, CLONE_HINT);
+    expect(clone?.tokenId).toBe('b');
+  });
+});

@@ -64,6 +64,7 @@ import {
   describeLoopStall,
   startHeapWatch,
   startLoopStallWatch,
+  type ModelFamily,
   type RunnerClient,
   type RunnerPlacementResources,
   type RunnerSource,
@@ -803,9 +804,20 @@ export async function main(): Promise<void> {
     },
   });
   // 器の環境変数（`CLAUDE_CODE_OAUTH_TOKEN`）へフォールバックしない: トークンプールは DB 駆動のみで、通る行が無い状態を環境変数で埋め合わせる経路を残さないため。
+  // 鍵を借りている系列: クローンと、名乗った runner の manager・作業者。クローンは後で作るので、作った後に差し込む
+  let managerFamiliesInUse: () => ModelFamily[] = () => [];
   const tokenRotator = createTokenRotator({
     stores,
     writeLock: tokenPoolWriteLock,
+    familiesInUse: () => {
+      const clonesFamily = modelFamilyOf(cloneModel);
+      return [
+        ...new Set([
+          ...(clonesFamily === undefined ? [] : [clonesFamily]),
+          ...managerFamiliesInUse(),
+        ]),
+      ];
+    },
     probe: {
       probe: (token) =>
         probeTokenCandidate(query, {
@@ -845,10 +857,13 @@ export async function main(): Promise<void> {
   // 借りる側のモデルを添える: Fable だけ冷えた鍵をクローン（fable）へ配らないため。系列が分からなければ載せない（保守側）。
   // distill などクローンのセッションの中で走るものは、クローンの作業単位に含まれる
   const cloneFamily = modelFamilyOf(cloneModel);
-  const cloneAssignmentHint = cloneFamily === undefined ? {} : { models: { tiers: [[cloneFamily]] } };
-  await tokenAssignments.assign(CLONE_ASSIGNMENT_UNIT, cloneAssignmentHint).catch((error: unknown) => {
-    noteDroppedRecord('クローンへの鍵の割り当て', CLONE_ASSIGNMENT_UNIT, error);
-  });
+  const cloneAssignmentHint =
+    cloneFamily === undefined ? {} : { models: { tiers: [[cloneFamily]] } };
+  await tokenAssignments
+    .assign(CLONE_ASSIGNMENT_UNIT, cloneAssignmentHint)
+    .catch((error: unknown) => {
+      noteDroppedRecord('クローンへの鍵の割り当て', CLONE_ASSIGNMENT_UNIT, error);
+    });
 
   const clone = createClone({
     childEnvBase: bootEnvSnapshot,
@@ -937,6 +952,8 @@ export async function main(): Promise<void> {
     ...(storage.sessionStore === undefined ? {} : { sessionStore: storage.sessionStore }),
   });
 
+  managerFamiliesInUse = () => clone.managers.reportedModelFamilies();
+
   // 写しを読み直してから見る: 非同期で読むため、空のまま見ると正本に置かれた接続先を見落とす。
   await credentialService.fingerprints().catch(() => undefined);
   for (const line of clone.anthropicRoute()) process.stdout.write(`alteroidd: ${line}\n`);
@@ -1020,11 +1037,10 @@ export async function main(): Promise<void> {
   async function settleReassignment(result: TokenEvacuation): Promise<void> {
     if (result.moved.length === 0 && result.stranded.length === 0) return;
     const lines = [
-      ...result.moved.map(
-        (move) =>
-          move.from === undefined
-            ? `${move.unitId}: 割り当て待ちだったので「${move.label}」（id ${move.to.tokenId}）を割り当てた`
-            : `${move.unitId}: ${move.from.tokenId} → 「${move.label}」（id ${move.to.tokenId}）`,
+      ...result.moved.map((move) =>
+        move.from === undefined
+          ? `${move.unitId}: 割り当て待ちだったので「${move.label}」（id ${move.to.tokenId}）を割り当てた`
+          : `${move.unitId}: ${move.from.tokenId} → 「${move.label}」（id ${move.to.tokenId}）`,
       ),
       ...result.stranded.map(
         (unitId) => `${unitId}: 通るトークンが無いので割り当てを外した（使用中のトークンで走る）`,

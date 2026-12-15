@@ -999,6 +999,8 @@ export interface ManagerPool {
    * 片方だけ名乗られたら、名乗られた側だけ持つ。
    */
   runnerReportedModels(runnerId: string): { manager?: string; worker?: string } | undefined;
+  /** 名乗った runner の manager・作業者のモデルの系列（重複なし）。鍵を借りている系列を回し手が知るために使う。 */
+  reportedModelFamilies(): ModelFamily[];
   /** 表示用。`undefined` は不明で、`[]` の「何も置かれていない」とは別。 */
   runnerReportedAnthropicRoute(runnerId: string): readonly string[] | undefined;
   /**
@@ -3688,6 +3690,18 @@ class Pool implements ManagerPool {
 
   runnerReportedModels(runnerId: string): { manager?: string; worker?: string } | undefined {
     return this.#runnerModels.get(runnerId);
+  }
+
+  /** 名乗った runner の manager・作業者のモデルの系列（重複なし）。鍵を借りている系列を回し手が知るために使う。 */
+  reportedModelFamilies(): ModelFamily[] {
+    const families = new Set<ModelFamily>();
+    for (const models of this.#runnerModels.values()) {
+      for (const model of [models.manager, models.worker]) {
+        const family = modelFamilyOf(model);
+        if (family !== undefined) families.add(family);
+      }
+    }
+    return [...families];
   }
 
   runnerReportedAnthropicRoute(runnerId: string): readonly string[] | undefined {
