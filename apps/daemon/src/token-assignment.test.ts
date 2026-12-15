@@ -103,7 +103,7 @@ describe('割り当ての帳面（#6633）', () => {
 
     const result = await b.evacuate('a');
 
-    expect(result.moved.map((move) => [move.unitId, move.from.tokenId, move.to.tokenId])).toEqual([
+    expect(result.moved.map((move) => [move.unitId, move.from?.tokenId, move.to.tokenId])).toEqual([
       ['mgr-on-a', 'a', 'b'],
     ]);
     expect(b.target('mgr-on-b')).toEqual(before);

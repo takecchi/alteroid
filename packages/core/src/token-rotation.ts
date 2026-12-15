@@ -225,6 +225,9 @@ interface SelectNextTokenOptions {
   // 降りたトークンを外す: 外さないと過ぎた resetsAt で ready に見え、自分自身へ回して日誌には「回した」と残るのに撒いた先は変わらないため。
   // 記録ではなくその場の集合で外す: resetsAt が既に過去なら、印を付けた直後でも ready に見えるため
   exclude?: string | readonly string[];
+  // 「使えるか」の判定を差し替える（既定は tokenAvailabilityAt。系列だけの冷却も冷却中と読む保守側）。
+  // 借りる側のモデルが分かる呼び手は、その系列で使えるかの判定を渡す（#6973 の2）
+  isReady?: (token: AgentToken, at: number) => boolean;
 }
 
 export function selectNextToken(
@@ -238,10 +241,12 @@ export function selectNextToken(
       : new Set(typeof options.exclude === 'string' ? [options.exclude] : options.exclude);
   const eligible = ordered.filter((token) => !excluded.has(token.id));
 
-  const ready = eligible.find((token) => tokenAvailabilityAt(token, options.at) === 'ready');
+  const isReady =
+    options.isReady ?? ((token: AgentToken, at: number) => tokenAvailabilityAt(token, at) === 'ready');
+  const ready = eligible.find((token) => isReady(token, options.at));
   if (ready !== undefined) return { kind: 'candidate', token: ready };
 
-  // 系列だけの冷却も含めた「使えるようになる時刻」で並べる（tokenCooling）: (a) は保守側で、系列だけ冷えた鍵も冷却中として扱うため
+  // 系列だけの冷却も含めた「使えるようになる時刻」で並べる（tokenCooling）。判定を差し替えたときも、冷えている鍵だけを待つ（人間が外した・失効した鍵は待たない）
   const cooling = eligible
     .filter((token) => tokenAvailabilityAt(token, options.at) === 'cooling')
     .map((token) => ({ token, cooling: tokenCooling(token) }))

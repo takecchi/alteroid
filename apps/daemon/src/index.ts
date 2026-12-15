@@ -42,6 +42,7 @@ import {
   noteDroppedRecord,
   DAILY_REPORT_RETRY_DELAYS_MS,
   tokenAvailabilityAt,
+  modelFamilyOf,
   distributionOf,
   DEFAULT_TOKEN_ROTATION_SETTINGS,
   tokenRestoreEntry,
@@ -841,7 +842,11 @@ export async function main(): Promise<void> {
   }
 
   // クローンを作る前に割り当てる: `createClone` は構築の中で最初のターンを回し始めるため（撒き直しを先にするのと同じ理由）
-  await tokenAssignments.assign(CLONE_ASSIGNMENT_UNIT).catch((error: unknown) => {
+  // 借りる側のモデルを添える: Fable だけ冷えた鍵をクローン（fable）へ配らないため。系列が分からなければ載せない（保守側）。
+  // distill などクローンのセッションの中で走るものは、クローンの作業単位に含まれる
+  const cloneFamily = modelFamilyOf(cloneModel);
+  const cloneAssignmentHint = cloneFamily === undefined ? {} : { models: { tiers: [[cloneFamily]] } };
+  await tokenAssignments.assign(CLONE_ASSIGNMENT_UNIT, cloneAssignmentHint).catch((error: unknown) => {
     noteDroppedRecord('クローンへの鍵の割り当て', CLONE_ASSIGNMENT_UNIT, error);
   });
 
@@ -1017,7 +1022,9 @@ export async function main(): Promise<void> {
     const lines = [
       ...result.moved.map(
         (move) =>
-          `${move.unitId}: ${move.from.tokenId} → 「${move.label}」（id ${move.to.tokenId}）`,
+          move.from === undefined
+            ? `${move.unitId}: 割り当て待ちだったので「${move.label}」（id ${move.to.tokenId}）を割り当てた`
+            : `${move.unitId}: ${move.from.tokenId} → 「${move.label}」（id ${move.to.tokenId}）`,
       ),
       ...result.stranded.map(
         (unitId) => `${unitId}: 通るトークンが無いので割り当てを外した（使用中のトークンで走る）`,
