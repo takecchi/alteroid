@@ -1,5 +1,6 @@
 import {
   credentialOf,
+  distributionOf,
   markTokenUnusable,
   markTokenUsable,
   tokenAvailabilityAt,
@@ -463,6 +464,15 @@ export function createTokenRotator(options: TokenRotatorOptions): TokenRotator {
     return inUse === undefined ? {} : { primary: readyIn(inUse), fallback: readyIn([]) };
   }
 
+  // 系列だけの上限で（failover の）現役を回すときの候補: 使われている系列すべてで使える鍵を先に、無ければ止まった系列で使える鍵。
+  // failover では全員が現役を使うので、止まった系列でだけ使える鍵へ回すと、他の系列の担当を巻き添えにする
+  function modelCooldownReadiness(family: ModelFamily): SweepReadiness {
+    const inUse = options.familiesInUse?.();
+    if (inUse === undefined) return { primary: readyIn([family]) };
+    const all = inUse.includes(family) ? inUse : [...inUse, family];
+    return { primary: readyIn(all), fallback: readyIn([family]) };
+  }
+
   // 並列に回さない: 同じ文言が2本同時に届くとプールを一気に食うため
   const { run: serial } = createSerialQueue();
 
@@ -922,21 +932,26 @@ export function createTokenRotator(options: TokenRotatorOptions): TokenRotator {
             ? tokens
             : await coolDown(outgoingId, settings, observation, scope);
 
-        // 系列だけの上限: その系列で使える候補が現役以外に無ければ回さない（park も exhausted もしない）。
-        // 他の系列は現役の鍵のまま走れるので、回すと走っている manager・作業者を巻き添えにする
+        // 系列だけの上限では、現役を回すのは failover で、その系列で使える候補が現役以外に在るときだけ
+        // （park も exhausted もしない）。他の系列は現役の鍵のまま走れるので、回すと走っている manager・作業者を巻き添えにする。
+        // balanced では候補の有無に関わらず回さない: その系列を借りる側（clone）の鍵は配り手（割り当て待ちと reconcile）が拾い、
+        // 現役は割り当ての無い担当・受け皿で走る担当が使っている
         if (outgoingId !== undefined && scope.kind === 'model') {
           const family = scope.family;
           const checkedAt = now().getTime();
+          const balanced = distributionOf(settings) === 'balanced';
           const hasCandidate = afterCoolDown.some(
             (token) => token.id !== outgoingId && readyIn([family])(token, checkedAt),
           );
-          if (!hasCandidate) {
+          if (balanced || !hasCandidate) {
             return {
               kind: 'ignored' as const,
               signal: decision.signal,
               freshness,
               modelFamily: family,
-              why: `系列 ${family} だけ止まった。${family} で使える候補が無いので回さない（他の系列は、この鍵のまま走れる）`,
+              why: balanced
+                ? `系列 ${family} だけ止まった。配り方が balanced なので現役は回さない（${family} を借りる側は配り手が選び直す。他の系列は、この鍵のまま走れる）`
+                : `系列 ${family} だけ止まった。${family} で使える候補が無いので回さない（他の系列は、この鍵のまま走れる）`,
             };
           }
         }
@@ -946,7 +961,7 @@ export function createTokenRotator(options: TokenRotatorOptions): TokenRotator {
           outgoingId === undefined ? [] : [outgoingId],
           settings,
           scope.kind === 'model' && outgoingId !== undefined
-            ? { primary: readyIn([scope.family]) }
+            ? modelCooldownReadiness(scope.family)
             : wholeCooldownReadiness(),
         );
         return finishSweep({

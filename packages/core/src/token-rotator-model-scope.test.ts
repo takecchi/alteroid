@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import { createMemoryStores } from './testing.js';
-import { tokenAvailabilityAt, type AgentToken } from './token-pool.js';
+import {
+  DEFAULT_TOKEN_ROTATION_SETTINGS,
+  tokenAvailabilityAt,
+  type AgentToken,
+} from './token-pool.js';
 import { createTokenRotator, type TokenRotatorObservation } from './token-rotator.js';
 import type { RateLimitFacts } from './usage-limits.js';
 
@@ -158,6 +162,10 @@ describe('回し手: 系列だけの上限を系列だけの冷却として書�
   it('failover の観測（observe）でも系列だけを書く。回すかどうかの判定は今と同じで、冷えた現役から次の鍵へ回る', async () => {
     const h = harness();
     await seed(h);
+    await h.stores.tokens.writeSettings({
+      ...DEFAULT_TOKEN_ROTATION_SETTINGS,
+      distribution: 'failover',
+    });
 
     const outcome = await h.rotator.observe({
       ...rejected({ kind: 'seven_day_sonnet', resetsAt: NOW + HOUR }),

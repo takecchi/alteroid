@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { createMemoryStores } from './testing.js';
-import type { AgentToken } from './token-pool.js';
+import { DEFAULT_TOKEN_ROTATION_SETTINGS, type AgentToken } from './token-pool.js';
 import type { ModelFamily } from './token-model-scope.js';
 import { createTokenRotator, tokenRotationEntry } from './token-rotator.js';
 
@@ -15,6 +15,21 @@ function fableCooled(until: number): Pick<AgentToken, 'modelCooldowns'> {
       fable: { until, rejectedAt: '2026-12-15T03:00:00.000Z', reason: 'fable limit' },
     },
   };
+}
+
+function opusCooled(until: number): Pick<AgentToken, 'modelCooldowns'> {
+  return {
+    modelCooldowns: {
+      opus: { until, rejectedAt: '2026-12-15T03:00:00.000Z', reason: 'opus limit' },
+    },
+  };
+}
+
+async function useFailover(h: ReturnType<typeof setup>): Promise<void> {
+  await h.stores.tokens.writeSettings({
+    ...DEFAULT_TOKEN_ROTATION_SETTINGS,
+    distribution: 'failover',
+  });
 }
 
 function setup(familiesInUse?: () => readonly ModelFamily[]) {
@@ -91,9 +106,48 @@ describe('回し手: 現役が Fable だけ冷えたとき', () => {
     });
   });
 
-  it('Fable で使える候補が在れば回す', async () => {
+  it('balanced では、Fable で使える候補が在っても現役を回さない（世代が変わらない。担当の巻き添えを避け、clone は配り手が選び直す）', async () => {
     const h = setup();
     await seed(h, [row('a', 0), row('b', 1)]);
+
+    const outcome = await h.rotator.observe(fableRejected);
+
+    expect(outcome.kind).toBe('ignored');
+    if (outcome.kind !== 'ignored') return;
+    expect(outcome.modelFamily).toBe('fable');
+    expect(outcome.why).toContain('balanced');
+    expect(await h.stores.tokens.readActive()).toMatchObject({ tokenId: 'a', generation: 1 });
+    expect(h.spreads).toEqual([]);
+    const a = (await h.stores.tokens.list()).find((token) => token.id === 'a');
+    expect(a?.modelCooldowns?.fable?.until).toBe(START + HOUR);
+  });
+
+  it('failover では、Fable で使える候補が在れば回す', async () => {
+    const h = setup();
+    await seed(h, [row('a', 0), row('b', 1)]);
+    await useFailover(h);
+
+    const outcome = await h.rotator.observe(fableRejected);
+
+    expect(outcome.kind).toBe('rotated');
+    expect(h.spreads).toEqual(['b']);
+  });
+
+  it('failover で回す先は、使われている系列すべてで使える鍵が先（opus だけ冷えた鍵へ回して manager を巻き添えにしない）', async () => {
+    const h = setup(() => ['fable', 'opus', 'sonnet']);
+    await seed(h, [row('a', 0), row('b', 1, opusCooled(START + HOUR)), row('c', 2)]);
+    await useFailover(h);
+
+    const outcome = await h.rotator.observe(fableRejected);
+
+    expect(outcome.kind).toBe('rotated');
+    expect(h.spreads).toEqual(['c']);
+  });
+
+  it('failover で、使われている系列すべてで使える鍵が無ければ、止まった系列で使える鍵へ回す', async () => {
+    const h = setup(() => ['fable', 'opus', 'sonnet']);
+    await seed(h, [row('a', 0), row('b', 1, opusCooled(START + HOUR))]);
+    await useFailover(h);
 
     const outcome = await h.rotator.observe(fableRejected);
 
