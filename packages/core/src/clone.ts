@@ -1012,6 +1012,7 @@ class Clone implements CloneHost {
    */
   readonly #turnNotices = new CloneTurnNotices({
     managers: () => this.#managers,
+    cloneModel: () => this.#model,
     stores: () => this.#stores,
     queuedInMemory: () => this.#queuedInMemoryCount(),
   });

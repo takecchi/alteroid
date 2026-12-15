@@ -16,6 +16,7 @@ import type { RunnerLiveness } from './runner-protocol.js';
 import { sectionBlock } from './section-block.js';
 import {
   tokenAvailabilityAt,
+  tokenAvailabilityFor,
   tokenCooling,
   type CooldownSource,
   type ModelCooldown,
@@ -241,10 +242,60 @@ export function countRunnerStates(
 // 器の行は 0 の state を書かない: 6値ぜんぶを並べると state の一覧に化けて実際に居る state が読みにくくなるため。
 // 数えられなかったときは 0 で埋めず、この関数を呼ばずに describeSituationUnavailable が「数えられなかった」と名乗る
 // 「必ず通る」へ反転させない: 現役の鍵が通るとは言えず、言えるのは「1手も始まらない、とは言えない」までのため
+// 系列が分からない側（モデルの語が無い・名乗りが無い）は入れない: 入れると「その系列で使える」と言えない本数を言うことになるため
+export interface TokenUses {
+  readonly clone?: ModelFamily | undefined;
+  readonly manager?: readonly ModelFamily[] | undefined;
+}
+
+// 鍵まるごとの冷却と、系列だけの冷却を分けて数える。系列ごとの使える本数は配り手と同じ規則（tokenAvailabilityFor）で数える
+function describeModelScopedTokens(input: {
+  readonly tokens: readonly TokenSituationRow[];
+  readonly at: number;
+  readonly uses: TokenUses | undefined;
+}): { readonly stopped: string; readonly perUse: string; readonly wholeLabelNeeded: boolean } {
+  const { tokens, at } = input;
+  const familyOnly = tokens.filter(
+    (row) =>
+      tokenAvailabilityFor(row, [], at) === 'ready' && tokenAvailabilityAt(row, at) === 'cooling',
+  );
+  const byFamily = new Map<ModelFamily, number>();
+  for (const row of familyOnly) {
+    for (const [family, cooldown] of Object.entries(row.modelCooldowns ?? {})) {
+      if (cooldown.until > at) {
+        byFamily.set(family as ModelFamily, (byFamily.get(family as ModelFamily) ?? 0) + 1);
+      }
+    }
+  }
+  const stopped =
+    familyOnly.length === 0
+      ? ''
+      : ` / 系列だけ止まっている ${String(familyOnly.length)}（${[...byFamily]
+          .map(([family, count]) => `${family} ${String(count)}`)
+          .join('・')}）`;
+  const usable = (families: readonly ModelFamily[]): string =>
+    String(
+      tokens.filter((row) => tokenAvailabilityFor(row, families, at) === 'ready').length,
+    );
+  const parts: string[] = [];
+  const clone = input.uses?.clone;
+  if (clone !== undefined) parts.push(`clone（${clone}）に使える ${usable([clone])} 本`);
+  const manager = input.uses?.manager ?? [];
+  if (manager.length > 0) parts.push(`manager（${manager.join('+')}）に使える ${usable(manager)} 本`);
+  // 系列だけ止まっている鍵が無い回は出さない: そのとき「使える N」と系列ごとの本数は必ず一致し、毎ターン載る節に同じ数を足すだけになるため
+  return {
+    stopped,
+    perUse:
+      parts.length === 0 || familyOnly.length === 0 ? '' : `。借りる系列ごと: ${parts.join('・')}`,
+    wholeLabelNeeded: familyOnly.length > 0,
+  };
+}
+
 export function describeTokenSituation(input: {
   readonly tokens: readonly TokenSituationRow[] | undefined;
   readonly active: { readonly tokenId: string } | null | undefined;
   readonly at: number;
+  readonly uses?: TokenUses;
 }): string {
   // 読めなかったことを 0 や「無し」で埋めない。それでも不変条件の行は落とさない: プールの状態に依存しないので、読めなくても真のため。
   // tokens と active を1つの「プールを読めなかった」に潰さない: tokens が読めていた回にも「読めなかった」という嘘が出るため
@@ -256,7 +307,17 @@ export function describeTokenSituation(input: {
   }
 
   const ready = input.tokens.filter((row) => tokenStateOf(row, input.at) === 'ready');
-  const cooling = input.tokens.filter((row) => tokenStateOf(row, input.at) === 'cooling');
+  // 冷却中は鍵まるごとだけ数える: 系列だけ冷えた鍵は下の「系列だけ止まっている」で別に数え、足すと全体 = 本数になる
+  const cooling = input.tokens.filter(
+    (row) =>
+      tokenStateOf(row, input.at) === 'cooling' &&
+      tokenAvailabilityFor(row, [], input.at) === 'cooling',
+  );
+  const scoped = describeModelScopedTokens({
+    tokens: input.tokens,
+    at: input.at,
+    uses: input.uses,
+  });
   // disabled と invalidated を1つの「外されている」へ合算しない: token_list が別の語で分けており、プール全体の内訳だけが潰れるため
   const disabled = input.tokens.filter((row) => tokenStateOf(row, input.at) === 'disabled');
   const invalidated = input.tokens.filter((row) => tokenStateOf(row, input.at) === 'invalidated');
@@ -296,7 +357,8 @@ export function describeTokenSituation(input: {
     String(input.tokens.length) +
     ' 本: 使える ' +
     String(ready.length) +
-    ' / 冷却中 ' +
+    scoped.stopped +
+    (scoped.wholeLabelNeeded ? ' / 冷却中（鍵まるごと） ' : ' / 冷却中 ') +
     String(cooling.length) +
     // 語は TOKEN_STATE_LABEL を使い回す: 文言を複製すると token_list 側の語と字面が割れるため
     ' / ' +
@@ -307,6 +369,7 @@ export function describeTokenSituation(input: {
     TOKEN_STATE_LABEL.invalidated +
     ' ' +
     String(invalidated.length) +
+    scoped.perUse +
     '。' +
     TOKEN_INVARIANT
   );
@@ -433,6 +496,8 @@ interface SituationInput {
   readonly runners: readonly { readonly state: RunnerLiveness }[];
   readonly tokens?: readonly TokenSituationRow[] | undefined;
   readonly active?: { readonly tokenId: string } | null | undefined;
+  // 鍵を借りている系列（clone と、名乗った runner の manager・作業者）。無ければ系列ごとの使える本数は出さない
+  readonly tokenUses?: TokenUses | undefined;
   readonly at?: number;
   // 'unreadable' を「省略」と同じ undefined へ潰さない: 「0件」と見分けが付かなくなるため
   readonly backlog?:
@@ -523,7 +588,12 @@ export function describeSituationParts(input: SituationInput): SituationPart[] {
     `直近${RECENT_MANAGER_START_WINDOW_HOURS}時間に起こした ${recentStarts} 本${startClause}。`;
   const runnerLine = `器 ${input.runners.length} 台${runnerBreakdown === '' ? '' : `: ${runnerBreakdown}`}。`;
   const tokenLine = showTokens
-    ? describeTokenSituation({ tokens: input.tokens, active: input.active, at })
+    ? describeTokenSituation({
+        tokens: input.tokens,
+        active: input.active,
+        at,
+        ...(input.tokenUses === undefined ? {} : { uses: input.tokenUses }),
+      })
     : null;
   return [
     {

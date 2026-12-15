@@ -176,9 +176,22 @@ function renderTokenLoadLine(loads: TokenLoads, tokenId: string): string {
   }
 }
 
+// 系列だけの冷却は鍵まるごとの冷却とは別の行で出す: 同じ行に混ぜると、他の系列で使える鍵が「まるごと止まっている」と読めるため（#6973）。明けた系列は出さない
+function renderModelCooldownLines(view: AgentTokenView, now: number): string[] {
+  return Object.entries(view.modelCooldowns ?? {})
+    .filter(([, cooldown]) => cooldown.until > now)
+    .map(
+      ([family, cooldown]) =>
+        `  系列 ${family}: 明け ${new Date(cooldown.until).toISOString()}` +
+        `（出所: ${TOKEN_COOLDOWN_SOURCE_LABEL[cooldown.source ?? 'unrecorded'] ?? '記録が無い'}。` +
+        `原文: ${excerptLine(cooldown.reason, TOKEN_REASON_EXCERPT)} / 回復の見込み（分類）: ${cooldown.recovery}）`,
+    );
+}
+
 function renderTokenListEntryExtra(
   view: AgentTokenView,
   loads: TokenLoads | undefined,
+  now: number,
 ): (string | null)[] {
   return [
     view.sha256 === undefined ? null : `  指紋 ${view.sha256}`,
@@ -189,6 +202,7 @@ function renderTokenListEntryExtra(
       : // 出所を添える: 時刻だけだと枠のリセット時刻なのか5時間足しただけなのかが一覧から言えない。無い回は「記録が無い」と書く: 黙ると「権威ある値」と読まれるため
         `  冷却明け ${new Date(view.cooldownUntil).toISOString()}` +
         `（出所: ${TOKEN_COOLDOWN_SOURCE_LABEL[view.cooldownSource ?? 'unrecorded'] ?? '記録が無い'}）`,
+    ...renderModelCooldownLines(view, now),
     view.disabledAt === undefined ? null : `  人間が外した ${view.disabledAt}`,
     view.lastRejectedReason === undefined
       ? null
@@ -210,7 +224,16 @@ function renderTokenListItems(
   return views.map((view) => {
     // キャストを挟まない: 挟むと「値を持つ型として扱ってよい」が既成事実になるため
     const state = tokenAvailabilityAt(view, now);
-    const title = `${state}${active?.tokenId === view.id ? ' ← 現役' : ''}`;
+    // 系列だけ冷えた鍵は、鍵まるごとの冷却と見分けて出す（他の系列では使える）
+    const onlyFamilies = Object.entries(view.modelCooldowns ?? {})
+      .filter(([, cooldown]) => cooldown.until > now)
+      .map(([family]) => family);
+    const wholeCooling = view.cooldownUntil !== undefined && view.cooldownUntil > now;
+    const scope =
+      state === 'cooling' && !wholeCooling && onlyFamilies.length > 0
+        ? `（系列だけ: ${onlyFamilies.join('・')}）`
+        : '';
+    const title = `${state}${scope}${active?.tokenId === view.id ? ' ← 現役' : ''}`;
     return renderListingEntry({
       id: view.id,
       title,
@@ -218,7 +241,7 @@ function renderTokenListItems(
       // `now` で埋めない: 作成・更新が無い行が実在し、「いま作られた」という嘘になるため
       createdAt: view.createdAt ?? '（記録が無い）',
       updatedAt: view.updatedAt ?? '（記録が無い）',
-      extra: renderTokenListEntryExtra(view, loads),
+      extra: renderTokenListEntryExtra(view, loads, now),
     });
   });
 }
