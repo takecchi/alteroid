@@ -9,6 +9,7 @@ import {
   redactErrorText,
   tokenRotationSettingsSchema,
   UnreadableActiveTokenError,
+  type ManualTokenTryModelResult,
   type TokenPolicyChange,
   type TokenPoolChange,
 } from '@alteroid/core';
@@ -25,6 +26,7 @@ import {
   tokensUnreadableRemoveRequestSchema,
   tokensUnreadableRemoveResponseSchema,
   tokensUpdateRequestSchema,
+  TOKEN_TRY_MODELS_NOTE,
   TOKEN_TRY_SCOPE_NOTE,
   tokenTryNotTryableResponseSchema,
   tokenTryResponseSchema,
@@ -75,6 +77,25 @@ function describeTokenPolicyChanges(changes: readonly TokenPolicyChange[]): stri
     .map((change) => `${change.field}: ${change.from ?? '読めなかった'} → ${change.to}`)
     .join('、');
 }
+
+// 系列ごとの結果を1行にする（例: 「fable: 上限（…）・冷却を記録／opus: 通った・冷却を解いた」）。理由は core が値を伏せた後の文面
+function describeTryModels(models: readonly ManualTokenTryModelResult[]): string {
+  return models
+    .map((one) => {
+      const label = one.family ?? one.model;
+      switch (one.kind) {
+        case 'passed':
+          return `${label}: 通った${one.cooldownCleared === true ? '・冷却を解いた' : ''}`;
+        case 'rejected':
+          return `${label}: 上限（${one.reason ?? '理由は分からない'}）${one.cooldownKept === true ? '・冷却を記録' : ''}`;
+        case 'undecidable':
+          return `${label}: 判定できなかった（${one.reason ?? '理由は分からない'}）`;
+      }
+    })
+    .join('／');
+}
+
+const TRY_MODELS_DETAIL = '使われている系列ごとに試した（冷却中の系列だけ記録を書く）。';
 
 type TokenHolder = NonNullable<z.infer<typeof tokensListResponseSchema>['usedBy']>[number];
 
@@ -139,14 +160,22 @@ async function tryEnabledToken(deps: AppDeps, tokenId: string, actor: string): P
         detail = '鍵ごとに最短 5 分の間隔の内（手動の試しと共有）。試していない。';
         break;
       case 'passed':
-        decision = `${head}: 通った${
-          result.cooldownCleared ? '（冷却を解いた）' : '（冷却中ではないので何も変えていない）'
-        }`;
-        detail = 'cloneModel の枠だけを確かめた。';
+        decision =
+          result.models === undefined
+            ? `${head}: 通った${
+                result.cooldownCleared
+                  ? '（冷却を解いた）'
+                  : '（冷却中ではないので何も変えていない）'
+              }`
+            : `${head}: ${describeTryModels(result.models)}`;
+        detail = result.models === undefined ? 'cloneModel の枠だけを確かめた。' : TRY_MODELS_DETAIL;
         break;
       case 'rejected':
-        decision = `${head}: 拒否された（${result.reason}）`;
-        detail = 'cloneModel の枠だけを確かめた。';
+        decision =
+          result.models === undefined
+            ? `${head}: 拒否された（${result.reason}）`
+            : `${head}: ${describeTryModels(result.models)}`;
+        detail = result.models === undefined ? 'cloneModel の枠だけを確かめた。' : TRY_MODELS_DETAIL;
         break;
       case 'undecidable':
         decision = `${head}が、判定できなかった（${result.reason}）`;
@@ -677,17 +706,19 @@ export function tokensRoutes(deps: AppDeps) {
           summary: 'この鍵をいま試す（人間が手で試す）',
           description:
             '鍵ごとに1ターンだけ本物の試し（自動の試しと同じ `runTokenTrial`）を走らせる。' +
-            '**確かめられるのは `cloneModel` の枠だけ**（モデル別の枠では、通っても層は通らない偽陽性がありうる）。' +
-            '冷却中の鍵が通れば冷却を解いて回し手の見直しにつなぐ。拒否されたら冷却はそのまま' +
-            '（拒否が期限を運んでいれば自動の試しと同じく冷却を書く）。判定できなければ何も書かない。' +
-            '冷却中でない鍵も試せるが、結果を返すだけで冷却も回し手も動かさない。' +
+            '試すのは使われている系列ごと（クローンの系列が先頭。名乗った manager・作業者のモデルがあればその系列も。' +
+            '名乗りが無ければ `cloneModel` だけ）で、結果は `models` に試した順で載る。' +
+            '`result` は古い画面のために残し、1つでも通れば `passed`、通らず1つでも拒否なら `rejected`、全部判定できなければ `undecidable`。' +
+            '冷却中かどうかは系列ごとに、試す前の鍵の状態で見る。冷却中の系列が通れば冷却を解いて回し手の見直しにつなぎ、' +
+            '拒否されたらその系列の冷却を書く（拒否が期限を運んでいれば自動の試しと同じ期限）。判定できなければ何も書かない。' +
+            '冷却中でない系列は、通っても拒否でも結果を返すだけで冷却も回し手も動かさない。' +
             '鍵ごとに最短 5 分の間隔があり、内なら試さずに 429（`retryAfterSeconds` と `Retry-After`）。' +
             '手動の最終試行時刻はデーモンのメモリだけで持ち、自動の試しの間隔には触れない。' +
             '無効（disabled）・失効（invalidated）・値なしの鍵は試さずに 409。' +
             '結果は日誌に残る（値は書かない）。連携の鍵では叩けない（403）。',
           responses: {
             200: jsonResponse(
-              '試した結果（`passed` / `rejected` / `undecidable`）。値は含まない。',
+              '試した結果（`passed` / `rejected` / `undecidable`）と、系列ごとの結果（`models`）。値は含まない。',
               tokenTryResponseSchema,
             ),
             400: errorResponse('トークンの試しの器が配線されていない。'),
@@ -760,33 +791,42 @@ export function tokensRoutes(deps: AppDeps) {
               429,
             );
           }
+          // 系列ごとの結果が在れば、確かめた範囲の注記は系列を言う文にする（cloneModel だけとは言わない）
+          const note = result.models === undefined ? TOKEN_TRY_SCOPE_NOTE : TOKEN_TRY_MODELS_NOTE;
+          const modelsField = result.models === undefined ? {} : { models: result.models };
           if (result.kind === 'passed') {
             await journalTry(
-              `認証トークン${subject}を手で試した: 通った` +
-                (result.cooldownCleared
-                  ? '（冷却を解いた）'
-                  : '（冷却中ではないので何も変えていない）'),
-              'cloneModel の枠だけを確かめた。',
+              result.models === undefined
+                ? `認証トークン${subject}を手で試した: 通った` +
+                    (result.cooldownCleared
+                      ? '（冷却を解いた）'
+                      : '（冷却中ではないので何も変えていない）')
+                : `認証トークン${subject}を手で試した: ${describeTryModels(result.models)}`,
+              result.models === undefined ? 'cloneModel の枠だけを確かめた。' : TRY_MODELS_DETAIL,
             );
             return c.json(
               tokenTryResponseSchema.parse({
                 result: 'passed',
                 cooldownCleared: result.cooldownCleared,
-                note: TOKEN_TRY_SCOPE_NOTE,
+                ...modelsField,
+                note,
               }),
             );
           }
           if (result.kind === 'rejected') {
             await journalTry(
-              `認証トークン${subject}を手で試した: 拒否された（${result.reason}）`,
-              'cloneModel の枠だけを確かめた。',
+              result.models === undefined
+                ? `認証トークン${subject}を手で試した: 拒否された（${result.reason}）`
+                : `認証トークン${subject}を手で試した: ${describeTryModels(result.models)}`,
+              result.models === undefined ? 'cloneModel の枠だけを確かめた。' : TRY_MODELS_DETAIL,
             );
             return c.json(
               tokenTryResponseSchema.parse({
                 result: 'rejected',
                 reason: result.reason,
                 cooldownKept: result.cooldownKept,
-                note: TOKEN_TRY_SCOPE_NOTE,
+                ...modelsField,
+                note,
               }),
             );
           }
@@ -798,7 +838,8 @@ export function tokensRoutes(deps: AppDeps) {
             tokenTryResponseSchema.parse({
               result: 'undecidable',
               reason: result.reason,
-              note: TOKEN_TRY_SCOPE_NOTE,
+              ...modelsField,
+              note,
             }),
           );
         },

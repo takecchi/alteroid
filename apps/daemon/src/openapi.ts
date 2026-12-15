@@ -25,6 +25,7 @@ import {
   memoryDocumentMetaSchema,
   mcpServersSchema,
   memoryDocumentSchema,
+  modelFamilySchema,
   pendingApprovalSchema,
   permissionGrantSchema,
   pluginPreviewRequestSchema,
@@ -1471,11 +1472,26 @@ export const TOKEN_TRY_SCOPE_NOTE =
   '確かめられるのはクローンのモデル（cloneModel）の枠だけです（モデル別の枠では、通っても層は通らないことがあります）';
 
 // 値（鍵）は載せない: `reason` は値を伏せた後の文面。`passed` の `cooldownCleared` は、冷却中の鍵が通って冷却を解いたときだけ true（冷却中でない鍵は何も書かない）。`rejected` の `cooldownKept` も冷却中の鍵だけ true
+// `models` が在る応答の注記: 系列ごとに試した範囲を言う。使われていない系列は確かめていない
+export const TOKEN_TRY_MODELS_NOTE =
+  '使われている系列（クローンと、名乗った manager・作業者のモデル）ごとに試しました。使われていない系列は確かめていません';
+
+export const tokenTryModelResultSchema = z.object({
+  family: modelFamilySchema.optional(),
+  model: z.string(),
+  kind: z.enum(['passed', 'rejected', 'undecidable']),
+  reason: z.string().optional(),
+  cooldownCleared: z.boolean().optional(),
+  cooldownKept: z.boolean().optional(),
+});
+
+// `models` は使われている系列ごとの結果（試した順。clone の系列が先頭）。上の `result` は古い画面のために残し、1つでも通れば passed・通らず1つでも拒否なら rejected・全部判定できなければ undecidable。冷却の記録は系列ごとに、試す前の鍵の状態で決める
 export const tokenTryResponseSchema = z.object({
   result: z.enum(['passed', 'rejected', 'undecidable']),
   reason: z.string().optional(),
   cooldownCleared: z.boolean().optional(),
   cooldownKept: z.boolean().optional(),
+  models: z.array(tokenTryModelResultSchema).optional(),
   note: z.string(),
 });
 
