@@ -34,6 +34,8 @@ export const JOURNAL_RETENTION_BATCH_ROWS = 5_000;
 export const JOURNAL_RETENTION_BATCH_PAUSE_MS = 200;
 /** 1回の走行の時間の上限。残りは翌日に回す。 */
 export const JOURNAL_RETENTION_TIME_BUDGET_MS = 10 * 60_000;
+/** 退避・生ログの掃除の時間の上限。日誌の区分と同じ長さを別に持つ（区分が使い切っても records は進む）。 */
+export const RECORD_RETENTION_TIME_BUDGET_MS = 10 * 60_000;
 
 const DAY_MS = 24 * 60 * 60_000;
 // 前回の plan を探すために読む行数。1日に plan と done の2行なので、約20日分
@@ -58,6 +60,8 @@ export interface JournalRetentionRunOptions {
   readonly statsCap?: number;
   /** 退避・委譲の生ログの保持。日誌の区分の後に、同じ走行・同じ mode で処理する。無ければ走らせない */
   readonly records?: RecordRetentionSettings;
+  /** 退避・生ログの時間の上限（日誌の区分の `timeBudgetMs` とは別枠） */
+  readonly recordsTimeBudgetMs?: number;
 }
 
 export interface JournalRetentionRunResult {
@@ -146,6 +150,7 @@ export async function runJournalRetentionOnce(
   const now = options.now ?? (() => new Date());
   const sleep = options.sleep ?? sleepAbortable;
   const timeBudgetMs = options.timeBudgetMs ?? JOURNAL_RETENTION_TIME_BUDGET_MS;
+  const recordsTimeBudgetMs = options.recordsTimeBudgetMs ?? RECORD_RETENTION_TIME_BUDGET_MS;
   const batchRows = options.batchRows ?? JOURNAL_RETENTION_BATCH_ROWS;
   const batchPauseMs = options.batchPauseMs ?? JOURNAL_RETENTION_BATCH_PAUSE_MS;
   const statsCap = options.statsCap ?? JOURNAL_RETENTION_STATS_CAP;
@@ -286,11 +291,13 @@ export async function runJournalRetentionOnce(
 
       // 日誌の区分の後に、退避・生ログを消す。日誌の掃除が落ちた・止められた回は走らせない（残りは次の回）
       if (recordSettings !== undefined && recordPlan !== undefined && error === undefined) {
+        // 日誌の区分とは別枠の時間: 区分が時間を使い切った日でも、退避・生ログは自分の枠で進む
+        const recordsStartMs = now().getTime();
         const execution = await executeRecordRetention(recordSettings, recordPlan, {
           now,
           stop: () => {
             if (signal?.aborted === true) return 'aborted';
-            if (now().getTime() - startMs >= timeBudgetMs) return 'time_budget';
+            if (now().getTime() - recordsStartMs >= recordsTimeBudgetMs) return 'time_budget';
             return undefined;
           },
         });

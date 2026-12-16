@@ -596,12 +596,52 @@ describe('日誌の保持の走行の中での扱い', () => {
     expect(entry.records?.sessionEntries.skipped).toBe('disabled');
   });
 
-  it('時間の上限に達していたら消さず、stoppedBy: time_budget で翌日に回す', async () => {
-    const { stores, run } = setup([footprint('sess-mgr-a', ago(20))]);
+  async function seedOldMetric(stores: Stores): Promise<void> {
+    vi.setSystemTime(ago(40));
+    await stores.journal.append({
+      type: 'turn_timing',
+      triggers: [],
+      batchSize: 1,
+      kinds: ['normal'],
+      succeeded: true,
+      totalMs: 1,
+      phases: {},
+    });
+    vi.setSystemTime(NOW);
+  }
+
+  it('日誌の区分が時間を使い切っても、退避・生ログは自分の枠で進んで消える', async () => {
+    const { stores, run, purged } = setup([footprint('sess-mgr-a', ago(20))]);
+    await stores.jobs.putJob(job('mgr-a'));
+    const body = await putArchive(stores, 'old-clone', ago(20));
+    await seedOldMetric(stores);
+
+    const { entry } = await run('on', { timeBudgetMs: 0 });
+
+    // 区分は時間切れで止まり、古い計測の行が残る
+    expect(entry.stoppedBy).toBe('time_budget');
+    expect(entry.classes.find((item) => item.class === 'metrics')?.deleted).toBe(0);
+    // records は別枠で消えた
+    expect((await stores.archive.read(body)).kind).toBe('removed');
+    expect(purged).toEqual(['sess-mgr-a']);
+    expect(entry.records?.archive.deleted.count).toBe(1);
+    expect(entry.records?.sessionEntries.deleted.count).toBe(1);
+  });
+
+  it('records 自身の時間の上限に達していたら消さず、stoppedBy: time_budget で翌日に回す', async () => {
+    const { stores, settings } = setup([footprint('sess-mgr-a', ago(20))]);
     await stores.jobs.putJob(job('mgr-a'));
     const body = await putArchive(stores, 'old-clone', ago(20));
 
-    const { entry } = await run('on', { timeBudgetMs: 0 });
+    const { entry } = await runJournalRetentionOnce({
+      journal: stores.journal,
+      mode: 'on',
+      days: DAYS,
+      maxRows: 1000,
+      now: () => NOW,
+      records: settings,
+      recordsTimeBudgetMs: 0,
+    });
 
     expect(entry.stoppedBy).toBe('time_budget');
     expect(await isBodyKept(stores, body)).toBe(true);

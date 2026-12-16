@@ -536,7 +536,7 @@ core にストアのインターフェースを切り、ドライバを差し替
 - **退避（archive）の本文と委譲の生ログ（session_entries）も、同じ走行・同じ止め方で期限を持つ**（2026-12-17 のオーナーの決定: archive 7 日・session_entries 14 日・既定 on。`ALTEROID_ARCHIVE_RETENTION_DAYS` / `ALTEROID_SESSION_RETENTION_DAYS`、`0` は消さない。日誌の保持が `off` なら走らない）。日誌の区分の後に処理し、同じ `journal_retention` の行の `records` 欄へ plan（消す対象の id・行数・大きさ）→ 消す → done（消した件数・大きさ、**除外した件数を理由ごとに**）で書く
   - archive は行と `removed_at` を残して本文だけを空にする（`archive.remove`）。委譲の退避は委譲が終端で `updatedAt` が期限より前、クローンの退避は今のクローンのセッションでなく、そのセッションの最新の行が期限より前（24 時間以内に動きがあれば必ず守る）
   - session_entries は委譲が終端で、委譲の `updatedAt` と `sessions.updated_at` の両方が期限より前のとき、主と子（subpath）の全行と索引を1トランザクションで消す。**消す前に台帳へ印（`Job.sessionPurgedAt`）を ManagerPool 経由で立てる**（台帳はプロセスが像を持つので外から書かない）。印のある委譲への `manager_send` は resume の前に `session_missing` で断り、状態は動かさない。印があって行が残る委譲（途中で落ちた）は日数に関係なく次の回に消す
-  - 消さないもの: 走行中・返事待ち・lost・背景処理待ち・預かった伝言あり・枠待ち・送信中/resume 中・今のクローンのセッション・墓標・`guardArchiveRemoval` が拒む行。1回の走行には行数・件数の上限と時間の上限があり、残りは翌日
+  - 消さないもの: 走行中・返事待ち・lost・背景処理待ち・預かった伝言あり・枠待ち・送信中/resume 中・今のクローンのセッション・墓標・`guardArchiveRemoval` が拒む行。1回の走行には行数・件数の上限と時間の上限があり、残りは翌日。時間の上限は日誌の区分とは別枠（どちらも 10 分）で、区分が時間を使い切った日でも退避・生ログは自分の枠で進む
 
 ### 添付 — 中身は置き場に、記憶と日誌には控えだけ
 
