@@ -267,6 +267,7 @@ import {
   redactImagesInEntries,
   redactImagesInTranscriptYielding,
 } from './transcript-image-redaction.js';
+import { canonicalizeTranscriptLinesYielding } from './transcript-canonical-lines.js';
 import { inspectBashEnvDump, resolveEffectiveBashEnvGuard } from './bash-env-guard.js';
 import { createSecretValueRedactor, type SecretValueRedactor } from './secret-value-redaction.js';
 import { stripNul } from './nul-guard.js';
@@ -5022,8 +5023,11 @@ class Clone implements CloneHost {
     let archiveId: string | null = null;
     try {
       // 画像の中身と子が持つ秘密の値は archive へ渡さない: 保持期限後も消えない生ログになるため
-      const transcript = this.#secretValueRedactor().redactText(
-        await redactImagesInTranscriptYielding(await readFile(transcriptPath, 'utf8')),
+      // キーの順は伏せた後に揃える（`transcript-canonical-lines.ts`）: resume で書き出し直された生ログでも前の退避と先頭が合い、畳み込みの鎖が切れないため
+      const transcript = await canonicalizeTranscriptLinesYielding(
+        this.#secretValueRedactor().redactText(
+          await redactImagesInTranscriptYielding(await readFile(transcriptPath, 'utf8')),
+        ),
       );
       const write = await this.#stores.archive.archive(sessionId ?? 'clone', transcript);
       archiveId = write.id;
