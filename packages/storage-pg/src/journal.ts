@@ -32,6 +32,7 @@ import { and, asc, desc, eq, gt, gte, inArray, lt, lte, sql, type SQL } from 'dr
 
 import type { Db } from './db.js';
 import { byteLength, rowsOf, stripNulls, toIso, toNumber } from './db.js';
+import { transactionKeepingCause } from './pg-transaction.js';
 import { journal } from './schema.js';
 
 // `entry` に `id` / `at` / `type` を書かない: 列から復元できる二重持ちで、日誌は行数が多く heap を食うため。
@@ -391,7 +392,7 @@ export class PgJournalStore implements JournalStore {
     const where = retentionWhere(cls);
     const beforeAt = before.toISOString();
     // この問い合わせだけ JIT を切る（`withdrawnClientMessageIds` と同じ作法）
-    return this.#db.transaction(async (tx) => {
+    return transactionKeepingCause(this.#db, async (tx) => {
       await tx.execute(sql`select set_config('jit', 'off', true)`);
       // 上限 + 1 行で数えるのをやめる: 全表を読まないため
       const countWithin = async (range: SQL): Promise<JournalRetentionCount> => {
@@ -435,7 +436,7 @@ export class PgJournalStore implements JournalStore {
     const day = sql<string>`to_char(${journal.at} at time zone 'UTC', 'YYYY-MM-DD')`;
     const actor = sql<string>`coalesce(${journal.entry}->>'actor', '')`;
     const tool = sql<string>`coalesce(${journal.entry}->>'tool', '')`;
-    const rows = await this.#db.transaction(async (tx) => {
+    const rows = await transactionKeepingCause(this.#db, async (tx) => {
       await tx.execute(sql`select set_config('jit', 'off', true)`);
       return tx
         .select({ day, actor, tool, count: sql<number>`count(*)::int` })

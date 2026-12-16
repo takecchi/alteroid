@@ -57,6 +57,11 @@ export function withPgQueryTimeout<T>(timeoutMs: number, fn: () => Promise<T>): 
   return queryTimeout.run(timeoutMs, fn);
 }
 
+/** いまの文脈で {@link withPgQueryTimeout} が掛けている期限。掛けていなければ `undefined`（既定の期限で打つ）。 */
+export function currentPgQueryTimeoutMs(): number | undefined {
+  return queryTimeout.getStore();
+}
+
 // プール経由（`pool.query`）の問い合わせは、空きを待った後に別の文脈で `client.query` が呼ばれうる。呼んだ時点の期限を、問い合わせ自身に書いて運ぶ
 const TIMEOUT_KEY = Symbol('alteroid.pgQueryTimeoutMs');
 // HTTP の要求の器（#5089）も同じ理由で問い合わせに書いて運ぶ: 空きを待った後の `client.query` は、接続を返した別の要求の文脈で呼ばれうるため

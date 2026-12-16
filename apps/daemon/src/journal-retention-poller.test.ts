@@ -371,6 +371,105 @@ describe('tool_use の件数のまとめを二重に数えない', () => {
     expect(sumOf(await retentionRows(journal))).toBe(7);
   });
 
+  it('⭐ 消している途中で失敗したら、消した分だけを done に書き、翌日に続きから消す（数え漏れも二重数えもしない）', async () => {
+    const { journal } = createMemoryStores();
+    for (let i = 0; i < 6; i++) await putAt(journal, `2025-09-0${i + 1}T00:00:00.000Z`, toolUse(i));
+    let batches = 0;
+    let failSecondBatch = true;
+    const flaky: JournalStore = {
+      ...journal,
+      pruneRetentionBatch: (...args) => {
+        batches += 1;
+        if (failSecondBatch && batches === 2) {
+          return Promise.reject(new Error('Client was closed and is not queryable'));
+        }
+        return journal.pruneRetentionBatch(...args);
+      },
+    };
+    const runOn = (store: JournalStore) =>
+      startJournalRetentionPolling({
+        journal: store,
+        config: { mode: 'on', days: DAYS, at: AT, maxRows: 1000 },
+        batchRows: 2,
+        batchPauseMs: 0,
+        sleep: async () => undefined,
+      }).refresh();
+
+    vi.setSystemTime(local(3, 10, 6, 0));
+    expect((await runOn(flaky))?.kind).toBe('ran');
+    const day1 = (await retentionRows(journal)).at(-1)!;
+    expect(day1.phase).toBe('done');
+    expect(day1.error).toContain('Client was closed');
+    // 1バッチ目（古い2行）は消え、done はその2行だけを消したと言う。古い順に消すので、残るのは新しい側の4行
+    expect(day1.classes.find((item) => item.class === 'tool_use')).toMatchObject({
+      deleted: 2,
+      newestDeletedAt: '2025-09-02T00:00:00.000Z',
+      complete: false,
+    });
+    expect(await countOf(journal, 'tool_use')).toBe(4);
+
+    // 1日目の後に挟む状態: 新しく期限を過ぎる行が1行増え、1日目の plan（6行を数えた）が日誌に在る
+    await putAt(journal, '2025-10-01T00:00:00.000Z', toolUse(30));
+    failSecondBatch = false;
+    vi.setSystemTime(local(3, 11, 6, 0));
+    expect((await runOn(flaky))?.kind).toBe('ran');
+    const day2 = (await retentionRows(journal)).at(-1)!;
+    expect(day2.error).toBeUndefined();
+    expect(day2.classes.find((item) => item.class === 'tool_use')).toMatchObject({
+      deleted: 5,
+      complete: true,
+    });
+    expect(await countOf(journal, 'tool_use')).toBe(0);
+    // 消えた7行に対し、まとめの合計も7（1日目の6 + 2日目に増えた1）。消し残した4行を2日目に数え直していれば11になる
+    expect(sumOf(await retentionRows(journal))).toBe(7);
+  });
+
+  it('消す前（数える段）で失敗したら、plan を書かず1行も消さない。翌日に最初からやり直す', async () => {
+    const { journal } = createMemoryStores();
+    for (let i = 0; i < 3; i++) await putAt(journal, `2025-09-0${i + 1}T00:00:00.000Z`, toolUse(i));
+    let fail = true;
+    const flaky: JournalStore = {
+      ...journal,
+      toolUseCounts: (...args) =>
+        fail ? Promise.reject(new Error('期限切れ')) : journal.toolUseCounts(...args),
+    };
+    vi.setSystemTime(local(3, 10, 6, 0));
+    await startPoller(flaky).refresh();
+    const rows = await retentionRows(journal);
+    expect(rows.map((row) => row.phase)).toEqual(['done']);
+    expect(rows[0]!.error).toContain('期限切れ');
+    expect(await countOf(journal, 'tool_use')).toBe(3);
+
+    fail = false;
+    vi.setSystemTime(local(3, 11, 6, 0));
+    await startPoller(flaky).refresh();
+    expect(await countOf(journal, 'tool_use')).toBe(0);
+    expect(sumOf(await retentionRows(journal))).toBe(3);
+  });
+
+  it('done の行を書けずに落ちたら、その日のうちに走り直し、消した行を数え直さない', async () => {
+    const { journal } = createMemoryStores();
+    for (let i = 0; i < 3; i++) await putAt(journal, `2025-09-0${i + 1}T00:00:00.000Z`, toolUse(i));
+    let failDone = true;
+    const flaky: JournalStore = {
+      ...journal,
+      append: (input) =>
+        failDone && input.type === 'journal_retention' && input.phase === 'done'
+          ? Promise.reject(new Error('接続が切れた'))
+          : journal.append(input),
+    };
+    vi.setSystemTime(local(3, 10, 6, 0));
+    await expect(startPoller(flaky).refresh()).rejects.toThrow('接続が切れた');
+    expect(await countOf(journal, 'tool_use')).toBe(0);
+    expect((await retentionRows(journal)).map((row) => row.phase)).toEqual(['plan']);
+
+    failDone = false;
+    vi.setSystemTime(local(3, 10, 6, 10));
+    expect((await startPoller(flaky).refresh())?.kind).toBe('ran');
+    expect((await retentionRows(journal)).at(-1)!.phase).toBe('done');
+    expect(sumOf(await retentionRows(journal))).toBe(3);
+  });
+
   it('組の数が上限を超えたら、載せなかった分を toolUseCountsOverflow に件数で足す', async () => {
     const { journal } = createMemoryStores();
     vi.setSystemTime(new Date('2025-09-01T00:00:00.000Z'));

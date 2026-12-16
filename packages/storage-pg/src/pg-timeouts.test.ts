@@ -1,6 +1,8 @@
 import { createServer, type Server, type Socket } from 'node:net';
 
-import { RequestTiming, runWithRequestTiming } from '@alteroid/core';
+import { collapseErrorCause, RequestTiming, runWithRequestTiming } from '@alteroid/core';
+import { sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
@@ -9,6 +11,7 @@ import {
   type PgTimeoutEvent,
   withPgQueryTimeout,
 } from './pg-timeouts.js';
+import { transactionKeepingCause } from './pg-transaction.js';
 
 // pg の単純な問い合わせ（`Q`）だけを話す偽のサーバー。本文に `hang` を含めば答えない、`slow` を含めば 150ms 後に答える。
 // `silent` なら繋いだ後の起動の挨拶にも答えない（繋ぐ期限の歯）
@@ -250,5 +253,45 @@ describe('HTTP の要求の器へ、問い合わせの本数・時間・空き�
     const timing = new RequestTiming();
     await runWithRequestTiming(timing, () => pool.query('select hang').catch(() => undefined));
     expect(timing.db.count).toBe(1);
+  });
+});
+
+describe('トランザクションの中の期限切れを rollback の失敗で隠さない', () => {
+  it('drizzle の素の transaction は、期限切れで閉じた接続へ rollback を打ち、その失敗で元のエラーを置き換える（直す理由の再現）', async () => {
+    const { pool } = await setup();
+    const error = await drizzle(pool)
+      .transaction(async (tx) => tx.execute(sql`select hang`))
+      .catch((caught: unknown) => caught);
+    // 2026-12-15T20:04Z の本番の保持の走行が日誌に残した文言と同じ形。何が遅かったのか（`select hang`）が消えている
+    expect(collapseErrorCause(error)).toContain('Failed query: rollback');
+    expect(collapseErrorCause(error)).toContain('Client was closed and is not queryable');
+    expect(collapseErrorCause(error)).not.toContain('select hang');
+  });
+
+  it('⭐ transactionKeepingCause は、rollback も失敗したら本体の期限切れを返す。接続は捨てられ、次の問い合わせは通る', async () => {
+    const { pool } = await setup();
+    const db = drizzle(pool);
+    const error = await transactionKeepingCause(db, async (tx) =>
+      tx.execute(sql`select hang`),
+    ).catch((caught: unknown) => caught);
+    expect((error as Error).cause).toBeInstanceOf(PgTimeoutError);
+    expect(collapseErrorCause(error)).toContain('select hang');
+    expect(collapseErrorCause(error)).not.toContain('rollback');
+    expect(pool.totalCount).toBe(0);
+    await expect(
+      transactionKeepingCause(db, async (tx) => tx.execute(sql`select ok`)),
+    ).resolves.toBeDefined();
+  });
+
+  it('本体が成功すればその値を返し、本体のエラーは rollback が通ればそのまま返す', async () => {
+    const { pool } = await setup();
+    const db = drizzle(pool);
+    await expect(transactionKeepingCause(db, async () => 42)).resolves.toBe(42);
+    const thrown = new Error('本体の失敗');
+    await expect(
+      transactionKeepingCause(db, async () => {
+        throw thrown;
+      }),
+    ).rejects.toBe(thrown);
   });
 });

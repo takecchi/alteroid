@@ -126,8 +126,19 @@ export function describePgConnectionError(error: Error): string {
  * 載っていない口は既定の期限で打ち切る。載せる基準: 大きい本文（退避・生ログ・添付・plugin）を運ぶ、件数で締めずに表を走査しうる、全件を消す。
  */
 const LONG_QUERY_METHODS = {
-  // `humanReplies` は件数で締めずに人間への返答を全履歴から読む（#5089）
-  journal: ['list', 'listPage', 'humanReplies', 'clear'],
+  // `humanReplies` は件数で締めずに人間への返答を全履歴から読む（#5089）。
+  // 保持期間の口（`retention*`・`toolUseCounts`・`pruneRetentionBatch`）は期限を過ぎた行を数万〜数十万行なめる（最初の走行は特に）。
+  // 既定の 30 秒で切ると、走行が毎日同じ所で落ちて1行も消せないまま止まる（2026-12-15T20:04Z の本番の dry の走行の rollback の失敗は、この形と合う）
+  journal: [
+    'list',
+    'listPage',
+    'humanReplies',
+    'clear',
+    'retentionStats',
+    'retentionThroughAt',
+    'toolUseCounts',
+    'pruneRetentionBatch',
+  ],
   archive: ['archive', 'read', 'readTail', 'remove', 'clear'],
   sessionStore: ['load', 'loadForResume', 'append', 'readTail', 'delete', 'clearAll'],
   attachments: ['put', 'open', 'get', 'prune', 'clear'],
