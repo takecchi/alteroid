@@ -64,8 +64,8 @@ beforeEach(() => {
 describe('GET /journal/retention', () => {
   it('走行が無い: 設定は出て、区分の lastRun は null・lastRunAt は null・nextRunAt は今日の時刻', async () => {
     const body = await get(config());
-    expect(body.config).toMatchObject({ mode: 'dry', at: '05:00' });
-    expect(body.config.days).toEqual({ metrics: 30, system_events: 30, tool_use: 90 });
+    expect(body.config).toMatchObject({ mode: 'on', at: '05:00' });
+    expect(body.config.days).toEqual({ metrics: 30, system_events: 30, tool_use: 14 });
     expect(body.classes.map((item) => item.class)).toEqual([
       'metrics',
       'system_events',

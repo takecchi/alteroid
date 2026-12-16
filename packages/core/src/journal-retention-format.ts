@@ -68,7 +68,7 @@ function daysLabel(days: number): string {
 
 /**
  * Web の帯の1行。取得に失敗したときの文は呼び側が持つ（ここは読めた応答だけを文にする）。
- * 例: `保持: dry（数えるだけ。何も消していない）／計測 30日・器の自己診断 30日・道具の使用 90日／最後の走行 2026-12-12T20:00:00.000Z`
+ * 例: `保持: 消す／計測 30日・器の自己診断 30日・道具の使用 14日／最後の走行 2026-12-12T20:00:00.000Z`
  */
 export function describeJournalRetentionBand(readout: JournalRetentionReadoutLike): string {
   const days = readout.classes

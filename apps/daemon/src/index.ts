@@ -974,7 +974,7 @@ export async function main(): Promise<void> {
     everyMinutes: archiveFoldConfig.everyMinutes,
   });
 
-  // 日誌の保持期間の掃除（既定は dry。1日1回、`ALTEROID_JOURNAL_RETENTION_AT` を過ぎてから）。クローンのターンは起こさない
+  // 日誌の保持期間の掃除（既定は on。1日1回、`ALTEROID_JOURNAL_RETENTION_AT` を過ぎてから）。クローンのターンは起こさない
   const journalRetentionConfig = readJournalRetentionConfig();
   for (const note of journalRetentionConfig.notes) writeStderrLine(`alteroidd: ${note}\n`);
   const journalRetentionAbort = new AbortController();

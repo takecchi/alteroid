@@ -21,7 +21,7 @@ export const JOURNAL_RETENTION_DAYS_ENVS: Readonly<Record<JournalRetentionClass,
 export const DEFAULT_JOURNAL_RETENTION_DAYS: Readonly<Record<JournalRetentionClass, number>> = {
   metrics: 30,
   system_events: 30,
-  tool_use: 90,
+  tool_use: 14,
 };
 
 /** 診断の窓の最大（7日。`apps/cli/src/diagnostics.ts`）。これより短く切ると、診断が読む範囲を保持期間が先に消す。 */
@@ -47,10 +47,10 @@ export interface JournalRetentionConfig {
 
 function readMode(env: NodeJS.ProcessEnv, notes: string[]): JournalRetentionMode {
   const raw = placedEnvValue(env, JOURNAL_RETENTION_MODE_ENV);
-  if (raw === null) return 'dry';
+  if (raw === null) return 'on';
   const value = raw.toLowerCase();
   if (value === 'on' || value === 'dry' || value === 'off') return value;
-  // 不正値は消す側へ倒さない: 綴り違いで黙って消し始めないため（既定の dry へ倒す）
+  // 不正値は既定（on）ではなく dry へ倒す: 止めるつもりの綴り違い（`of` など）で黙って消し続けないため
   notes.push(
     `${JOURNAL_RETENTION_MODE_ENV}="${raw}" は on / dry / off として読めないので dry を使う`,
   );

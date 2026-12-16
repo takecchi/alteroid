@@ -393,16 +393,17 @@ describe('tool_use の件数のまとめを二重に数えない', () => {
 });
 
 describe('環境変数', () => {
-  it('既定: dry・30/30/90 日・05:00・50万行', () => {
+  // 既定は 2026-12-16 のオーナーの決定で dry → on・tool_use 90 → 14 日に変えた（本番は dry のまま1行も消さず、DB が太り続けたため）
+  it('既定: on・30/30/14 日・05:00・50万行', () => {
     const config = readJournalRetentionConfig({});
-    expect(config.mode).toBe('dry');
-    expect(config.days).toEqual({ metrics: 30, system_events: 30, tool_use: 90 });
+    expect(config.mode).toBe('on');
+    expect(config.days).toEqual({ metrics: 30, system_events: 30, tool_use: 14 });
     expect(config.at).toEqual({ hour: 5, minute: 0 });
     expect(config.maxRows).toBe(500_000);
     expect(config.notes).toEqual([]);
   });
 
-  it('不正な mode は dry に倒して知らせる（消す側へ倒さない）', () => {
+  it('不正な mode は既定の on ではなく dry に倒して知らせる（消す側へ倒さない）', () => {
     const config = readJournalRetentionConfig({ ALTEROID_JOURNAL_RETENTION: 'yes' });
     expect(config.mode).toBe('dry');
     expect(config.notes.join('\n')).toContain('ALTEROID_JOURNAL_RETENTION="yes"');
@@ -416,7 +417,7 @@ describe('環境変数', () => {
       ALTEROID_JOURNAL_RETENTION_SYSTEM_EVENTS_DAYS: '3',
       ALTEROID_JOURNAL_RETENTION_TOOL_USE_DAYS: 'abc',
     });
-    expect(config.days).toEqual({ metrics: 0, system_events: 7, tool_use: 90 });
+    expect(config.days).toEqual({ metrics: 0, system_events: 7, tool_use: 14 });
     expect(config.notes).toHaveLength(2);
     expect(config.notes.join('\n')).toContain('7 日に上げる');
     expect(
