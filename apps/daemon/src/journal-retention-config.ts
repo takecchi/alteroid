@@ -1,4 +1,6 @@
 import {
+  DEFAULT_ARCHIVE_RETENTION_DAYS,
+  DEFAULT_SESSION_RETENTION_DAYS,
   JOURNAL_RETENTION_CLASSES,
   placedEnvValue,
   readNumberEnv,
@@ -32,10 +34,20 @@ export const DEFAULT_JOURNAL_RETENTION_AT = '05:00';
 export const DEFAULT_JOURNAL_RETENTION_MAX_ROWS = 500_000;
 const JOURNAL_RETENTION_MAX_ROWS_CEILING = 100_000_000;
 
+export const ARCHIVE_RETENTION_DAYS_ENV = 'ALTEROID_ARCHIVE_RETENTION_DAYS';
+export const SESSION_RETENTION_DAYS_ENV = 'ALTEROID_SESSION_RETENTION_DAYS';
+
 export type JournalRetentionMode = 'on' | 'dry' | 'off';
+
+/** 退避（archive）と委譲の生ログ（session_entries）を消すまでの日数。0 は「消さない」。日誌の保持と同じ走行・同じ mode で動く。 */
+export interface RecordRetentionDays {
+  archive: number;
+  sessionEntries: number;
+}
 
 export interface JournalRetentionConfig {
   mode: JournalRetentionMode;
+  recordDays: RecordRetentionDays;
   /** 区分ごとの日数。0 は「消さない」 */
   days: Record<JournalRetentionClass, number>;
   /** 走行を始める時刻（ローカル。他の日次の時刻と同じ）。`off` なら `null` */
@@ -80,6 +92,25 @@ function readDays(env: NodeJS.ProcessEnv, cls: JournalRetentionClass, notes: str
   return days;
 }
 
+function readRecordDays(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  fallback: number,
+  notes: string[],
+): number {
+  return readNumberEnv(env[name], {
+    fallback,
+    min: 0,
+    max: JOURNAL_RETENTION_MAX_DAYS,
+    floor: true,
+    onProblem: (_problem, raw) => {
+      notes.push(
+        `${name}="${raw}" は 0〜${JOURNAL_RETENTION_MAX_DAYS} の日数として読めないので既定 ${fallback} を使う`,
+      );
+    },
+  });
+}
+
 export function readJournalRetentionConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): JournalRetentionConfig {
@@ -100,5 +131,14 @@ export function readJournalRetentionConfig(
       );
     },
   });
-  return { mode, days, at, maxRows, notes };
+  const recordDays: RecordRetentionDays = {
+    archive: readRecordDays(env, ARCHIVE_RETENTION_DAYS_ENV, DEFAULT_ARCHIVE_RETENTION_DAYS, notes),
+    sessionEntries: readRecordDays(
+      env,
+      SESSION_RETENTION_DAYS_ENV,
+      DEFAULT_SESSION_RETENTION_DAYS,
+      notes,
+    ),
+  };
+  return { mode, days, recordDays, at, maxRows, notes };
 }

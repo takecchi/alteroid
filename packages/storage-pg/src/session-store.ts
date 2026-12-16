@@ -6,7 +6,13 @@ import {
   hasNul,
   sessionEntryLineBytes,
 } from '@alteroid/core';
-import type { LostSessionGrave, ResumeSeedLoad, SessionTranscriptTail } from '@alteroid/core';
+import type {
+  LostSessionGrave,
+  ResumeSeedLoad,
+  SessionFootprint,
+  SessionPurge,
+  SessionTranscriptTail,
+} from '@alteroid/core';
 import type { SessionKey, SessionStore, SessionStoreEntry } from '@anthropic-ai/claude-agent-sdk';
 import { and, asc, desc, eq, gt, isNull, lt, lte, ne, or, gte, sql } from 'drizzle-orm';
 
@@ -389,6 +395,66 @@ export class PgSessionStore implements SessionStore, SessionTranscriptTail {
             eq(sessions.subpath, key.subpath ?? ''),
           ),
         );
+    });
+  }
+
+  // 本文を読まずに数える。2文に分ける: `sessions` と結合すると、行数が subpath の数だけ掛かって数え間違えるため。
+  // `line_bytes` が無い行（未判定）は格納上の大きさで補う（0 にすると、埋め直しの前は大きさを過小に言う）
+  async sessionFootprints(): Promise<SessionFootprint[]> {
+    const entryRows = await this.#db
+      .select({
+        projectKey: sessionEntries.projectKey,
+        sessionId: sessionEntries.sessionId,
+        rows: sql<number | string>`count(*)`,
+        bytes: sql<
+          number | string | null
+        >`sum(coalesce(${sessionEntries.lineBytes}, pg_column_size(${sessionEntries.entry})))`,
+      })
+      .from(sessionEntries)
+      .groupBy(sessionEntries.projectKey, sessionEntries.sessionId);
+    const indexRows = await this.#db
+      .select({
+        projectKey: sessions.projectKey,
+        sessionId: sessions.sessionId,
+        updatedAt: sql<Date | string | null>`max(${sessions.updatedAt})`,
+      })
+      .from(sessions)
+      .groupBy(sessions.projectKey, sessions.sessionId);
+    const updatedAtOf = new Map<string, string>();
+    for (const row of indexRows) {
+      if (row.updatedAt === null) continue;
+      updatedAtOf.set(
+        `${row.projectKey}\u0000${row.sessionId}`,
+        new Date(row.updatedAt).toISOString(),
+      );
+    }
+    return entryRows.map((row) => ({
+      projectKey: row.projectKey,
+      sessionId: row.sessionId,
+      rows: toNumber(row.rows),
+      bytes: row.bytes === null ? 0 : toNumber(row.bytes),
+      updatedAt: updatedAtOf.get(`${row.projectKey}\u0000${row.sessionId}`) ?? null,
+    }));
+  }
+
+  // `delete()` を subpath ごとに呼ばない: 途中で落ちると主だけ消えて子が残る。全 subpath を1つのトランザクションで消す。
+  async purgeSession(key: LostSessionGrave): Promise<SessionPurge> {
+    if (hasKeyNul(key)) return { rows: 0, sessions: 0 };
+    return this.#db.transaction(async (tx) => {
+      const removedEntries = await tx
+        .delete(sessionEntries)
+        .where(
+          and(
+            eq(sessionEntries.projectKey, key.projectKey),
+            eq(sessionEntries.sessionId, key.sessionId),
+          ),
+        )
+        .returning({ seq: sessionEntries.seq });
+      const removedSessions = await tx
+        .delete(sessions)
+        .where(and(eq(sessions.projectKey, key.projectKey), eq(sessions.sessionId, key.sessionId)))
+        .returning({ subpath: sessions.subpath });
+      return { rows: removedEntries.length, sessions: removedSessions.length };
     });
   }
 

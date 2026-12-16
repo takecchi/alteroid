@@ -62,6 +62,39 @@ const journalRetentionClassResultSchema = z.object({
   complete: z.boolean(),
 });
 
+const retentionRecordItemSchema = z.object({
+  // 退避は退避の行の id、委譲の生ログは委譲の id
+  id: z.string(),
+  sessionId: z.string().optional(),
+  rows: z.number().int().nonnegative(),
+  bytes: z.number().int().nonnegative(),
+});
+
+const retentionRecordTotalSchema = z.object({
+  count: z.number().int().nonnegative(),
+  rows: z.number().int().nonnegative(),
+  bytes: z.number().int().nonnegative(),
+});
+
+// 退避（archive）・委譲の生ログ（session_entries）の保持の結果。日誌の区分（`classes`）とは別の欄: 数える単位が行ではなく、除外の理由別の件数を持つため
+const journalRetentionRecordKindSchema = z.object({
+  days: z.number().int().nonnegative(),
+  before: isoDateTime,
+  // `disabled` は 0 日（消さない設定）、`unsupported` はその置き場が無い構成（fs 構成の生ログの預け先）
+  skipped: z.enum(['disabled', 'unsupported']).optional(),
+  // 今回消すと決めた対象（上限で切った後）。bytes は plan 時点の大きさ（退避は格納上の、生ログは `line_bytes` の合計）
+  target: retentionRecordTotalSchema,
+  // 載せる行数に上限がある。載せきれない分は `itemsOverflow` に数だけ
+  items: z.array(retentionRecordItemSchema),
+  itemsOverflow: z.number().int().positive().optional(),
+  // 条件には合うが、1回の上限で今回は選ばなかった件数（翌日以降に回る）
+  deferred: z.number().int().nonnegative(),
+  // 消した分。dry と plan は 0。退避の bytes は `remove()` が返す本文の大きさ、生ログの bytes は plan 時点の大きさ
+  deleted: retentionRecordTotalSchema,
+  // 消さなかった理由ごとの件数（`RECORD_RETENTION_EXCLUSION_LABELS` の鍵。知らない鍵も読めるよう文字列にしてある）
+  excluded: z.record(z.string(), z.number().int().positive()),
+});
+
 const journalRetentionToolUseCountSchema = z.object({
   // UTC の日付
   day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -943,6 +976,13 @@ export const journalEntrySchema = z.discriminatedUnion('type', [
     toolUseCounts: z.array(journalRetentionToolUseCountSchema).optional(),
     // 組の数が上限を超えて載せなかった件数
     toolUseCountsOverflow: z.number().int().positive().optional(),
+    // 退避と委譲の生ログの保持の結果。欄が無い古い行も読める（日誌の保持を足した時点より前の行）
+    records: z
+      .object({
+        archive: journalRetentionRecordKindSchema,
+        sessionEntries: journalRetentionRecordKindSchema,
+      })
+      .optional(),
     stoppedBy: z.enum(['max_rows', 'time_budget']).optional(),
     error: z.string().optional(),
   }),
@@ -1604,6 +1644,9 @@ export const jobSchema = z.object({
   // `updatedAt` では測らない: `done` のあとも `rescue_ref`・未 push の観測などの書き込みで進み、待機の長さの基準にならない。自動の畳みの「手が空いてから6時間」が永久に届かなくなる
   // 欄が無い既存の `done` は、デプロイ後の最初の書き込みで「いま」が入る。畳みが遅れるだけで、早まることはない（安全側）
   doneSince: isoDateTime.optional(),
+  // 保持期間の掃除が、この委譲の生ログ（session_entries）を消すと決めた印。消す前に `ManagerPool#markSessionPurged` が立てる（台帳はプロセスの写しを持つので外から putJob しない）
+  // 立った後は `manager_send` を resume の前に断る（続きの材料が無い）。印が立って行が残っている委譲（消す途中で落ちた）は、日数に関係なく次の回に消す
+  sessionPurgedAt: isoDateTime.optional(),
   // 台帳に持つ: 背景処理の完了待ちで畳んだ報告の在庫をプロセス内にだけ置くと、配る前にデーモンが再起動（夜の反映）したとき件数も冒頭も消え、クローンに一度も届かないため（#4626）
   // 正はプロセス内の在庫（`manager.ts` の `WithheldReportMemory`）で、これはその写し。`restore()` が読み戻す。`excerpts` は配るときと同じ字数の予算の内に詰めてある
   withheldReports: z

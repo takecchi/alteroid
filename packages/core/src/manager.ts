@@ -2,6 +2,12 @@ import { randomUUID } from 'node:crypto';
 
 import { assertNever } from './assert-never.js';
 import type { ArchiveReceiver } from './archive-receiver.js';
+import {
+  sessionPurgedSendDetail,
+  type RecordRetentionExclusion,
+  type RetentionCheck,
+  type SessionPurgeMark,
+} from './record-retention.js';
 import type { AutoFold } from './auto-fold.js';
 import { DAEMON_RUNNER_REGISTRY_SOURCE } from './daemon-self-notice.js';
 import type { DenialRenotifier } from './denial-renotify.js';
@@ -1077,6 +1083,24 @@ export interface ManagerPool {
    */
   runningManagerPinning(archiveId: string): string | undefined;
   /**
+   * 保持期間の掃除（`apps/daemon/src/record-retention.ts`）が、委譲の記録（退避・生ログ）を消してよいかを、プロセスの像（無ければ台帳）で確かめる。何も書かない。
+   * 消してはいけない状態（走行中・返事待ち・lost・背景処理待ち・預かりあり・枠待ち・送信中・resume 中）は理由を返す。
+   * `updatedBefore` を渡すと、`job.updatedAt` がそれ以降の委譲は `not_old_enough`。
+   */
+  retentionCheckOf(
+    managerId: string,
+    options?: { updatedBefore?: string },
+  ): Promise<RetentionCheck>;
+  /**
+   * 委譲の生ログ（session_entries）を消す前の印（`Job.sessionPurgedAt`）を、条件を確かめてから立てる。台帳はプロセスが像を持つので、外から `putJob` せずここを通す。
+   * 印を立てた後の `manager_send` は resume の前に `session_missing` で断る。台帳へ書けなければ投げ、印は立てない。
+   * 既に印があれば `already_marked`（条件は見直さない: 消す途中で落ちた回の続き）。
+   */
+  markSessionPurged(
+    managerId: string,
+    options: { updatedBefore: string },
+  ): Promise<SessionPurgeMark>;
+  /**
    * デーモン起動時に、走行中だったマネージャーを台帳と runner から拾い直す。
    * 戻り値は「中断されていて実際に resume した」分。
    */
@@ -1817,6 +1841,10 @@ class Pool implements ManagerPool {
    * 外す契機は `#retire()`（#6019: 終えた担当の欄を残さない）。
    */
   readonly #inputMarks = new Map<string, number>();
+  /** 送信（`#send`）の途中の数。保持期間の掃除が「送信中」を見分ける印。 */
+  readonly #sendsInFlight = new Map<string, number>();
+  /** 保持期間の掃除が、生ログを消すための印を立てている最中の委譲。台帳へ書き終わるまでの窓で送信を断る。 */
+  readonly #sessionPurging = new Set<string>();
   #restoring: Promise<void> | null = null;
   /**
    * **落とさずに待たせる。** 「走っているから今回は要らない」と捨てると、捨てた回に
@@ -2527,8 +2555,30 @@ class Pool implements ManagerPool {
     };
   }
 
+  /**
+   * 送信の出入りを数える（`#sendsInFlight`）。保持期間の掃除が「送信の途中の委譲」を見分ける印で、最初の `await` より前に数えるので、
+   * 掃除が確かめた後に始まった送信は `#sessionPurging` / `sessionPurgedAt` に当たり、確かめる前に始まった送信は数えに映る。
+   */
+  // `async` にせず元の promise をそのまま返す: 呼び手の microtask の周回数を増やさないため（周回数を縛る歯がある）。下ろすのは別の枝で、1周遅れるぶん「送信中」を長めに言う（安全側）
+  #send(
+    managerId: string,
+    message: string,
+    options: ManagerSendOptions,
+    delivery: SendDelivery,
+  ): Promise<ManagerSendResult> {
+    this.#sendsInFlight.set(managerId, (this.#sendsInFlight.get(managerId) ?? 0) + 1);
+    const sent = this.#sendInFlight(managerId, message, options, delivery);
+    const leave = (): void => {
+      const left = (this.#sendsInFlight.get(managerId) ?? 1) - 1;
+      if (left <= 0) this.#sendsInFlight.delete(managerId);
+      else this.#sendsInFlight.set(managerId, left);
+    };
+    sent.then(leave, leave);
+    return sent;
+  }
+
   /** 届け方（`mode` ほか）は `SendDelivery`。 */
-  async #send(
+  async #sendInFlight(
     managerId: string,
     message: string,
     options: ManagerSendOptions,
@@ -2540,6 +2590,15 @@ class Pool implements ManagerPool {
     const target = await this.#resolveSendTarget(managerId);
     if ('outcome' in target) return target;
     const { record, runner } = target;
+
+    // resume を投げる前に断る: 続きの材料（セッションの記録）を保持期間で消した（消している最中の）委譲へ resume すると、空の会話が始まるため。状態は動かさない
+    const purgedAt = record.job.sessionPurgedAt;
+    if (purgedAt !== undefined || this.#sessionPurging.has(managerId)) {
+      return {
+        outcome: 'session_missing',
+        detail: sessionPurgedSendDetail(managerId, purgedAt ?? '（消している最中）'),
+      };
+    }
 
     const { decision, requestId } = options;
     const pending = this.#choosePending(record, requestId, decision);
@@ -3906,6 +3965,81 @@ class Pool implements ManagerPool {
       if ((record.job.archiveIds ?? []).at(-1) === archiveId) return record.job.id;
     }
     return undefined;
+  }
+
+  async retentionCheckOf(
+    managerId: string,
+    options: { updatedBefore?: string } = {},
+  ): Promise<RetentionCheck> {
+    // `#load` を使わない: 終端の委譲の像を `#records` へ積み続けない（`#retire` の逆）
+    const job = this.#records.get(managerId)?.job ?? (await this.#findJob(managerId));
+    if (job === undefined) return { kind: 'missing' };
+    // 読んだ後の `await` の間に像が現れたら、そちらが新しい
+    const current = this.#records.get(managerId)?.job ?? job;
+    const reason = this.#retentionExclusionOf(managerId, current, options.updatedBefore);
+    return reason === undefined ? { kind: 'ok' } : { kind: 'excluded', reason };
+  }
+
+  // 同期で判定する: 呼び出し側（`markSessionPurged`）が判定から印を立てるまでを `await` で割らないため。
+  #retentionExclusionOf(
+    managerId: string,
+    job: Job,
+    updatedBefore: string | undefined,
+  ): RecordRetentionExclusion | undefined {
+    if (job.status === 'running') return 'running';
+    if (job.status === 'waiting_human') return 'waiting_human';
+    if (job.status === 'lost') return 'lost';
+    if ((this.#records.get(managerId)?.waiting.length ?? 0) > 0) return 'waiting_human';
+    if (job.awaitingBackgroundSince !== undefined) return 'awaiting_background';
+    if ((job.heldMessages?.length ?? 0) > 0) return 'held_messages';
+    if (
+      job.usageStoppedAt !== undefined ||
+      job.workerLimitStopped !== undefined ||
+      this.#usageStopped.has(managerId) ||
+      this.#workerLimitStopped.has(managerId)
+    ) {
+      return 'usage_stopped';
+    }
+    if ((this.#sendsInFlight.get(managerId) ?? 0) > 0 || this.#sessionPurging.has(managerId)) {
+      return 'sending';
+    }
+    if (this.#resumeCore.resuming.has(managerId)) return 'resuming';
+    if (updatedBefore !== undefined && Date.parse(job.updatedAt) >= Date.parse(updatedBefore)) {
+      return 'not_old_enough';
+    }
+    return undefined;
+  }
+
+  async markSessionPurged(
+    managerId: string,
+    options: { updatedBefore: string },
+  ): Promise<SessionPurgeMark> {
+    const job = this.#records.get(managerId)?.job ?? (await this.#findJob(managerId));
+    if (job === undefined) return { kind: 'missing' };
+    // ここから印を立てるまで `await` を挟まない（送信の入口の確かめと同じ同期区間に収める）
+    const record = this.#records.get(managerId);
+    const target = record?.job ?? job;
+    if (target.sessionPurgedAt !== undefined) {
+      return { kind: 'already_marked', at: target.sessionPurgedAt };
+    }
+    const reason = this.#retentionExclusionOf(managerId, target, options.updatedBefore);
+    if (reason !== undefined) return { kind: 'excluded', reason };
+    const at = this.#nowIso();
+    this.#sessionPurging.add(managerId);
+    // 像があれば像へ先に書く: ほかの書き込み（`#persist`）が同じ像を台帳へ書くので、外のコピーを書くと上書きの競合になる
+    if (record !== undefined) record.job.sessionPurgedAt = at;
+    try {
+      await this.#stores.jobs.putJob(record?.job ?? { ...job, sessionPurgedAt: at });
+      // 書いている間に、書く前の台帳から像が読み込まれていたら、その像にも印を移す（印の無い像のまま resume へ進ませない）
+      const loadedMeanwhile = this.#records.get(managerId);
+      if (loadedMeanwhile !== undefined) loadedMeanwhile.job.sessionPurgedAt = at;
+    } catch (error) {
+      if (record !== undefined) delete record.job.sessionPurgedAt;
+      throw error;
+    } finally {
+      this.#sessionPurging.delete(managerId);
+    }
+    return { kind: 'marked', at };
   }
 
   /**

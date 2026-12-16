@@ -2154,6 +2154,12 @@ export async function buildOpenApiDocument(): Promise<unknown> {
     runningManagerPinning() {
       throw new Error('spec 生成専用のスタブ: 走行中の像は持たない');
     },
+    retentionCheckOf() {
+      throw new Error('spec 生成専用のスタブ: 保持期間の掃除は走らせない');
+    },
+    markSessionPurged() {
+      throw new Error('spec 生成専用のスタブ: 保持期間の掃除は走らせない');
+    },
     restore() {
       throw new Error('spec 生成専用のスタブ: 引き継ぎはしない');
     },

@@ -40,6 +40,8 @@ export function fakeManagerPool(overrides: Partial<ManagerPool> = {}): ManagerPo
     unpushedWork: notImplemented,
     runningManagerOwning: () => undefined,
     runningManagerPinning: (archiveId) => pool.runningManagerOwning(archiveId),
+    retentionCheckOf: () => Promise.resolve({ kind: 'missing' }),
+    markSessionPurged: () => Promise.resolve({ kind: 'missing' }),
     restore: () => Promise.resolve([]),
     resumeStoppedByUsage: () => Promise.resolve([]),
     reattachRunner: () => Promise.resolve(),

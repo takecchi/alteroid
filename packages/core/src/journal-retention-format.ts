@@ -1,3 +1,5 @@
+import { describeRecordExclusions } from './record-retention.js';
+
 // 型だけの最小の形（`JournalRetentionEntryLike`）で受ける: web・CLI が core の本体（zod など）を引き込まずに、日誌の1行表示を同じ文にするため。
 // `schema.ts` の `_AssertJournalRetentionMatchesLikeType` が、日誌の行がこの形を満たすことを縛る。
 export interface JournalRetentionEntryLike {
@@ -12,8 +14,49 @@ export interface JournalRetentionEntryLike {
     deleted: number;
     complete: boolean;
   }[];
+  records?:
+    | {
+        archive: RetentionRecordKindLike;
+        sessionEntries: RetentionRecordKindLike;
+      }
+    | undefined;
   stoppedBy?: 'max_rows' | 'time_budget' | undefined;
   error?: string | undefined;
+}
+
+/** 退避・委譲の生ログの保持の結果の、文にするのに要る部分。 */
+export interface RetentionRecordKindLike {
+  days: number;
+  skipped?: 'disabled' | 'unsupported' | undefined;
+  target: { count: number; bytes: number };
+  deferred: number;
+  deleted: { count: number; bytes: number };
+  excluded: Readonly<Record<string, number>>;
+}
+
+const RECORD_KIND_LABEL = { archive: '退避', sessionEntries: '委譲の生ログ' } as const;
+
+function bytesLabel(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024 / 1024).toFixed(1)}GB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)}MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)}KB`;
+  return `${bytes}B`;
+}
+
+function summarizeRecordKind(
+  kind: keyof typeof RECORD_KIND_LABEL,
+  item: RetentionRecordKindLike,
+  consumed: boolean,
+): string {
+  const label = RECORD_KIND_LABEL[kind];
+  if (item.skipped === 'disabled') return `${label} 消さない設定（0日）`;
+  if (item.skipped === 'unsupported') return `${label} この構成には無い`;
+  const body = consumed
+    ? `${item.deleted.count}件（${bytesLabel(item.deleted.bytes)}）を消した`
+    : `対象 ${item.target.count}件（${bytesLabel(item.target.bytes)}）`;
+  const deferred = item.deferred > 0 ? `・上限で翌日以降に回す ${item.deferred}件` : '';
+  const excluded = describeRecordExclusions(item.excluded);
+  return `${label}（${item.days}日） ${body}${deferred}${excluded === '' ? '' : `・除外 ${excluded}`}`;
 }
 
 const CLASS_LABEL: Readonly<Record<string, string>> = {
@@ -161,6 +204,13 @@ export function summarizeJournalRetention(entry: JournalRetentionEntryLike): str
         : `対象 ${countLabel(item.target)}・残り ${countLabel(item.remaining)}`;
     return `${label} ${body}`;
   });
+  const consumed = entry.mode === 'on' && entry.phase === 'done';
+  if (entry.records !== undefined) {
+    parts.push(
+      summarizeRecordKind('archive', entry.records.archive, consumed),
+      summarizeRecordKind('sessionEntries', entry.records.sessionEntries, consumed),
+    );
+  }
   const stopped = entry.stoppedBy === undefined ? '' : `。${STOPPED_BY_LABEL[entry.stoppedBy]}`;
   const failed = entry.error === undefined ? '' : `。失敗: ${entry.error}`;
   return `${head}: ${parts.length === 0 ? '区分なし' : parts.join(' / ')}${stopped}${failed}`;

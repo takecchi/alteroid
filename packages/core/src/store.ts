@@ -1879,6 +1879,39 @@ export interface SessionTranscriptTail {
    * 省略可能: 対応しない預かり先は `load()` に落ちる（呼び出し側は `SessionLoaders#loadSession`）。
    */
   loadForResume?(key: LostSessionGrave): Promise<ResumeSeedLoad | null>;
+
+  /**
+   * 保持期間の掃除（`apps/daemon/src/record-retention.ts`）が、消す対象を選ぶために、預かっている生ログを (projectKey, sessionId) ごとに数える。
+   * 主と子（subpath）の全行を合わせる。本文は読まない。省略可能: 対応しない預かり先では掃除が走らない（`unsupported`）。
+   */
+  sessionFootprints?(): Promise<SessionFootprint[]>;
+
+  /**
+   * (projectKey, sessionId) の主と子（subpath）の全行と、索引（`sessions`）の行を**1トランザクションで**消す。
+   * `SessionStore.delete()` は subpath 1つ分なので別の口にした: 1つずつ消すと途中で落ちたとき、主だけ消えて子が残る半端な状態ができる。
+   * 無ければ 0 を返す（冪等）。NUL を含む鍵は何もしない。
+   */
+  purgeSession?(key: LostSessionGrave): Promise<SessionPurge>;
+}
+
+/** {@link SessionTranscriptTail.sessionFootprints} の1行。 */
+export interface SessionFootprint {
+  projectKey: string;
+  sessionId: string;
+  /** 主と子の行数の合計 */
+  rows: number;
+  /** `line_bytes` の合計（未判定の行は格納上の大きさで補う） */
+  bytes: number;
+  /** `sessions.updated_at` の最新（そのキーの全 subpath）。索引の行が無ければ `null` */
+  updatedAt: string | null;
+}
+
+/** {@link SessionTranscriptTail.purgeSession} の結果。 */
+export interface SessionPurge {
+  /** 消した `session_entries` の行数 */
+  rows: number;
+  /** 消した `sessions` の行数 */
+  sessions: number;
 }
 
 /** {@link SessionTranscriptTail.loadForResume} の返り値。 */
