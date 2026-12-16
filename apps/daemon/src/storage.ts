@@ -16,11 +16,13 @@ import {
   type AttachmentLimits,
   type Stores,
   type TurnImageLimits,
+  type VacuumFullControl,
   writeStderrLine,
 } from '@alteroid/core';
 import { AUTH_WITHHELD_ENV_KEYS } from './auth.js';
 import { reportBootFootprint } from './boot-footprint.js';
 import { createDeferredIndexesReporter } from './boot-deferred-indexes.js';
+import { createVacuumFullReporter } from './boot-vacuum-full.js';
 import { createPgTimeoutJournal } from './pg-timeout-journal.js';
 import {
   createFsStores,
@@ -56,6 +58,8 @@ export interface Storage {
   close(): Promise<void>;
   // `resetWorkspaceState` の `clear()` 一式には含めない: `sessionStore` は `Storage` 側にしか無いフィールドのため。
   clearSessionLog?: () => Promise<number>;
+  // pg 構成だけ: 次の起動で VACUUM FULL を打つ印と最後の結果（`/maintenance/vacuum-full`）。fs 構成には無く、口は「使えない」と答える
+  vacuumFull?: VacuumFullControl;
   // pg 構成だけ: 預かった生ログの既存の行へ、分類とバイトを埋める（`PgSessionStore#backfillKinds`）。起動の移行では埋めない
   backfillSessionEntryKinds?: (signal: AbortSignal) => Promise<SessionEntryKindBackfillResult>;
   probe: () => Promise<void>;
@@ -227,11 +231,17 @@ export async function openStorage(env: NodeJS.ProcessEnv = process.env): Promise
   await mkdir(paths.state, { recursive: true });
 
   // 動的 import にする: fs 構成のときに pg ドライバを読み込まないため。
-  const { createPgStores, seedPgWorkspace, measureStorageFootprint, S3AttachmentBlobStore } =
-    await import('@alteroid/storage-pg');
+  const {
+    createPgStores,
+    seedPgWorkspace,
+    measureStorageFootprint,
+    S3AttachmentBlobStore,
+    PgVacuumFullStore,
+  } = await import('@alteroid/storage-pg');
   const blobPlan = planAttachmentBlobs(env, 'pg');
   const pgTimeouts = createPgTimeoutJournal();
   const deferredIndexes = createDeferredIndexesReporter();
+  const vacuumFull = createVacuumFullReporter();
   const pg = await createPgStores({
     url: plan.databaseUrl,
     onTimeout: (event) => {
@@ -239,6 +249,9 @@ export async function openStorage(env: NodeJS.ProcessEnv = process.env): Promise
     },
     onDeferredIndexes: (outcomes) => {
       deferredIndexes.note(outcomes);
+    },
+    onVacuumFull: (result) => {
+      vacuumFull.note(result);
     },
     attachments: {
       limits: blobPlan.limits,
@@ -254,6 +267,7 @@ export async function openStorage(env: NodeJS.ProcessEnv = process.env): Promise
   });
   pgTimeouts.attach(pg.journal);
   deferredIndexes.attach(pg.journal);
+  vacuumFull.attach(pg.journal);
   await seedPgWorkspace(pg);
   // backfill（journal を走査する）より前に置く: 重い読みの全部より前が要件のため。
   const footprint = await measureStorageFootprint(pg.db);
@@ -271,6 +285,7 @@ export async function openStorage(env: NodeJS.ProcessEnv = process.env): Promise
     description: plan.description,
     close: () => pg.close(),
     clearSessionLog: () => pg.sessionStore.clearAll(),
+    vacuumFull: new PgVacuumFullStore(pg.db),
     backfillSessionEntryKinds: (signal) => pg.sessionStore.backfillKinds({ signal }),
     probe: async () => {
       await pg.db.execute(sql`select 1`);

@@ -1394,6 +1394,7 @@ export async function main(): Promise<void> {
     tokenTry: manualTokenTry,
     tokenLoads: () => tokenLoadBook.snapshot(),
     clearSessionLog: storage.clearSessionLog,
+    vacuumFull: storage.vacuumFull,
     attachmentCopiesDir: attachmentCopiesDir(paths.root),
     attachmentLimits: storage.attachmentLimits,
   });

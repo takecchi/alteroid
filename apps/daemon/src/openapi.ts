@@ -20,6 +20,7 @@ import {
   nonBlankString,
   stripNul,
   turnFailureKindSchema,
+  VACUUM_FULL_TABLES,
   journalEntrySchema,
   journalRetentionClassSchema,
   memoryDocumentMetaSchema,
@@ -1804,6 +1805,78 @@ export const resetResponseSchema = z.object({
   }),
 });
 
+// ---- /maintenance/vacuum-full（次の起動で VACUUM FULL を打つ印）----
+
+const vacuumFullTableSchema = z.enum(VACUUM_FULL_TABLES);
+
+// 知らない欄は断る: `availableByte` の綴り違いが黙って捨てられると、空き容量の無い印として扱われてしまう
+// `availableBytes` を必須にする: 空き不明のまま打たない（VACUUM FULL は作り直しの間、古い表と新しい表が並ぶ）
+export const vacuumFullRequestSchema = z.strictObject({
+  availableBytes: z
+    .number()
+    .int()
+    .positive()
+    .describe(
+      '人間が入れる、ボリュームの空き容量（バイト）。必須。表ごとに、この値が表の今の大きさ以上のときだけ打つ。',
+    ),
+  tables: z
+    .array(vacuumFullTableSchema)
+    .min(1)
+    .optional()
+    .describe('打つ表（許可した一覧から選ぶ）。省略すれば全部。'),
+});
+
+export const vacuumFullMarkSchema = z.object({
+  tables: z.array(vacuumFullTableSchema),
+  availableBytes: z.number().int(),
+  requestedBy: z.string().describe('誰が立てたか（資格の種別と id。鍵の値は載らない）。'),
+  requestedAt: z.string(),
+});
+
+export const vacuumFullResultSchema = z.object({
+  at: z.string().describe('打ち終えた時刻（ISO8601）。'),
+  mark: vacuumFullMarkSchema,
+  outcomes: z.array(
+    z.object({
+      table: vacuumFullTableSchema,
+      beforeBytes: z
+        .number()
+        .int()
+        .nullable()
+        .describe('打つ前の表の大きさ（測れなければ null）。'),
+      afterBytes: z
+        .number()
+        .int()
+        .nullable()
+        .describe('打った後の大きさ（打っていなければ null）。'),
+      ms: z.number().int().describe('かかった時間（ミリ秒）。'),
+      state: z.enum(['vacuumed', 'skipped']),
+      reason: z
+        .enum(['insufficient_space', 'lock_timeout', 'failed'])
+        .optional()
+        .describe('飛ばした理由: 空き不足／ロック待ち切れ／失敗。'),
+      detail: z.string().optional().describe('失敗の理由文。'),
+    }),
+  ),
+});
+
+export const vacuumFullStateResponseSchema = z.object({
+  mark: vacuumFullMarkSchema.nullable().describe('次の起動で打つ印。立っていなければ null。'),
+  lastResult: vacuumFullResultSchema
+    .nullable()
+    .describe('最後に打った結果。まだ打っていなければ null。'),
+});
+
+export const vacuumFullRequestedResponseSchema = z.object({
+  ok: z.literal(true),
+  mark: vacuumFullMarkSchema,
+});
+
+export const vacuumFullCancelResponseSchema = z.object({
+  ok: z.literal(true),
+  cancelled: z.boolean().describe('下ろす印が在ったとき true。'),
+});
+
 // ---- GET /self/prompt（クローンが実際に焼いたプロンプトを読む。読み取り専用）----
 
 const selfPromptAxis = <T extends z.ZodType>(value: T) =>
@@ -2004,6 +2077,11 @@ export const openApiDocumentation: GenerateSpecOptions['documentation'] = {
   ],
   tags: [
     { name: 'system', description: '死活監視・停止など、デーモン自体の管理' },
+    {
+      name: 'maintenance',
+      description:
+        '器の保守。次の起動の途中で VACUUM FULL を1回打つ印を立てる・下ろす・結果を読む（PostgreSQL の構成だけ）',
+    },
     {
       name: 'self',
       description: 'クローン自身の観測（実際に焼いたプロンプトの読み取り。書き込みの口は無い）',

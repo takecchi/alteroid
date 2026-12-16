@@ -22,6 +22,12 @@ export const HELP_EXAMPLES = {
     'alteroid journal retention          # 保持期間の設定と、区分ごとの最後の走行の結果',
     'alteroid journal retention --json   # 整形せず JSON で（機械が読む）',
   ),
+  dbVacuumFull: examples(
+    'alteroid db vacuum-full --available-gb 20                 # 空きが 20 GB のとき、次の起動で縮める印を立てる',
+    'alteroid db vacuum-full --available-gb 20 --tables journal   # 表を選ぶ',
+    'alteroid db vacuum-full --status                          # 印と、最後に打った結果',
+    'alteroid db vacuum-full --cancel                          # 印を下ろす',
+  ),
   diagnosticsExport: examples(
     'alteroid diagnostics export > diag.jsonl                        # 直近 1 日の診断行',
     'alteroid diagnostics export --since 2026-11-01T00:00:00Z --until 2026-11-03T00:00:00Z',

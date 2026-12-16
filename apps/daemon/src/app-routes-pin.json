@@ -315,6 +315,13 @@
     ["POST", "/reset"],
     ["POST", "/reset"],
     ["POST", "/reset"],
+    ["GET", "/maintenance/vacuum-full"],
+    ["GET", "/maintenance/vacuum-full"],
+    ["POST", "/maintenance/vacuum-full"],
+    ["POST", "/maintenance/vacuum-full"],
+    ["POST", "/maintenance/vacuum-full"],
+    ["DELETE", "/maintenance/vacuum-full"],
+    ["DELETE", "/maintenance/vacuum-full"],
     ["GET", "/openapi.json"],
     ["GET", "/docs"]
   ],
@@ -635,6 +642,13 @@
     ["POST", "/reset"],
     ["POST", "/reset"],
     ["POST", "/reset"],
+    ["GET", "/maintenance/vacuum-full"],
+    ["GET", "/maintenance/vacuum-full"],
+    ["POST", "/maintenance/vacuum-full"],
+    ["POST", "/maintenance/vacuum-full"],
+    ["POST", "/maintenance/vacuum-full"],
+    ["DELETE", "/maintenance/vacuum-full"],
+    ["DELETE", "/maintenance/vacuum-full"],
     ["GET", "/openapi.json"],
     ["GET", "/docs"]
   ]

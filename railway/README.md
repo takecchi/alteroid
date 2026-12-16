@@ -749,6 +749,30 @@ curl -s -H "authorization: Bearer $(node -e 'console.log(JSON.parse(require("fs"
 
 ---
 
+## DB を縮めるとき（VACUUM FULL）
+
+**人間が「次の起動で縮める」と印を立てたときだけ行う操作である。自動では打たない。** 日誌・生ログ・セッションの行を大量に消した跡（`DELETE` は OS へ容量を返さない）を、空きとして OS へ返す。**打っている間、その表は読み書きとも止まる**（受け付けを始める前の起動の途中なので、止まるのはデーモンの起動が遅れる時間である）。
+
+1. **空きを見る** — Railway の volume の画面で、Postgres の volume の空き容量（GB）を読む。`VACUUM FULL` は作り直しの間、古い表と新しい表が並ぶので、**表の今の大きさ（索引込み）以上の空きが要る**
+2. **印を立てる**（空き容量は必須。無い印は断られる）:
+
+   ```bash
+   railway ssh --service app 'alteroid db vacuum-full --available-gb 20'                   # 3つの表（journal・archive・session_entries）
+   railway ssh --service app 'alteroid db vacuum-full --available-gb 20 --tables journal'  # 表を選ぶ
+   railway ssh --service app 'alteroid db vacuum-full --cancel'                             # やめる（下ろす）
+   ```
+
+   `--available-gb` は 10^9 バイトを 1 GB とする。表ごとに、入れた空きが**その表の今の大きさ以上**のときだけ打ち、足りない表は「空き不足」で飛ばす（小さい表から順に打つ。空きは入れた値のまま全部の表と比べ、縮んで増えた分は見込まない。足りなかった表は、縮んだ後の空きを見直して印を立て直す）
+
+3. **デプロイ（再起動）で打たれる** — `railway redeploy -s app --from-source -y`、または次の夜のデプロイ。印は**打つ前に下りる**ので、途中で落ちても次の起動で繰り返さない
+4. **結果を見る** — `alteroid db vacuum-full --status`（表ごとの前後の大きさ・かかった時間・飛ばした理由）。同じ内容が日誌の `decision`（「起動の途中で VACUUM FULL を打った」）にも残る
+
+**表が止まる時間の目安**: 表の大きさに比例する（読み出して書き直す）。**手元で測っていない**ので数字は約束できない — 6.4 GB の journal なら分単位〜数十分を見込み、最初は小さい表（`--tables archive`）から試して、`--status` の「かかった時間」から外挿するとよい。1つの表の `lock_timeout` は 30 秒で、旧デーモンが表を握っていて待ち切れた表は「ロック待ち切れ」で飛ばす（残りの表へは進む。印を立て直して再度デプロイする）。**何が起きてもデーモンの起動は止まらない。**
+
+**⚠️ 縮まないことがある**: 同じ DB に長いトランザクションが開いていると、消した行が回収できず `VACUUM FULL` を打っても縮まない（打った後の大きさが `--status` に出るので気づける）。
+
+---
+
 ## 器を止める・記憶を落とす
 
 **どちらも人間が言ったときだけ行う操作である。** 常駐は自律の前提なので（「既知のざらつき」3・4）、ここは平常運転の手順ではない。**止めている間、自律の起点②〜④（発意 tick・スケジュール・外部イベント）は1つも動かない**（起点の内訳は `.claude/skills/autonomy-triggers/`）。

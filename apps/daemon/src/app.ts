@@ -13,6 +13,7 @@ import type {
   Stores,
   TokenPoolService,
   ManualTokenTry,
+  VacuumFullControl,
 } from '@alteroid/core';
 import {
   createPluginPreviewStore,
@@ -44,6 +45,7 @@ import { createAppContext } from './app-context.js';
 import { systemRoutes } from './app-routes-system.js';
 import { selfRoutes } from './app-routes-self.js';
 import { adminRoutes } from './app-routes-admin.js';
+import { maintenanceRoutes } from './app-routes-maintenance.js';
 import { memoryRoutes } from './app-routes-memory.js';
 import { authRoutes } from './app-routes-auth.js';
 import { workspaceRoutes } from './app-routes-workspace.js';
@@ -122,6 +124,8 @@ export interface AppDeps {
   // 無ければ `storage.state` は `unknown`: 確かめる手段が無いことを `ok` に化けさせない。毎リクエストでは叩かない。
   storageProbe?: () => Promise<void>;
   clearSessionLog?: () => Promise<number>;
+  // 次の起動で VACUUM FULL を打つ印と最後の結果（PostgreSQL の構成だけ）。無ければ `/maintenance/vacuum-full` は 501（この構成では使えない）
+  vacuumFull?: VacuumFullControl;
   // 省略すれば写しは消さない: 写しは本体から取り出し直せる。
   attachmentCopiesDir?: string;
 }
@@ -452,7 +456,9 @@ export function createApp(deps: AppDeps) {
 
     .route('/', authRoutes(ctx))
 
-    .route('/', adminRoutes(ctx, deps));
+    .route('/', adminRoutes(ctx, deps))
+
+    .route('/', maintenanceRoutes(ctx, deps));
 
   // チェーンに載せない: `.get(...)` を差し込むと以降の型引数が積み重なり `AppType`（CLI の `hc<AppType>` が依存する型）の推論が壊れかねない。`exclude` は describeRoute の無い経路が spec に載らない動作を明示する二重の安全策。
   app.get(
