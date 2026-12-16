@@ -13,6 +13,7 @@ import { EXCHANGE_KIND_FAILURE_PREFIX, EXCHANGE_KIND_RECOVERY_PREFIX } from './e
 import { MAX_PENDING_GRAVES } from './grave-queue.js';
 import type { JournalEntryInput } from './schema.js';
 import type { LostSessionGrave, Stores, TranscriptGrave } from './store.js';
+import { canonicalizeTranscriptLinesYielding } from './transcript-canonical-lines.js';
 import { redactImagesInTranscriptYielding } from './transcript-image-redaction.js';
 
 /**
@@ -103,8 +104,11 @@ export class CloneGraves {
     let archiveId: string | null = null;
     try {
       // 画像の中身と子が持つ秘密の値は archive へ渡さない: 保持期限後も消えない生ログになるため
-      const transcript = this.#ports.redactSecrets(
-        await redactImagesInTranscriptYielding(await readFile(path, 'utf8')),
+      // キーの順は伏せた後に揃える（`transcript-canonical-lines.ts`。PreCompact の退避と同じ形）
+      const transcript = await canonicalizeTranscriptLinesYielding(
+        this.#ports.redactSecrets(
+          await redactImagesInTranscriptYielding(await readFile(path, 'utf8')),
+        ),
       );
       const write = await this.#ports.stores().archive.archive(sessionId, transcript);
       archiveId = write.id;
