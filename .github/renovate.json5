@@ -192,5 +192,16 @@
       matchPackageNames: ['@standard-community/standard-json'],
       allowedVersions: '<0.4.0',
     },
+
+    // `@electric-sql/pglite` は 0.6 未満に留める。PR の段階で効く required の試験（storage-pg・daemon）は
+    // PGlite で走るが、本番の PostgreSQL は 17 として扱っている（内蔵 db の `docker/db.Dockerfile` が
+    // `postgres:17-alpine`、本物で回す `storage-pg-real-postgres.yml` も `postgres:17`）。pglite 0.5 は
+    // PostgreSQL 18 相当ですでに 1 メジャー先で、0.6 は PostgreSQL 19 なので 2 メジャー先になる（#6936）。
+    // 本物の PostgreSQL で回す workflow は required ではない。
+    // 本番の PostgreSQL を上げたら、この規則を外す。
+    {
+      matchPackageNames: ['@electric-sql/pglite'],
+      allowedVersions: '<0.6.0',
+    },
   ],
 }
