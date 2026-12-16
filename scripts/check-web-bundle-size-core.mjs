@@ -24,7 +24,10 @@ export const SINGLE_CHUNK_MAX_BYTES = 262_144;
 // 2026-12-16、radix-ui・react-router の更新（Renovate #6936）の実測 +3,151 B で 1,348,151 B になり 2,615 B 超えた。
 // #6957 で先に上げた余白は #6967・#6977 が使った。+3 KiB では残り 457 B で次の小さな変更で赤になるので
 // +4 KiB（1_345_536 → 1_349_632）。#6936 込みの実測 1,348,151 B、残り 1,481 B。
-export const TOTAL_MAX_BYTES = 1_349_632;
+// 2026-12-17、退避・委譲の生ログの保持（#1311 の2本目）で +1,888 B（1,350,039 B）になり 407 B 超えた。増えたのは
+// journal-summary のチャンクだけで、日誌の1行表示（summarizeJournalRetention）に足した「何件消したか・除外の理由ごとの件数」
+// の文と理由の呼び名の表（依頼者が日誌から読めることを求めた分）。+2 KiB（1_349_632 → 1_351_680）。実測 1,350,039 B、残り 1,641 B。
+export const TOTAL_MAX_BYTES = 1_351_680;
 
 export function judgeBundleSize(files) {
   const sorted = [...files].sort((a, b) => b.bytes - a.bytes);
