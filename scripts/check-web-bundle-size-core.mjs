@@ -21,7 +21,10 @@ export const SINGLE_CHUNK_MAX_BYTES = 262_144;
 // tokens-describe.ts の系列ごとの冷却の数え方・文言と tokens.tsx の表示で、画面に出す機能そのもの。Web は core を
 // import しない（tree-shake の都合）ので数え方の写しは減らせない。+2 KiB（1_343_488 → 1_345_536）。+1 KiB では 512 B 足りない。
 // 実測 1,345,000 B、残り 536 B。
-export const TOTAL_MAX_BYTES = 1_345_536;
+// 2026-12-16、radix-ui・react-router の更新（Renovate #6936）の実測 +3,151 B で 1,348,151 B になり 2,615 B 超えた。
+// #6957 で先に上げた余白は #6967・#6977 が使った。+3 KiB では残り 457 B で次の小さな変更で赤になるので
+// +4 KiB（1_345_536 → 1_349_632）。#6936 込みの実測 1,348,151 B、残り 1,481 B。
+export const TOTAL_MAX_BYTES = 1_349_632;
 
 export function judgeBundleSize(files) {
   const sorted = [...files].sort((a, b) => b.bytes - a.bytes);
