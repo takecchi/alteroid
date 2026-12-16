@@ -17,6 +17,10 @@
       "description": "死活監視・停止など、デーモン自体の管理"
     },
     {
+      "name": "maintenance",
+      "description": "器の保守。次の起動の途中で VACUUM FULL を1回打つ印を立てる・下ろす・結果を読む（PostgreSQL の構成だけ）"
+    },
+    {
       "name": "self",
       "description": "クローン自身の観測（実際に焼いたプロンプトの読み取り。書き込みの口は無い）"
     },
@@ -41397,6 +41401,418 @@
                   }
                 },
                 "required": ["confirm"]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/maintenance/vacuum-full": {
+      "get": {
+        "operationId": "getMaintenanceVacuumFull",
+        "tags": ["maintenance"],
+        "summary": "次の起動で打つ VACUUM FULL の印と、最後に打った結果を読む",
+        "responses": {
+          "200": {
+            "description": "立っている印（無ければ null）と、最後に打った結果（まだ打っていなければ null）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "mark": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "tables": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": ["journal", "archive", "session_entries"]
+                              }
+                            },
+                            "availableBytes": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "requestedBy": {
+                              "type": "string",
+                              "description": "誰が立てたか（資格の種別と id。鍵の値は載らない）。"
+                            },
+                            "requestedAt": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["tables", "availableBytes", "requestedBy", "requestedAt"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "次の起動で打つ印。立っていなければ null。"
+                    },
+                    "lastResult": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "at": {
+                              "type": "string",
+                              "description": "打ち終えた時刻（ISO8601）。"
+                            },
+                            "mark": {
+                              "type": "object",
+                              "properties": {
+                                "tables": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "enum": ["journal", "archive", "session_entries"]
+                                  }
+                                },
+                                "availableBytes": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "requestedBy": {
+                                  "type": "string",
+                                  "description": "誰が立てたか（資格の種別と id。鍵の値は載らない）。"
+                                },
+                                "requestedAt": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "tables",
+                                "availableBytes",
+                                "requestedBy",
+                                "requestedAt"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "outcomes": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "table": {
+                                    "type": "string",
+                                    "enum": ["journal", "archive", "session_entries"]
+                                  },
+                                  "beforeBytes": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "打つ前の表の大きさ（測れなければ null）。"
+                                  },
+                                  "afterBytes": {
+                                    "anyOf": [
+                                      {
+                                        "type": "integer",
+                                        "minimum": -9007199254740991,
+                                        "maximum": 9007199254740991
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "打った後の大きさ（打っていなければ null）。"
+                                  },
+                                  "ms": {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991,
+                                    "description": "かかった時間（ミリ秒）。"
+                                  },
+                                  "state": {
+                                    "type": "string",
+                                    "enum": ["vacuumed", "skipped"]
+                                  },
+                                  "reason": {
+                                    "description": "飛ばした理由: 空き不足／ロック待ち切れ／失敗。",
+                                    "type": "string",
+                                    "enum": ["insufficient_space", "lock_timeout", "failed"]
+                                  },
+                                  "detail": {
+                                    "description": "失敗の理由文。",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["table", "beforeBytes", "afterBytes", "ms", "state"],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": ["at", "mark", "outcomes"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "最後に打った結果。まだ打っていなければ null。"
+                    }
+                  },
+                  "required": ["mark", "lastResult"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "許可（`access grant`）の無いアカウント。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "記憶の置き場が PostgreSQL ではない構成（fs など）。この口は使えない。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postMaintenanceVacuumFull",
+        "tags": ["maintenance"],
+        "summary": "次の起動の途中で VACUUM FULL を1回打つ印を立てる",
+        "description": "人間が「次の起動で縮める」と立てたときだけ、デーモンが起動の途中（受け付けを始める前）に1回打つ。自動では打たない。`availableBytes`（ボリュームの空き容量）は必須で、無ければ 400。表ごとに、空き容量が表の今の大きさ以上のときだけ打ち、足りない表は飛ばす（小さい表から順）。打つ前に印は下りるので、1回打てば繰り返さない。表は打っている間、読み書きとも止まる。すでに印が立っていれば上書きする。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "availableBytes": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "人間が入れる、ボリュームの空き容量（バイト）。必須。表ごとに、この値が表の今の大きさ以上のときだけ打つ。"
+                  },
+                  "tables": {
+                    "description": "打つ表（許可した一覧から選ぶ）。省略すれば全部。",
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": ["journal", "archive", "session_entries"]
+                    }
+                  }
+                },
+                "required": ["availableBytes"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "印を立てた。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "mark": {
+                      "type": "object",
+                      "properties": {
+                        "tables": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": ["journal", "archive", "session_entries"]
+                          }
+                        },
+                        "availableBytes": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "requestedBy": {
+                          "type": "string",
+                          "description": "誰が立てたか（資格の種別と id。鍵の値は載らない）。"
+                        },
+                        "requestedAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["tables", "availableBytes", "requestedBy", "requestedAt"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": ["ok", "mark"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "形が不正（空き容量が無い・正の整数でない、許可していない表、知らない欄）。印は立てていない。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "許可（`access grant`）の無いアカウント。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "content-type が application/json ではない。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "記憶の置き場が PostgreSQL ではない構成（fs など）。この口は使えない。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteMaintenanceVacuumFull",
+        "tags": ["maintenance"],
+        "summary": "次の起動で打つ VACUUM FULL の印を下ろす",
+        "responses": {
+          "200": {
+            "description": "印を下ろした（`cancelled`）。立っていなければ `cancelled: false`。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "cancelled": {
+                      "type": "boolean",
+                      "description": "下ろす印が在ったとき true。"
+                    }
+                  },
+                  "required": ["ok", "cancelled"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "許可（`access grant`）の無いアカウント。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "記憶の置き場が PostgreSQL ではない構成（fs など）。この口は使えない。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
               }
             }
           }

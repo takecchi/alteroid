@@ -1116,3 +1116,16 @@ export {
   RUNNER_KEEP_ALIVE_TIMEOUT_MS,
   applyRunnerKeepAlive,
 } from './runner-keep-alive.js';
+export {
+  VACUUM_FULL_TABLES,
+  describeVacuumFullOutcome,
+  describeVacuumFullResult,
+  parseVacuumFullMark,
+  type VacuumFullControl,
+  type VacuumFullMark,
+  type VacuumFullResult,
+  type VacuumFullSkipReason,
+  type VacuumFullState,
+  type VacuumFullTable,
+  type VacuumFullTableOutcome,
+} from './vacuum-full.js';

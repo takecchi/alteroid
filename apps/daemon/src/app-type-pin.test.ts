@@ -115,6 +115,7 @@ type ExpectedAppSchema = {
   '/shutdown': '$post';
   '/reset': '$post';
   '/mcp': '$post';
+  '/maintenance/vacuum-full': '$get' | '$post' | '$delete';
 };
 
 type ActualAppSchema = { [P in keyof Schema]: keyof Schema[P] };

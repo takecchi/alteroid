@@ -1,5 +1,5 @@
 import { collapseErrorCause, writeStderrLine } from '@alteroid/core';
-import type { Stores } from '@alteroid/core';
+import type { Stores, VacuumFullResult } from '@alteroid/core';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Client } from 'pg';
 
@@ -21,6 +21,7 @@ import {
   type DeferredIndexOutcome,
 } from './deferred-indexes.js';
 import { migrateOnBoot } from './migrate.js';
+import { openPgVacuumSession, runVacuumFullOnBoot } from './vacuum-full.js';
 import {
   createTimedPool,
   PG_LONG_QUERY_TIMEOUT_MS,
@@ -88,6 +89,17 @@ export {
   migrate,
   migrateOnBoot,
 } from './migrate.js';
+export {
+  openPgVacuumSession,
+  PgVacuumFullStore,
+  runVacuumFullOnBoot,
+  VACUUM_FULL_LAST_RESULT_KEY,
+  VACUUM_FULL_LOCK_TIMEOUT_MS,
+  VACUUM_FULL_MARK_KEY,
+  type OpenVacuumSession,
+  type RunVacuumFullOptions,
+  type VacuumSession,
+} from './vacuum-full.js';
 export type { Db } from './db.js';
 export * as tables from './schema.js';
 
@@ -114,6 +126,8 @@ export interface CreatePgStoresOptions {
   onTimeout?: (event: PgTimeoutEvent) => void;
   /** 起動の後に作る索引を作り終えたとき（作れなかったときも）、索引ごとの結果を1度だけ渡す。日誌へ残すのは呼び手の仕事。 */
   onDeferredIndexes?: (outcomes: DeferredIndexOutcome[]) => void;
+  /** 人間が立てた印に従って起動の途中で VACUUM FULL を打ったとき（印が無ければ呼ばない）、結果を1度だけ渡す。日誌へ残すのは呼び手の仕事。 */
+  onVacuumFull?: (result: VacuumFullResult) => void;
 }
 
 // `error.message` だけにしない: SQLSTATE 等の識別子が落ちる。`collapseErrorCause` を通す。
@@ -225,6 +239,19 @@ export async function createPgStores(options: CreatePgStoresOptions | string): P
   // 長い期限で包む: 大きい表への索引の作成・全行の backfill が版の変わり目に通り、既定の期限で切ると器が起き上がらないため
   // 流し済みの文は流し直さない（#4731。`migrateOnBoot`）: 何もしない ALTER でもテーブルを止めるため
   await withPgQueryTimeout(PG_LONG_QUERY_TIMEOUT_MS, () => migrateOnBoot(db));
+
+  // 受け付けを始める前、索引の作成より前に、人間が立てた印があれば VACUUM FULL を1回打つ（表が止まるのは起動の途中だけ）。
+  // 投げない: 縮められなくても起動は続ける。長い期限で包む: 問い合わせの期限は打つ文の接続（専用）が別に持つが、印の読み書きと大きさの測りはプールを通る
+  const vacuumResult = await withPgQueryTimeout(PG_LONG_QUERY_TIMEOUT_MS, () =>
+    runVacuumFullOnBoot(db, { openSession: openPgVacuumSession(config.url) }),
+  );
+  if (vacuumResult !== null) {
+    try {
+      config.onVacuumFull?.(vacuumResult);
+    } catch {
+      // 知らせの失敗で起動を止めない（結果は daemon_state にも残っている）
+    }
+  }
 
   // 起き上がった後に、書き込みを止めない索引を裏で作る（#5089。`ensureDeferredIndex`）。
   // プールとは別の接続で作る: プールで作ると、停止の `pool.end()` が作り終わり（GB 級の日誌では分単位）を待つため。
