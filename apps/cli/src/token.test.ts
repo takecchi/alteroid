@@ -88,6 +88,50 @@ describe('alteroid token list', () => {
     expect(text).toContain('alteroid token add --label <名前> --file <path>');
   });
 
+  it('系列だけの冷却は、鍵まるごとの冷却と分けて数え、鍵ごとに系列と明けを出す（#6973）', async () => {
+    const now = Date.now();
+    setReply('GET', '/tokens', {
+      status: 200,
+      body: {
+        tokens: [
+          { id: 'tok-a', label: 'ok', order: 0, sha256: 'aaaaaaaaaaaa' },
+          {
+            id: 'tok-b',
+            label: 'fable-only',
+            order: 1,
+            sha256: 'bbbbbbbbbbbb',
+            modelCooldowns: {
+              fable: {
+                until: now + 3 * 24 * 3_600_000,
+                rejectedAt: '2026-12-15T00:00:00.000Z',
+                reason: "You've hit your Fable limit",
+                recovery: 'time',
+              },
+            },
+          },
+          {
+            id: 'tok-c',
+            label: 'whole',
+            order: 2,
+            sha256: 'cccccccccccc',
+            cooldownUntil: now + 60_000,
+          },
+        ],
+        settings: EMPTY_SETTINGS,
+      },
+    });
+    const read = captureStdout();
+
+    await tokenListCommand();
+
+    const text = read();
+    expect(text).toContain(
+      '本数: 使える 1 本 / 系列だけ止まっている 1 本（fable 1） / 冷却中（鍵まるごと） 1 本',
+    );
+    expect(text).toContain('系列 fable だけ休止中');
+    expect(text).toContain("原文: You've hit your Fable limit");
+  });
+
   it('登録済みの行を order 順に並べ、状態（外された・冷却中・失効・最後の拒否）を出す。値は一切出ない', async () => {
     const now = Date.now();
     setReply('GET', '/tokens', {
@@ -956,6 +1000,35 @@ describe('alteroid token try', () => {
 
     expect(read()).toContain('トークン（id tok-a）は通りました。冷却を解きました。');
     expect(sent.filter((call) => call.method === 'POST')).toHaveLength(1);
+  });
+
+  it('系列ごとの結果（models）が在れば、系列ごとに言う（fable は上限・冷却を記録、opus は通った・冷却を解いた）', async () => {
+    setReply('POST', '/tokens/tok-a/try', {
+      status: 200,
+      body: {
+        result: 'passed',
+        cooldownCleared: true,
+        note: 'x',
+        models: [
+          {
+            family: 'fable',
+            model: 'claude-fable-5',
+            kind: 'rejected',
+            reason: "You've hit your Fable limit",
+            cooldownKept: true,
+          },
+          { family: 'opus', model: 'claude-opus-4-8', kind: 'passed', cooldownCleared: true },
+          { family: 'sonnet', model: 'claude-sonnet-5-5', kind: 'passed', cooldownCleared: false },
+        ],
+      },
+    });
+    const read = captureStdout();
+
+    await tokenTryCommand('tok-a');
+
+    expect(read()).toContain(
+      "fable: 上限（You've hit your Fable limit）・冷却を記録／opus: 通った・冷却を解いた／sonnet: 通った",
+    );
   });
 
   it('拒否されたら理由と、冷却がそのままであることを言う', async () => {

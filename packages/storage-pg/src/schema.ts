@@ -517,6 +517,8 @@ export const agentTokens = pgTable('agent_tokens', {
     withTimezone: true,
     mode: 'date',
   }),
+  // モデルの系列だけの冷却（#6973）。null は「系列の冷却を記録していない」。読むときは zod で検査し、壊れた項目だけ落とす
+  modelCooldowns: jsonb('model_cooldowns'),
 });
 
 // `agent_tokens` に `active` の列を置かない: 2行が同時に現役だと主張する形が作れる。

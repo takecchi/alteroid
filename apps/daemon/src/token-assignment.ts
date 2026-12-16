@@ -3,10 +3,17 @@ import {
   keepsContainerToken,
   selectBalancedToken,
   tokenAvailabilityAt,
+  tokenAvailabilityFor,
   tokenLoadScoreOf,
   type AgentToken,
   type AccountUsageState,
+  type ModelFamily,
 } from '@alteroid/core';
+
+/** 借りる側が使うモデルの系列。tiers は希望の段で、先頭ほど優先する（例: manager は `[[opus, sonnet], [opus]]`）。 */
+export interface ModelTiers {
+  tiers: readonly (readonly ModelFamily[])[];
+}
 
 /** 作業単位（委譲の managerId、またはクローン）に割り当てた鍵の身元と値。値はこの帳面とセッションの env の外へ出さない。 */
 export interface AssignedToken {
@@ -21,7 +28,8 @@ export type AssignmentIdentity = Pick<AssignedToken, 'tokenId' | 'generation' | 
 
 /** 枠に当たった鍵の持ち主を移した結果。 */
 export interface TokenEvacuation {
-  moved: { unitId: string; from: AssignmentIdentity; to: AssignmentIdentity; label: string }[];
+  /** `from` が無い行は、割り当て待ちだったクローンが新しく割り当てられた回。 */
+  moved: { unitId: string; from?: AssignmentIdentity; to: AssignmentIdentity; label: string }[];
   /** 通る鍵が1本も無く、移せなかった持ち主（割り当ては外す。戻るまで現役＝器の鍵で走る）。 */
   stranded: string[];
 }
@@ -59,7 +67,7 @@ export interface TokenAssignmentBook {
    */
   assign(
     unitId: string,
-    hint?: { prior?: string; container?: string },
+    hint?: { prior?: string; container?: string; models?: ModelTiers },
   ): Promise<AssignedToken | undefined>;
   target(unitId: string): AssignmentIdentity | undefined;
   /** クローンの env へ重ねる値（同期で読む口。値はここからセッションの env へだけ渡る）。 */
@@ -112,14 +120,43 @@ export function createTokenAssignmentBook(
     return counts;
   };
 
-  const loadScores = () =>
-    new Map(options.loads().map((load) => [load.tokenId, tokenLoadScoreOf(load.state)]));
+  // 作業単位ごとの希望の段（借りる側のモデル）。無い作業単位は保守側（系列の冷却が1つでも生きていれば使えない）
+  const tiersOf = new Map<string, ModelTiers['tiers']>();
+  // 割り当て待ちのクローン（使える鍵が無かった・持ち主が移れず外れた）。reconcile が毎回選び直しを試す
+  const awaiting = new Set<string>();
 
-  const usable = (
+  // 混み具合は段 0 の系列の窓だけで測る: Fable の窓が 100% の鍵から、Fable を使わない manager を 90% 規則で追い出さないため
+  const loadScores = (unitId?: string) => {
+    const families = unitId === undefined ? undefined : tiersOf.get(unitId)?.[0];
+    return new Map(
+      options.loads().map((load) => [load.tokenId, tokenLoadScoreOf(load.state, families)]),
+    );
+  };
+
+  const readyFor =
+    (families: readonly ModelFamily[] | undefined) =>
+    (token: AgentToken, at: number): boolean =>
+      families === undefined
+        ? tokenAvailabilityAt(token, at) === 'ready'
+        : tokenAvailabilityFor(token, families, at) === 'ready';
+
+  const usableWith = (
     token: AgentToken | undefined,
     at: number,
-  ): token is AgentToken & { value: string } =>
-    token?.value !== undefined && tokenAvailabilityAt(token, at) === 'ready';
+    isReady: (token: AgentToken, at: number) => boolean,
+  ): token is AgentToken & { value: string } => token?.value !== undefined && isReady(token, at);
+
+  // 使える最初の段の番号。どの段でも駄目・値の無い行は Infinity。models の無い作業単位は 0 か Infinity
+  const rankOf = (token: AgentToken | undefined, unitId: string, at: number): number => {
+    if (token?.value === undefined) return Number.POSITIVE_INFINITY;
+    const tiers = tiersOf.get(unitId);
+    if (tiers === undefined) return readyFor(undefined)(token, at) ? 0 : Number.POSITIVE_INFINITY;
+    const index = tiers.findIndex((families) => readyFor(families)(token, at));
+    return index < 0 ? Number.POSITIVE_INFINITY : index;
+  };
+
+  const tierPredicates = (unitId: string) =>
+    (tiersOf.get(unitId) ?? [undefined]).map((families) => readyFor(families));
 
   // コンテナ（runner・クローン）ごとの「いま使っている鍵」（#6642）。作業単位が畳まれても消さない: 次の作業が同じ鍵へ寄れるため
   const containerOf = new Map<string, string>();
@@ -143,17 +180,32 @@ export function createTokenAssignmentBook(
     return best;
   };
 
+  // 段 0, 1, … の順に、最初に選べた段で決める（段ごとに今の選び方を「その段で使える鍵」だけに絞って走らせる）
   const pick = (
     tokens: readonly AgentToken[],
     unitId: string,
     at: number,
     exclude?: readonly string[],
   ): (AgentToken & { value: string }) | undefined => {
+    for (const isReady of tierPredicates(unitId)) {
+      const picked = pickIn(tokens, unitId, at, isReady, exclude);
+      if (picked !== undefined) return picked;
+    }
+    return undefined;
+  };
+
+  const pickIn = (
+    tokens: readonly AgentToken[],
+    unitId: string,
+    at: number,
+    isReady: (token: AgentToken, at: number) => boolean,
+    exclude?: readonly string[],
+  ): (AgentToken & { value: string }) | undefined => {
     const container = containerKey(unitId);
     const preferredId = containerTokenOf(container, unitId);
     const preferred = tokens.find((token) => token.id === preferredId);
-    if (usable(preferred, at) && !(exclude ?? []).includes(preferred.id)) {
-      const score = loadScores().get(preferred.id);
+    if (usableWith(preferred, at, isReady) && !(exclude ?? []).includes(preferred.id)) {
+      const score = loadScores(unitId).get(preferred.id);
       if (score !== undefined) {
         if (keepsContainerToken(score)) {
           containerToken.set(container, preferred.id);
@@ -162,7 +214,7 @@ export function createTokenAssignmentBook(
       } else {
         // 測れない鍵では使用率の閾値が成り立たない（profile スコープの無い鍵ではふつう）ので、寄っているコンテナの数で偏りを見る（#6649）。
         // これが無いと、一度の停止で全コンテナが残った鍵へ寄り、止まった鍵が戻っても failover と同じ偏りのまま戻らない
-        const relief = lessCrowdedToken(tokens, container, preferred.id, at, exclude);
+        const relief = lessCrowdedToken(tokens, container, preferred.id, at, isReady, exclude);
         if (relief === undefined) {
           containerToken.set(container, preferred.id);
           return preferred;
@@ -171,7 +223,7 @@ export function createTokenAssignmentBook(
         return relief;
       }
     }
-    const picked = pickBalanced(tokens, unitId, at, exclude);
+    const picked = pickBalanced(tokens, unitId, at, isReady, exclude);
     if (picked !== undefined) containerToken.set(container, picked.id);
     return picked;
   };
@@ -193,13 +245,18 @@ export function createTokenAssignmentBook(
     container: string,
     currentId: string,
     at: number,
+    isReady: (token: AgentToken, at: number) => boolean,
     exclude?: readonly string[],
   ): (AgentToken & { value: string }) | undefined => {
     const here = containersOn(currentId, container) + 1;
     let best: (AgentToken & { value: string }) | undefined;
     let bestCount = Number.POSITIVE_INFINITY;
     for (const token of [...tokens].sort((a, b) => a.order - b.order)) {
-      if (token.id === currentId || (exclude ?? []).includes(token.id) || !usable(token, at)) {
+      if (
+        token.id === currentId ||
+        (exclude ?? []).includes(token.id) ||
+        !usableWith(token, at, isReady)
+      ) {
         continue;
       }
       const count = containersOn(token.id, container);
@@ -215,13 +272,15 @@ export function createTokenAssignmentBook(
     tokens: readonly AgentToken[],
     unitId: string,
     at: number,
+    isReady: (token: AgentToken, at: number) => boolean,
     exclude?: readonly string[],
   ): (AgentToken & { value: string }) | undefined => {
     const selection = selectBalancedToken({
       // 値の無い行は配れない
       tokens: tokens.filter((token) => token.value !== undefined),
       at,
-      loadScores: loadScores(),
+      isReady,
+      loadScores: loadScores(unitId),
       assignedCounts: countsExcluding(unitId),
       ...(exclude === undefined ? {} : { exclude }),
     });
@@ -231,20 +290,27 @@ export function createTokenAssignmentBook(
   };
 
   const moveHolders = async (
-    shouldMove: (assigned: AssignedToken, row: AgentToken | undefined, at: number) => boolean,
+    shouldMove: (
+      assigned: AssignedToken,
+      row: AgentToken | undefined,
+      at: number,
+      unitId: string,
+    ) => boolean,
+    retryAwaiting = false,
   ): Promise<TokenEvacuation> => {
     const result: TokenEvacuation = { moved: [], stranded: [] };
     // 持ち主がいなければ動かすものが無い: 成功ターンごとの見直しで、設定と鍵の一覧の読みを払わない
-    if (assignments.size === 0) return result;
+    if (assignments.size === 0 && !(retryAwaiting && awaiting.size > 0)) return result;
     if (!(await options.balanced())) return result;
     const tokens = await options.readTokens();
     const at = now();
     for (const [unitId, assigned] of [...assignments]) {
       const row = tokens.find((token) => token.id === assigned.tokenId);
-      if (!shouldMove(assigned, row, at)) continue;
+      if (!shouldMove(assigned, row, at, unitId)) continue;
       const next = pick(tokens, unitId, at, [assigned.tokenId]);
       if (next === undefined) {
         assignments.delete(unitId);
+        if (unitId === CLONE_ASSIGNMENT_UNIT) awaiting.add(unitId);
         result.stranded.push(unitId);
         continue;
       }
@@ -257,6 +323,20 @@ export function createTokenAssignmentBook(
         label: to.label,
       });
     }
+    if (retryAwaiting) {
+      for (const unitId of [...awaiting]) {
+        if (assignments.has(unitId)) {
+          awaiting.delete(unitId);
+          continue;
+        }
+        const next = pick(tokens, unitId, at);
+        if (next === undefined) continue;
+        const to = issue(next);
+        assignments.set(unitId, to);
+        awaiting.delete(unitId);
+        result.moved.push({ unitId, to: identityOf(to), label: to.label });
+      }
+    }
     return result;
   };
 
@@ -267,25 +347,39 @@ export function createTokenAssignmentBook(
         return undefined;
       }
       if (hint.container !== undefined) containerOf.set(unitId, hint.container);
+      // 渡されなければ覚えない（保守側）。作業単位のモデルは、借りる側が起動・再開のたびに名乗り直す
+      if (hint.models !== undefined && hint.models.tiers.length > 0) {
+        tiersOf.set(unitId, hint.models.tiers);
+      } else {
+        tiersOf.delete(unitId);
+      }
       const tokens = await options.readTokens();
       const at = now();
       const current = assignments.get(unitId);
       const priorId = hint.prior ?? current?.tokenId;
       const prior = tokens.find((token) => token.id === priorId);
-      if (usable(prior, at)) {
+      const priorRank = rankOf(prior, unitId, at);
+      // 続きの鍵は、段 0 で使えるなら替えない。段が下がっていても、もっと上の段で使える鍵が他に無ければ替えない（会話の途中で替えるとキャッシュを失う）
+      const keepsPrior =
+        priorRank === 0 ||
+        (Number.isFinite(priorRank) &&
+          !tokens.some((token) => token.id !== prior?.id && rankOf(token, unitId, at) < priorRank));
+      if (prior?.value !== undefined && keepsPrior) {
         // 同じ鍵・同じ値を持ち続けているなら身元も替えない: 替えると走っているセッションが「古い鍵」と読まれ、畳み直されるため
         if (current?.tokenId === prior.id && current.fingerprint === fingerprintOf(prior.value)) {
           return current;
         }
-        const assigned = issue(prior);
+        const assigned = issue(prior as AgentToken & { value: string });
         assignments.set(unitId, assigned);
         return assigned;
       }
       const next = pick(tokens, unitId, at);
       if (next === undefined) {
         assignments.delete(unitId);
+        if (unitId === CLONE_ASSIGNMENT_UNIT) awaiting.add(unitId);
         return undefined;
       }
+      awaiting.delete(unitId);
       const assigned = issue(next);
       assignments.set(unitId, assigned);
       return assigned;
@@ -300,14 +394,23 @@ export function createTokenAssignmentBook(
     release(unitId) {
       assignments.delete(unitId);
       containerOf.delete(unitId);
+      tiersOf.delete(unitId);
+      awaiting.delete(unitId);
     },
+    // 持ち主の rank が Infinity になったときだけ移す。段が下がっただけ（opus+sonnet → opus だけ）では移さない:
+    // 会話の途中で鍵を替えるとキャッシュを失う。manager はまだ走れるので「止まらない」は満たせている
     evacuate(tokenId) {
-      return moveHolders((assigned) => assigned.tokenId === tokenId);
+      return moveHolders(
+        (assigned, row, at, unitId) =>
+          assigned.tokenId === tokenId && !Number.isFinite(rankOf(row, unitId, at)),
+      );
     },
     reconcile() {
       return moveHolders(
-        (assigned, row, at) =>
-          !usable(row, at) || fingerprintOf(row.value) !== assigned.fingerprint,
+        (assigned, row, at, unitId) =>
+          !Number.isFinite(rankOf(row, unitId, at)) ||
+          fingerprintOf(row?.value ?? '') !== assigned.fingerprint,
+        true,
       );
     },
     freshnessOf(observedBy) {

@@ -6,6 +6,7 @@ import { nonBlankString } from './non-blank-string.js';
 import { limitRecoveryOf, limitRecoverySchema } from './usage-limits.js';
 import { parseNoticeWeeklyReset } from './usage-reset-text.js';
 import { compareCodeUnits } from './code-unit-order.js';
+import { type LimitScope, type ModelFamily, modelFamilySchema } from './token-model-scope.js';
 
 // 失効（invalidatedAt）を回す契機に含めない（人間の決定）: 現役が失効しても全層が止まったままになり、人間が手で外すまで復旧しない。「未実装」ではなくそう決めたもの
 export const tokenRotationPolicySchema = z.enum(['free_exhausted', 'overage_exhausted', 'off']);
@@ -59,6 +60,28 @@ export type CooldownSource = z.infer<typeof cooldownSourceSchema>;
 // 推測の2値を含めない: default や notice_text を resets.source として渡せると、推測を権威ある値の顔で書き込めるため
 export type AuthoritativeCooldownSource = Exclude<CooldownSource, 'default' | 'notice_text'>;
 
+/**
+ * モデルの系列だけの冷却（#6973）。鍵まるごとの欄（`cooldownUntil` ほか）とは別に持つ: 全体の枠とモデルの枠を同じ欄に書くと、
+ * Fable だけ止まった鍵が「鍵まるごと止まった」と読まれ、他の系列で使える枠まで配られなくなるため。
+ */
+export const modelCooldownSchema = z.object({
+  until: z.number(),
+  source: cooldownSourceSchema.optional(),
+  rejectedAt: z.string(),
+  reason: z.string(),
+  rateLimitType: z.string().optional(),
+});
+export type ModelCooldown = z.infer<typeof modelCooldownSchema>;
+
+export const modelCooldownsSchema = z.partialRecord(modelFamilySchema, modelCooldownSchema);
+export type ModelCooldowns = Partial<Record<ModelFamily, ModelCooldown>>;
+
+// 保存せず読むたびに reason から導く（AgentTokenView.recovery と同じ理由）
+export const modelCooldownViewSchema = modelCooldownSchema.extend({
+  recovery: limitRecoverySchema,
+});
+export const modelCooldownViewsSchema = z.partialRecord(modelFamilySchema, modelCooldownViewSchema);
+
 // value を持つのはデーモンの中だけにする: 外へ出す顔は別の型（AgentTokenView）にして、value を型として持たせず書き忘れて漏れる形を消すため
 export interface AgentToken {
   id: string;
@@ -84,6 +107,8 @@ export interface AgentToken {
   updatedAt?: string;
   // 週の枠のリセット（#6651。`weeklyResetSchema`）。markTokenUsable では消さない: 毎週の予定であって、いま止まっていることではないため
   weeklyReset?: WeeklyReset;
+  // 系列だけの冷却（`modelCooldownSchema`）。上の cooldownUntil 系は「鍵まるごと（全体の枠）」の意味のまま
+  modelCooldowns?: ModelCooldowns;
 }
 
 /**
@@ -115,6 +140,7 @@ export const agentTokenSchema = z.object({
   createdAt: z.string().optional(),
   updatedAt: z.string().optional(),
   weeklyReset: weeklyResetSchema.optional(),
+  modelCooldowns: modelCooldownsSchema.optional(),
 });
 
 // value を持たない: 型として無ければ、書き忘れて漏れる形が作れないため
@@ -135,6 +161,7 @@ export const agentTokenViewSchema = z.object({
   createdAt: z.string().optional(),
   updatedAt: z.string().optional(),
   weeklyReset: weeklyResetSchema.optional(),
+  modelCooldowns: modelCooldownViewsSchema.optional(),
   // 保存せず読むたびに lastRejectedReason から導く: 保存すると分類の表を直したとき古い行だけ古い判定を持ち続け、行から読めないため。
   // lastRejectedReason が無ければ無い: 「拒否されていない」と「分類できない」を unknown に潰さないため
   recovery: limitRecoverySchema.optional(),
@@ -162,6 +189,16 @@ export function toAgentTokenView(token: AgentToken): AgentTokenView {
     ...(token.createdAt === undefined ? {} : { createdAt: token.createdAt }),
     ...(token.updatedAt === undefined ? {} : { updatedAt: token.updatedAt }),
     ...(token.weeklyReset === undefined ? {} : { weeklyReset: token.weeklyReset }),
+    ...(token.modelCooldowns === undefined
+      ? {}
+      : {
+          modelCooldowns: Object.fromEntries(
+            Object.entries(token.modelCooldowns).map(([family, cooldown]) => [
+              family,
+              { ...cooldown, recovery: limitRecoveryOf(cooldown.reason) },
+            ]),
+          ),
+        }),
     ...(token.lastRejectedReason === undefined
       ? {}
       : { recovery: limitRecoveryOf(token.lastRejectedReason) }),
@@ -310,6 +347,8 @@ export function normalizeTokenPool(
         : { invalidatedReason: carry.invalidatedReason }),
       // 値が変わった行は別のアカウントかもしれないので、週の予定も引き継がない
       ...(carry?.weeklyReset === undefined ? {} : { weeklyReset: carry.weeklyReset }),
+      // 値が変わった行は別のアカウントかもしれないので、系列の冷却も引き継がない（cooldownUntil と同じ）
+      ...(carry?.modelCooldowns === undefined ? {} : { modelCooldowns: carry.modelCooldowns }),
       ...(current === undefined
         ? { createdAt: nowIso }
         : current.createdAt === undefined
@@ -340,6 +379,8 @@ export interface TokenFailureObservation {
   noticeResetsAt?: number;
   // ここで既定値を持たない: 設定を変えたのに片方の経路だけ古い値で動く形が作れるため。resets も無いのに省略しない: 候補が1つも残らず candidates.reduce が空配列で例外を投げるため
   fallbackCooldownMs?: number;
+  // 系列だけの冷却の記録（ModelCooldown.rateLimitType）へ運ぶ: 後から「何の種別で系列に倒したか」を行から読めるようにするため
+  rateLimitType?: string;
 }
 
 // 推測が記録を後ろへ動かさない: 本番で権威ある resetsAt が、後から来た now + 5時間の推測に上書きされて消えたため。
@@ -378,10 +419,33 @@ function nextCooldownUntil(
 // disabledAt に触れない: 観測が人間の判断を上書きしないため。
 // invalidatedAt / invalidatedReason に値を入れない（人間の決定）: 種類で分けるのは記録までにして、扱いは一律で「時間で戻る」と仮定する。limitRecoveryOf が action を返す文言でも冷却へ倒す。
 // 過去の resetsAt を未来へ丸めない: 過去の値は「もう戻っている」を正しく表すため
+// scope が model のときは modelCooldowns[family] だけを書く: 全体の欄や weeklyReset に触ると、Fable だけ止まった鍵が鍵まるごと止まったように読まれるため
 export function markTokenUnusable(
   token: AgentToken,
   observation: TokenFailureObservation,
+  scope?: LimitScope,
 ): AgentToken {
+  if (scope?.kind === 'model') {
+    const previous = token.modelCooldowns?.[scope.family];
+    const modelCooldown = nextCooldownUntil(
+      { until: previous?.until, source: previous?.source },
+      observation,
+    );
+    const entry: ModelCooldown = {
+      until: modelCooldown.until,
+      ...(modelCooldown.source === undefined ? {} : { source: modelCooldown.source }),
+      rejectedAt: observation.at,
+      reason: observation.message,
+      ...(observation.rateLimitType === undefined
+        ? {}
+        : { rateLimitType: observation.rateLimitType }),
+    };
+    return {
+      ...token,
+      modelCooldowns: { ...token.modelCooldowns, [scope.family]: entry },
+      updatedAt: observation.at,
+    };
+  }
   const cooldown = nextCooldownUntil(
     { until: token.cooldownUntil, source: token.cooldownSource },
     observation,
@@ -404,9 +468,21 @@ export function markTokenUnusable(
 
 // disabledAt は消さない: 人間の判断のため。
 // 冷却が明けただけでは呼ばない: 観測していない成功を記録することになり、明けたかどうかは cooldownUntil を読めば分かるため
-export function markTokenUsable(token: AgentToken, at: string): AgentToken {
+// modelCooldowns は family を渡されたその系列だけ消し、他の系列は消さない（family が無ければ触らない）:
+// opus のターンが成功しても Fable の冷却が消えてはいけない。消えると、Fable で止まっている鍵が clone に配り直される
+export function markTokenUsable(
+  token: AgentToken,
+  at: string,
+  options?: { family?: ModelFamily },
+): AgentToken {
   // 消す側を数え上げる（残す側ではなく）: 残す側を並べると、列が増えたとき成功したときだけ黙って落ち、いちばん気づきにくいため
   const next: AgentToken = { ...token, updatedAt: at };
+  if (options?.family !== undefined && token.modelCooldowns !== undefined) {
+    const rest = { ...token.modelCooldowns };
+    delete rest[options.family];
+    if (Object.keys(rest).length === 0) delete next.modelCooldowns;
+    else next.modelCooldowns = rest;
+  }
   delete next.lastRejectedAt;
   delete next.lastRejectedReason;
   delete next.cooldownUntil;
@@ -416,15 +492,81 @@ export function markTokenUsable(token: AgentToken, at: string): AgentToken {
   return next;
 }
 
+// AgentTokenView の modelCooldowns（recovery 付き）も通せるよう、読む列（until）だけの形で受ける
+type CooldownUntilReadable = {
+  disabledAt?: AgentToken['disabledAt'];
+  invalidatedAt?: AgentToken['invalidatedAt'];
+  cooldownUntil?: AgentToken['cooldownUntil'];
+  modelCooldowns?: Partial<Record<ModelFamily, Pick<ModelCooldown, 'until'>>>;
+};
+
+// 系列の冷却が1つでも生きていれば cooling（(a) は保守側）: モデルを知らない読み手から見ると、今までの「鍵まるごと」と同じ見え方になる。
+// モデルを見て選ぶ読み手は tokenAvailabilityFor を使う
 export function tokenAvailabilityAt(
-  // 実際に見る3つの列だけを受ける: AgentTokenView からも通せるようにするため。二重キャスト（as unknown as AgentToken）で通さない: 列が増えても黙って通り続けるため
-  token: Pick<AgentToken, 'disabledAt' | 'invalidatedAt' | 'cooldownUntil'>,
+  // 実際に見る列だけを受ける: AgentTokenView からも通せるようにするため。二重キャスト（as unknown as AgentToken）で通さない: 列が増えても黙って通り続けるため
+  token: CooldownUntilReadable,
+  at: number,
+): 'disabled' | 'invalidated' | 'cooling' | 'ready' {
+  return availabilityOf(token, Object.values(token.modelCooldowns ?? {}), at);
+}
+
+// 全体の冷却と、渡された系列の冷却だけを見る。他の系列だけが冷えた鍵は ready と言う
+export function tokenAvailabilityFor(
+  token: CooldownUntilReadable,
+  families: readonly ModelFamily[],
+  at: number,
+): 'disabled' | 'invalidated' | 'cooling' | 'ready' {
+  const cooldowns = families.flatMap((family) => {
+    const one = token.modelCooldowns?.[family];
+    return one === undefined ? [] : [one];
+  });
+  return availabilityOf(token, cooldowns, at);
+}
+
+function availabilityOf(
+  token: CooldownUntilReadable,
+  modelCooldowns: readonly Pick<ModelCooldown, 'until'>[],
   at: number,
 ): 'disabled' | 'invalidated' | 'cooling' | 'ready' {
   if (token.disabledAt !== undefined) return 'disabled';
   if (token.invalidatedAt !== undefined) return 'invalidated';
   if (token.cooldownUntil !== undefined && token.cooldownUntil > at) return 'cooling';
+  if (modelCooldowns.some((one) => one.until > at)) return 'cooling';
   return 'ready';
+}
+
+// 全体の期限と系列の期限のうち、いちばん遅いもの（過ぎたものも含む）。「この鍵がいつ使えるようになるか」を言う読み手が使う。
+// 全体の枠の resetsAt と突き合わせる読み手はこれを使わず cooldownUntil を読む
+export function tokenCoolingUntil(token: CoolingReadable): number | undefined {
+  return tokenCooling(token)?.until;
+}
+
+type CoolingReadable = Pick<AgentToken, 'cooldownUntil' | 'cooldownSource'> & {
+  modelCooldowns?: Partial<Record<ModelFamily, Pick<ModelCooldown, 'until' | 'source'>>>;
+};
+
+// 期限と、その期限を決めた記録の出所。同じ期限なら全体の欄を先にする
+export function tokenCooling(
+  token: CoolingReadable,
+): { until: number; source?: CooldownSource } | undefined {
+  const candidates: { until: number; source?: CooldownSource }[] = [
+    ...(token.cooldownUntil === undefined
+      ? []
+      : [
+          {
+            until: token.cooldownUntil,
+            ...(token.cooldownSource === undefined ? {} : { source: token.cooldownSource }),
+          },
+        ]),
+    ...Object.values(token.modelCooldowns ?? {}).map((one) => ({
+      until: one.until,
+      ...(one.source === undefined ? {} : { source: one.source }),
+    })),
+  ];
+  return candidates.reduce<{ until: number; source?: CooldownSource } | undefined>(
+    (best, one) => (best === undefined || one.until > best.until ? one : best),
+    undefined,
+  );
 }
 
 // 現役の指名をプールの行や設定と別に持つ: 行に active: boolean を置くと2行が同時に現役だと主張する形が作れ、設定の updatedAt に混ぜると回すたびに「人間が設定を変えた」ことになるため

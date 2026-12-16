@@ -299,6 +299,7 @@ describe('落とした記録の跡', () => {
       generation: 3,
       earliestAt: '2026-08-20T00:00:00.000Z',
       cooldownSource: 'quota_reset',
+      modelFamily: 'fable',
       recoveredSource: 'account_probe',
       label: labelValue,
       noticeText: noticeValue,
@@ -307,7 +308,7 @@ describe('落とした記録の跡', () => {
 
     // expect.soft にする: fail-fast だと先頭に近い欄が壊れたとき後続の欄が緑かを確かめられない。
     const parts = shape.split(' ');
-    expect.soft(parts).toHaveLength(14);
+    expect.soft(parts).toHaveLength(15);
     expect.soft(parts[0]).toBe('token_rotation');
     expect.soft(parts[1]).toBe('event=recovered');
     expect.soft(parts[2]).toBe('signal=reached');
@@ -318,10 +319,11 @@ describe('落とした記録の跡', () => {
     expect.soft(parts[7]).toBe('generation=3');
     expect.soft(parts[8]).toBe('earliestAt=2026-08-20T00:00:00.000Z');
     expect.soft(parts[9]).toBe('cooldownSource=quota_reset');
-    expect.soft(parts[10]).toBe('recoveredSource=account_probe');
-    expect.soft(parts[11]).toBe(`label.chars=${labelValue.length}`);
-    expect.soft(parts[12]).toBe(`noticeText.chars=${noticeValue.length}`);
-    expect.soft(parts[13]).toBe(`chars=${secret.length}`);
+    expect.soft(parts[10]).toBe('modelFamily=fable');
+    expect.soft(parts[11]).toBe('recoveredSource=account_probe');
+    expect.soft(parts[12]).toBe(`label.chars=${labelValue.length}`);
+    expect.soft(parts[13]).toBe(`noticeText.chars=${noticeValue.length}`);
+    expect.soft(parts[14]).toBe(`chars=${secret.length}`);
     expect(shape).not.toContain(labelValue);
     expect(shape).not.toContain(noticeValue);
     expect(shape).not.toContain(secret);
@@ -344,6 +346,7 @@ describe('落とした記録の跡', () => {
       'generation',
       'earliestAt',
       'cooldownSource',
+      'modelFamily',
       'recoveredSource',
       'label',
       'noticeText',
@@ -1457,6 +1460,7 @@ describe('journalEntryShape の名簿（schema に足した欄の足し忘れを
       generation: { emit: 'raw', token: 'generation' },
       earliestAt: { emit: 'tag', token: 'earliestAt' },
       cooldownSource: { emit: 'tag', token: 'cooldownSource' },
+      modelFamily: { emit: 'tag', token: 'modelFamily' },
       recoveredSource: { emit: 'tag', token: 'recoveredSource' },
       label: { emit: 'size', token: 'label' },
       noticeText: { emit: 'size', token: 'noticeText' },
@@ -1907,6 +1911,7 @@ describe('journalEntryShape の名簿（schema に足した欄の足し忘れを
       generation: 3,
       earliestAt: '2026-08-20T00:00:00.000Z',
       cooldownSource: 'quota_reset',
+      modelFamily: 'fable',
       recoveredSource: 'account_probe',
       label: SECRET,
       noticeText: SECRET,

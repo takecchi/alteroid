@@ -10,14 +10,88 @@ import type {
 
 // token-pool.ts の tokenAvailabilityAt を import せず書き写す: core の1関数のつもりでも sideEffects 未宣言でバンドラがパッケージ全体を tree-shake できず、1.2MB のチャンクを作った事故があるため
 export function tokenAvailabilityAt(
-  token: Pick<AgentTokenView, 'disabledAt' | 'invalidatedAt' | 'cooldownUntil'>,
+  token: Pick<AgentTokenView, 'disabledAt' | 'invalidatedAt' | 'cooldownUntil' | 'modelCooldowns'>,
   // 既定引数に Date.now() を持つ: コンポーネント本体で直接 Date.now() を呼ぶと react-hooks/purity に落ちるため
   at: number = Date.now(),
 ): TokenAvailability {
   if (token.disabledAt !== undefined) return 'disabled';
   if (token.invalidatedAt !== undefined) return 'invalidated';
   if (token.cooldownUntil !== undefined && token.cooldownUntil > at) return 'cooling';
+  // 系列だけの冷却も冷却中と読む（保守側。core の tokenAvailabilityAt と同じ見え方）。系列ごとの見分けは liveModelCooldowns / summarizePool
+  if (Object.values(token.modelCooldowns ?? {}).some((one) => one.until > at)) return 'cooling';
   return 'ready';
+}
+
+type ModelCooldownView = NonNullable<
+  NonNullable<AgentTokenView['modelCooldowns']>[keyof NonNullable<AgentTokenView['modelCooldowns']>]
+>;
+
+// 明けた系列は出さない（鍵は ready と同じ）
+export function liveModelCooldowns(
+  token: Pick<AgentTokenView, 'modelCooldowns'>,
+  at: number = Date.now(),
+): { family: string; cooldown: ModelCooldownView }[] {
+  return Object.entries(token.modelCooldowns ?? {}).flatMap(([family, cooldown]) =>
+    cooldown !== undefined && cooldown.until > at ? [{ family, cooldown }] : [],
+  );
+}
+
+// 鍵まるごとの冷却（cooldownUntil）が生きているか。系列だけの冷却は含めない
+export function isWholeKeyCooling(
+  token: Pick<AgentTokenView, 'disabledAt' | 'invalidatedAt' | 'cooldownUntil'>,
+  at: number = Date.now(),
+): boolean {
+  return (
+    token.disabledAt === undefined &&
+    token.invalidatedAt === undefined &&
+    token.cooldownUntil !== undefined &&
+    token.cooldownUntil > at
+  );
+}
+
+export interface PoolCounts {
+  ready: number;
+  // 鍵まるごとの冷却は無く、系列だけ冷えている鍵
+  familyOnly: number;
+  byFamily: [string, number][];
+  wholeKey: number;
+}
+
+// 一覧の「冷却中」を、鍵まるごとと系列だけに分けて数える（#6973）。外した・失効した鍵は数えない
+export function summarizePool(
+  tokens: readonly Pick<
+    AgentTokenView,
+    'disabledAt' | 'invalidatedAt' | 'cooldownUntil' | 'modelCooldowns'
+  >[],
+  at: number = Date.now(),
+): PoolCounts {
+  const counts: PoolCounts = { ready: 0, familyOnly: 0, byFamily: [], wholeKey: 0 };
+  const byFamily = new Map<string, number>();
+  for (const token of tokens) {
+    const availability = tokenAvailabilityAt(token, at);
+    if (availability === 'ready') counts.ready += 1;
+    if (availability !== 'cooling') continue;
+    if (isWholeKeyCooling(token, at)) {
+      counts.wholeKey += 1;
+      continue;
+    }
+    counts.familyOnly += 1;
+    for (const { family } of liveModelCooldowns(token, at)) {
+      byFamily.set(family, (byFamily.get(family) ?? 0) + 1);
+    }
+  }
+  counts.byFamily = [...byFamily];
+  return counts;
+}
+
+export function describePoolCounts(counts: PoolCounts): string {
+  const family =
+    counts.familyOnly === 0
+      ? ''
+      : ` / 系列だけ止まっている ${String(counts.familyOnly)} 本（${counts.byFamily
+          .map(([name, count]) => `${name} ${String(count)}`)
+          .join('・')}）`;
+  return `使える ${String(counts.ready)} 本${family} / 冷却中（鍵まるごと） ${String(counts.wholeKey)} 本`;
 }
 
 // 送られてくる値は投げずに「未知である」とそのまま出す: サーバのほうが新しい窓が必ず在り、投げると1行の未知が一覧を丸ごと消すため
@@ -350,7 +424,35 @@ export function weeklyResetSchedule(
 
 // 画面にも1行で出す注記。デーモンの応答の `note` と同じ内容（応答を待たずに、押す前から読めるようにするため）
 export const TOKEN_TRY_SCOPE_NOTE =
-  '確かめられるのはクローンのモデルの枠だけです（モデル別の枠では、通っても層は通らないことがあります）';
+  '確かめられるのは、使われている系列（クローンのモデルと、名乗った manager・作業者のモデル）の枠だけです。名乗りが無ければクローンのモデルの枠だけです';
+
+interface TryModelView {
+  family?: string;
+  model: string;
+  kind: string;
+  reason?: string;
+  cooldownCleared?: boolean;
+  cooldownKept?: boolean;
+}
+
+// 系列ごとの結果を1文にする（例: 「fable: 上限（…）・冷却を記録／opus: 通った・冷却を解いた」）。未知の kind は投げずに素の値を出す
+export function describeTryModels(models: readonly TryModelView[]): string {
+  return models
+    .map((one) => {
+      const label = one.family ?? one.model;
+      switch (one.kind) {
+        case 'passed':
+          return `${label}: 通った${one.cooldownCleared === true ? '・冷却を解いた' : ''}`;
+        case 'rejected':
+          return `${label}: 上限（${one.reason ?? '理由は分かりません'}）${one.cooldownKept === true ? '・冷却を記録' : ''}`;
+        case 'undecidable':
+          return `${label}: 判定できなかった（${one.reason ?? '理由は分かりません'}）`;
+        default:
+          return `${label}: 未知の結果（${one.kind}）`;
+      }
+    })
+    .join('／');
+}
 
 // 値は載せない（応答にも無い）。未知の結果は投げずにそのまま出す: サーバのほうが新しい窓があり、投げると行の操作が丸ごと消えるため
 export function describeTryResult(view: {
@@ -360,7 +462,16 @@ export function describeTryResult(view: {
   cooldownKept?: boolean;
   retryAfterSeconds?: number;
   cause?: string;
+  models?: readonly TryModelView[];
 }): { tone: 'ok' | 'warn'; text: string } {
+  // 系列ごとの結果が在れば、それを出す。無い応答（古いデーモン）は下の今までの文
+  if (view.models !== undefined && view.models.length > 0) {
+    const passed = view.result === 'passed';
+    return {
+      tone: passed ? 'ok' : 'warn',
+      text: `${describeTryModels(view.models)}。冷却は、冷却中だった系列だけ書き換えます（冷却中でない系列と判定できなかった系列は何も書きません）。`,
+    };
+  }
   switch (view.result) {
     case 'passed':
       return {

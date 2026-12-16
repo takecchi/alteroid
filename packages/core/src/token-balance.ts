@@ -1,17 +1,35 @@
 import { tokenAvailabilityAt, type AgentToken } from './token-pool.js';
 import { selectNextToken, type TokenSelection } from './token-rotation.js';
-import type { AccountUsageState } from './usage-snapshot.js';
+import type { ModelFamily } from './token-model-scope.js';
+import type { AccountUsageState, UsageWindow } from './usage-snapshot.js';
+
+// 全体の窓は常に数える。系列の窓は、その系列を借りる作業単位のときだけ数える。
+// seven_day_overage_included を fable に寄せるのは、token-model-scope.ts の (a) と同じ推論（CLI の文言と doc からで、実機では未確認）
+const FAMILY_WINDOW: Partial<Record<UsageWindow['kind'], ModelFamily>> = {
+  seven_day_opus: 'opus',
+  seven_day_sonnet: 'sonnet',
+  seven_day_overage_included: 'fable',
+};
+
+function windowCountsFor(kind: UsageWindow['kind'], families: readonly ModelFamily[]): boolean {
+  const family = FAMILY_WINDOW[kind];
+  return family === undefined || families.includes(family);
+}
 
 /**
  * 鍵1本の「混み具合」（#6633）。窓ごとの使用率の最大（0〜100）。取れなければ `undefined`。
  *
  * 最大を採る: どれか1つの窓が尽きればその鍵は止まるので、平均すると週の窓が尽きかけの鍵を空いていると読むため。
+ * `families` を渡すと、全体の窓と、その系列の窓だけを見る（借りる側が使わない系列の窓が尽きても、その鍵を混んでいると読まないため）。
  */
-export function tokenLoadScoreOf(state: AccountUsageState | undefined): number | undefined {
+export function tokenLoadScoreOf(
+  state: AccountUsageState | undefined,
+  families?: readonly ModelFamily[],
+): number | undefined {
   if (state?.state !== 'ok') return undefined;
-  const utilizations = state.usage.windows.flatMap((window) =>
-    window.utilization === undefined ? [] : [window.utilization],
-  );
+  const utilizations = state.usage.windows
+    .filter((window) => families === undefined || windowCountsFor(window.kind, families))
+    .flatMap((window) => (window.utilization === undefined ? [] : [window.utilization]));
   return utilizations.length === 0 ? undefined : Math.max(...utilizations);
 }
 
@@ -40,6 +58,8 @@ export interface BalancedTokenPickInput {
   /** いまその鍵を割り当てているセッションの数。 */
   assignedCounts: ReadonlyMap<string, number>;
   exclude?: readonly string[];
+  /** 使えるかの判定。既定は `tokenAvailabilityAt` が ready（系列の冷却が1つでも生きていれば使えない）。借りる側のモデルが分かるときは、その段の系列で判定する関数を渡す。 */
+  isReady?: (token: AgentToken, at: number) => boolean;
 }
 
 /**
@@ -55,13 +75,15 @@ export interface BalancedTokenPickInput {
  */
 export function selectBalancedToken(input: BalancedTokenPickInput): TokenSelection {
   const excluded = new Set(input.exclude ?? []);
-  const ready = input.tokens.filter(
-    (token) => !excluded.has(token.id) && tokenAvailabilityAt(token, input.at) === 'ready',
-  );
+  const isReady =
+    input.isReady ??
+    ((token: AgentToken, at: number) => tokenAvailabilityAt(token, at) === 'ready');
+  const ready = input.tokens.filter((token) => !excluded.has(token.id) && isReady(token, input.at));
   if (ready.length === 0) {
     return selectNextToken(input.tokens, {
       at: input.at,
       ...(input.exclude === undefined ? {} : { exclude: input.exclude }),
+      ...(input.isReady === undefined ? {} : { isReady: input.isReady }),
     });
   }
 

@@ -63,12 +63,15 @@ export {
   doubledTrialIntervalMs,
   runTokenTrial,
   selectTokenForTrial,
+  trialModelsOf,
+  type TokenTrialModel,
   type TokenTrialPort,
 } from './token-trial.js';
 export {
   MANUAL_TOKEN_TRY_MIN_INTERVAL_MS,
   createManualTokenTry,
   type ManualTokenTry,
+  type ManualTokenTryModelResult,
   type ManualTokenTryRefusal,
   type ManualTokenTryResult,
 } from './token-manual-try.js';
@@ -620,6 +623,11 @@ export {
   classifyTokenPoolChange,
   TokenPoolVersionMismatchError,
   tokenAvailabilityAt,
+  tokenAvailabilityFor,
+  tokenCoolingUntil,
+  modelCooldownSchema,
+  type ModelCooldown,
+  type ModelCooldowns,
   tokenRotationPolicySchema,
   activeAgentTokenSchema,
   tokenRotationSettingsSchema,
@@ -634,6 +642,14 @@ export {
   type TokenPolicyChange,
   type TokenRotationSettings,
 } from './token-pool.js';
+export {
+  foldModelsByFamily,
+  limitScopeOf,
+  modelFamilyOf,
+  modelFamilySchema,
+  type LimitScope,
+  type ModelFamily,
+} from './token-model-scope.js';
 /** `TokenPoolService` と `TokenRotator` は同じ鍵を共有する: `apps/daemon/src/index.ts` が1つ作って両方へ渡す。 */
 export { createTokenPoolWriteLock } from './token-pool-write-lock.js';
 export { createTokenPoolService, type TokenPoolService } from './token-pool-service.js';

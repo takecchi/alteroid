@@ -1,6 +1,6 @@
 // finishSweep（`token-rotator.ts`）が返す結果の「組み立て」だけを切り出した、状態にも時計にも触れない同期の純関数。
 // 保存・await・staleRun の読み書き・どの枝へ行くかの判断は finishSweep に残す: 回った後の処理の順序と microtask の周回数を、ここへ持ち込まないため
-import type { ActiveAgentToken, AgentToken } from './token-pool.js';
+import { tokenCooling, type ActiveAgentToken, type AgentToken } from './token-pool.js';
 import type { ObservationFreshness, TokenRotationSignal } from './token-rotation.js';
 import type { TokenCandidateVerdict } from './token-candidate.js';
 import type {
@@ -139,17 +139,18 @@ export function exhaustedOutcome(input: {
 }): Extract<TokenRotationOutcome, { kind: 'exhausted' }> {
   const { sweep, earliest, activeTokenId, activeRow, common, skipped } = input;
   // 器の環境変数の値を代わりに撒かない: トークンプールは DB 駆動で、環境変数へのフォールバックは残さないため
+  // 系列だけの冷却も含めた期限と出所で言う（tokenCooling）: (a) は保守側で、系列だけ冷えた現役も「戻るのを待つ鍵」として扱うため
+  const activeCooling = activeRow === undefined ? undefined : tokenCooling(activeRow);
   const current =
     earliest !== undefined &&
     earliest.tokenId !== activeTokenId &&
-    activeRow?.cooldownUntil !== undefined
+    activeRow !== undefined &&
+    activeCooling !== undefined
       ? {
           tokenId: activeRow.id,
           label: activeRow.label,
-          cooldownUntil: activeRow.cooldownUntil,
-          ...(activeRow.cooldownSource === undefined
-            ? {}
-            : { cooldownSource: activeRow.cooldownSource }),
+          cooldownUntil: activeCooling.until,
+          ...(activeCooling.source === undefined ? {} : { cooldownSource: activeCooling.source }),
         }
       : undefined;
 

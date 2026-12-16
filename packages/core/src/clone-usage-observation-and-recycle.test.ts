@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { query as sdkQuery, Options, Query, SDKMessage } from '@anthropic-ai/claude-agent-sdk';
-import { createClone } from './clone.js';
+import { createClone, resolveCloneModel } from './clone.js';
 import type { TokenRotatorObservation } from './token-rotator.js';
 import { createLocalRunner } from './runner-local.js';
 import { createRunnerRegistry } from './runner-protocol.js';
@@ -79,6 +79,22 @@ describe('onUsageObservation（回し手へ渡す観測）', () => {
     expect(observation).not.toHaveProperty('notice');
     expect(observation?.transition).toBe('rejected');
     expect(observation?.facts?.status).toBe('rejected');
+  });
+
+  it('観測には、クローンが走らせているモデルの名前が載る（#6973。系列だけの冷却を見分けるため）', async () => {
+    const { clone, seen } = cloneObserving({
+      sdkOptions: {
+        rateLimitEventAt: () => ({
+          status: 'rejected',
+          rateLimitType: 'seven_day_overage_included',
+        }),
+      },
+    });
+    say(clone);
+    await waitFor(() => seen.length > 0, '観測が渡ること');
+    clone.stop();
+
+    expect(seen[0]?.model).toBe(resolveCloneModel({}));
   });
 
   it('同じ rejected が毎ターン来ても、遷移として渡るのは1回だけ', async () => {
@@ -174,6 +190,7 @@ describe('onUsageObservation（回し手へ渡す観測）', () => {
 
     expect(seen[0]).toEqual({
       succeeded: true,
+      model: resolveCloneModel({}),
       observedBy: { tokenId: 'tok-a', generation: 3 },
     });
   });
@@ -231,6 +248,7 @@ describe('onUsageObservation（回し手へ渡す観測）', () => {
 
     expect(seen[0]).toEqual({
       succeeded: true,
+      model: resolveCloneModel({}),
       observedBy: { tokenId: 'tok-a', generation: 3 },
     });
   });

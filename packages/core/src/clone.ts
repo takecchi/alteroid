@@ -1012,6 +1012,7 @@ class Clone implements CloneHost {
    */
   readonly #turnNotices = new CloneTurnNotices({
     managers: () => this.#managers,
+    cloneModel: () => this.#model,
     stores: () => this.#stores,
     queuedInMemory: () => this.#queuedInMemoryCount(),
   });
@@ -4994,6 +4995,8 @@ class Clone implements CloneHost {
     try {
       await this.#onUsageObservation({
         ...observation,
+        // クローンのモデルを載せる: 系列だけの上限（Fable だけ・Opus だけ）の見分けと、成功で消す系列の特定に要るため
+        model: this.#model,
         ...(this.#sdkSession.sessionTokenIdentity === undefined
           ? {}
           : { observedBy: this.#sdkSession.sessionTokenIdentity }),
@@ -5198,7 +5201,7 @@ class Clone implements CloneHost {
   ): Promise<void> {
     if (this.#onUsageObservation === undefined || identity === undefined) return;
     try {
-      await this.#onUsageObservation({ notice, observedBy: identity });
+      await this.#onUsageObservation({ notice, observedBy: identity, model: this.#model });
     } catch (error) {
       noteDroppedRecord('認証トークンの切替（蒸留）', 'clone', error);
     }

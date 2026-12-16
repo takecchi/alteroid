@@ -18,7 +18,11 @@ export interface TokenRotationWatch {
     state: AccountUsageState,
     measuredBy?: { tokenId: string; generation: number },
   ): void;
-  observeTurnSuccess(observedBy: { tokenId?: string; generation?: number } | undefined): void;
+  // model は成功したターンのモデル。その系列の冷却だけを消す（account_probe は渡さない: 枠しか読まず、モデルを使わないため）
+  observeTurnSuccess(
+    observedBy: { tokenId?: string; generation?: number } | undefined,
+    model?: string,
+  ): void;
   stop(): void;
 }
 
@@ -61,6 +65,7 @@ export function startTokenRotationWatch(options: TokenRotationWatchOptions): Tok
   function run(
     reason: TokenReconsiderReason,
     current?: { verdict: TokenCandidateVerdict; origin: TokenVerdictOrigin },
+    model?: string,
   ): Promise<void> {
     lastStartedAt = now();
     const work = (async () => {
@@ -68,6 +73,7 @@ export function startTokenRotationWatch(options: TokenRotationWatchOptions): Tok
         const outcome = await options.rotator.reconsider({
           reason,
           ...(current === undefined ? {} : { current }),
+          ...(model === undefined ? {} : { model }),
         });
         await options.onOutcome(outcome);
       } catch (error) {
@@ -133,7 +139,7 @@ export function startTokenRotationWatch(options: TokenRotationWatchOptions): Tok
               },
       });
     },
-    observeTurnSuccess: (observedBy) => {
+    observeTurnSuccess: (observedBy, model) => {
       if (stopped) return;
       if (observedBy?.tokenId === undefined || observedBy.generation === undefined) return;
       const origin: TokenVerdictOrigin = {
@@ -144,7 +150,7 @@ export function startTokenRotationWatch(options: TokenRotationWatchOptions): Tok
         // 溜めずに捨てる: `pending` は `origin`（世代）を運べず、後から `current` 無しで走ると世代の門を素通りして通常の回転判定へ落ちるため。
         return;
       }
-      void run('turn_succeeded', { verdict: { verdict: 'usable' }, origin });
+      void run('turn_succeeded', { verdict: { verdict: 'usable' }, origin }, model);
     },
     stop,
   };

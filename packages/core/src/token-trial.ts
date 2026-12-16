@@ -5,10 +5,12 @@ import { assistantFailureOf, isAnsweredResult, resultFailureOf } from './sdk-fai
 import { cooldownDeadlineFrom } from './token-rotation.js';
 import {
   tokenAvailabilityAt,
+  tokenCoolingUntil,
   type ActiveAgentToken,
   type AgentToken,
   type TokenCredential,
 } from './token-pool.js';
+import { foldModelsByFamily, modelFamilyOf, type ModelFamily } from './token-model-scope.js';
 import { toRateLimitFacts } from './usage-limits.js';
 import { redactEnvSecrets } from './redact-env-secrets.js';
 import { describeProbeError } from './usage-probe.js';
@@ -44,8 +46,9 @@ export function selectTokenForTrial(input: SelectTokenForTrialInput): AgentToken
   // 通っても現役を奪わない: `recordTrialSuccess` は現役でない鍵なら冷却の記録を消して選び直すだけで、現役が ready ならその選び直しは回さない。
   const eligible = tokens.filter((token) => {
     if (tokenAvailabilityAt(token, at) !== 'cooling') return false;
-    const cooldownUntil = token.cooldownUntil as number;
-    return cooldownUntil - at > TOKEN_TRIAL_INTERVAL_MS;
+    // 全体と系列の期限のうち遅いほう（tokenCoolingUntil）: 'cooling' なら必ず期限が在る。系列だけ冷えた鍵を `as number` で読むと NaN になり、試しの対象から黙って外れるため
+    const coolingUntil = tokenCoolingUntil(token) as number;
+    return coolingUntil - at > TOKEN_TRIAL_INTERVAL_MS;
   });
 
   const due = eligible.filter((token) => {
@@ -70,7 +73,35 @@ export function describeTrialFailureFold(failureCount: number): string {
 }
 
 export interface TokenTrialPort {
-  trial(token: { id: string } & TokenCredential): Promise<TokenCandidateVerdict>;
+  // 試しが走るモデル（別名でも完全な id でもよい）。試しの結果を記録する口（recordTrialVerdict / recordTrialSuccess）へ渡す。無ければ系列は決まらず、鍵まるごとの記録になる
+  readonly model?: string;
+  // 使われている系列ごとの代表のモデル（clone の系列が先頭。#6973 の3）。無いか空なら `model` だけで試す
+  modelsInUse?(): readonly string[];
+  // `options.model` を渡さなければ `model` で試す
+  trial(
+    token: { id: string } & TokenCredential,
+    options?: { model?: string },
+  ): Promise<TokenCandidateVerdict>;
+}
+
+export interface TokenTrialModel {
+  // 試すモデル。ポートに model も modelsInUse も無いときだけ無い（試しの口の既定のモデルで1回試す）
+  model?: string;
+  family?: ModelFamily;
+}
+
+export function trialModelsOf(
+  port: Pick<TokenTrialPort, 'model' | 'modelsInUse'>,
+): TokenTrialModel[] {
+  const inUse = port.modelsInUse?.() ?? [];
+  const models = foldModelsByFamily(
+    inUse.length > 0 ? inUse : port.model === undefined ? [] : [port.model],
+  );
+  if (models.length === 0) return [{}];
+  return models.map((model) => {
+    const family = modelFamilyOf(model);
+    return { model, ...(family === undefined ? {} : { family }) };
+  });
 }
 
 const TOKEN_TRIAL_PROMPT_TEXT = 'ping';

@@ -303,4 +303,33 @@ describe('作業者の落ちで担当の割り当てが移った後、ターン�
     expect(JSON.stringify(s.fake.delivered)).not.toContain(KEY_B.id);
     await s.pool.stop();
   });
+
+  it('観測の model: 作業者が名乗った workerModel を載せる。作業者の名乗りが無いときは担当の名乗りで代用しない（#6973）', async () => {
+    const withWorker = await setup([KEY_A, KEY_B, KEY_C]);
+    withWorker.fake.push({
+      type: 'hello',
+      runnerId: 'runner-primary',
+      managerModel: 'opus',
+      workerModel: 'claude-fable-5-2',
+    } as RunnerEvent);
+    withWorker.fake.push(workerLimitNote(RAW));
+    await vi.waitFor(() => {
+      expect(noticesOf(withWorker.observations)).toHaveLength(1);
+    });
+    expect(noticesOf(withWorker.observations)[0]).toMatchObject({ model: 'claude-fable-5-2' });
+    await withWorker.pool.stop();
+
+    const managerOnly = await setup([KEY_A, KEY_B, KEY_C]);
+    managerOnly.fake.push({
+      type: 'hello',
+      runnerId: 'runner-primary',
+      managerModel: 'opus',
+    } as RunnerEvent);
+    managerOnly.fake.push(workerLimitNote(RAW));
+    await vi.waitFor(() => {
+      expect(noticesOf(managerOnly.observations)).toHaveLength(1);
+    });
+    expect(noticesOf(managerOnly.observations)[0]).not.toHaveProperty('model');
+    await managerOnly.pool.stop();
+  });
 });

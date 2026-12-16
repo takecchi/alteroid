@@ -3,6 +3,8 @@ import {
   activeAgentTokenSchema,
   cooldownSourceSchema,
   DEFAULT_TOKEN_ROTATION_SETTINGS,
+  modelCooldownSchema,
+  modelFamilySchema,
   prepareTokensForReplace,
   tokenDistributionSchema,
   tokenRotationPolicySchema,
@@ -10,6 +12,7 @@ import {
   UnreadableTokenSettingsError,
   type ActiveAgentToken,
   type AgentToken,
+  type ModelCooldowns,
   type TokenPoolStore,
   type TokenRotationSettings,
   type UnreadableToken,
@@ -48,10 +51,23 @@ function toRow(token: AgentToken) {
     weeklyResetZone: token.weeklyReset?.zone ?? null,
     weeklyResetObservedAt:
       token.weeklyReset === undefined ? null : new Date(token.weeklyReset.observedAt),
+    modelCooldowns: token.modelCooldowns ?? null,
   };
 }
 
+// 壊れた項目だけ落とし、行ごとは落とさない: 版を戻した・手で書き換えた jsonb 1項目のために、鍵の行そのものが読めなくなるため
+function modelCooldownsFromColumn(value: unknown): ModelCooldowns | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const kept: ModelCooldowns = {};
+  for (const family of modelFamilySchema.options) {
+    const parsed = modelCooldownSchema.safeParse((value as Record<string, unknown>)[family]);
+    if (parsed.success) kept[family] = parsed.data;
+  }
+  return Object.keys(kept).length === 0 ? undefined : kept;
+}
+
 function fromRow(row: AgentTokenRow): AgentToken {
+  const modelCooldowns = modelCooldownsFromColumn(row.modelCooldowns);
   return {
     id: row.id,
     label: row.label,
@@ -84,6 +100,7 @@ function fromRow(row: AgentTokenRow): AgentToken {
             observedAt: row.weeklyResetObservedAt.toISOString(),
           },
         }),
+    ...(modelCooldowns === undefined ? {} : { modelCooldowns }),
   };
 }
 

@@ -7,12 +7,14 @@ import {
   doubledTrialIntervalMs,
   reasonOf,
   selectTokenForTrial,
+  trialModelsOf,
   type ActiveAgentToken,
   type AgentToken,
   type Stores,
   type TokenCandidateVerdict,
   type TokenRotationOutcome,
   type TokenRotator,
+  type TokenTrialModel,
   type TokenTrialPort,
   writeStderrLine,
 } from '@alteroid/core';
@@ -80,50 +82,95 @@ export function startTokenTrialWatch(options: TokenTrialWatchOptions): TokenTria
     }
   }
 
-  async function handleFailure(
-    token: AgentToken,
-    verdict: Exclude<TokenCandidateVerdict, { verdict: 'usable' }>,
-  ): Promise<void> {
-    const count = (failureCount.get(token.id) ?? 0) + 1;
-    failureCount.set(token.id, count);
-    if (verdict.verdict === 'unusable') {
-      await options.recordTrialVerdict({ tokenId: token.id, verdict });
-      writeStderrLine(
-        `alteroidd: 認証トークンの試し（id ${token.id} / 「${token.label}」）は通らなかった` +
-          `（${verdict.reason}）。連続不通過: ${String(count)}\n`,
-      );
+  function modelNote(entry: TokenTrialModel): string {
+    return entry.model === undefined ? '' : `（モデル ${entry.model}）`;
+  }
+
+  // 1本の鍵の、系列ごとの試し。連続不通過・偽陽性の窓・間隔の倍化は鍵ごとのまま数える: 1つでも通れば成功の扱い、通らなければ不通過の扱い（#6973 の3）
+  async function runTrials(token: AgentToken, entries: readonly TokenTrialModel[]): Promise<void> {
+    const failedBefore = failureCount.get(token.id) ?? 0;
+    const credential = { id: token.id, ...credentialOf(token) };
+    let anyPassed = false;
+    let foldNote = describeTrialFailureFold(failedBefore);
+    const failures: { entry: TokenTrialModel; verdict: TokenCandidateVerdict }[] = [];
+
+    for (const entry of entries) {
+      let verdict: TokenCandidateVerdict;
+      try {
+        verdict = await (entry.model === undefined
+          ? options.trial.trial(credential)
+          : options.trial.trial(credential, { model: entry.model }));
+      } catch (error) {
+        verdict = { verdict: 'undecidable', reason: reasonOf(error) };
+      }
+      const modelField = entry.model === undefined ? {} : { model: entry.model };
+      if (verdict.verdict === 'usable') {
+        if (!anyPassed) {
+          anyPassed = true;
+          failureCount.delete(token.id);
+          pendingConfirmation.set(token.id, now());
+        }
+        // 現役かどうかは回し手が自分の直列のキューの中で読んで決める: こちらで読むと、読んだ後に回転が割り込むため。
+        const outcome = await options.recordTrialSuccess({ tokenId: token.id, ...modelField });
+        await options.onOutcome(annotateOutcome(outcome, foldNote));
+        foldNote = '';
+        continue;
+      }
+      if (verdict.verdict === 'unusable') {
+        await options.recordTrialVerdict({ tokenId: token.id, verdict, ...modelField });
+      }
+      failures.push({ entry, verdict });
+    }
+
+    const subject = `認証トークンの試し（id ${token.id} / 「${token.label}」）`;
+    if (!anyPassed) {
+      const count = failedBefore + 1;
+      failureCount.set(token.id, count);
+      const rejected = failures.find((one) => one.verdict.verdict === 'unusable');
+      if (rejected !== undefined && rejected.verdict.verdict === 'unusable') {
+        writeStderrLine(
+          `alteroidd: ${subject}は通らなかった${modelNote(rejected.entry)}` +
+            `（${rejected.verdict.reason}）。連続不通過: ${String(count)}\n`,
+        );
+        return;
+      }
+      const undecided = failures[0];
+      if (undecided !== undefined && undecided.verdict.verdict === 'undecidable') {
+        writeStderrLine(
+          `alteroidd: ${subject}は判定できなかった${modelNote(undecided.entry)}` +
+            `（${undecided.verdict.reason}）。連続不通過（未判定を含む）: ${String(count)}\n`,
+        );
+      }
       return;
     }
-    writeStderrLine(
-      `alteroidd: 認証トークンの試し（id ${token.id} / 「${token.label}」）は判定できなかった` +
-        `（${verdict.reason}）。連続不通過（未判定を含む）: ${String(count)}\n`,
+    // 通った系列が在る回は、通らなかった系列だけ跡を残す（連続不通過には数えない）
+    for (const { entry, verdict } of failures) {
+      if (verdict.verdict === 'usable') continue;
+      writeStderrLine(
+        `alteroidd: ${subject}の${modelNote(entry)}は` +
+          `${verdict.verdict === 'unusable' ? '通らなかった' : '判定できなかった'}（${verdict.reason}）。ほかの系列は通った\n`,
+      );
+    }
+  }
+
+  // 全体の冷却が生きていれば使われている系列を全部、そうでなければ冷却が生きている系列のうち使われているものだけを試す
+  function entriesToTry(token: AgentToken, at: number): TokenTrialModel[] {
+    const inUse = trialModelsOf(options.trial);
+    const globalCooling = token.cooldownUntil !== undefined && token.cooldownUntil > at;
+    if (globalCooling) return inUse;
+    // モデルの分からない試し（口がモデルを持たない構成）は今までどおり1回試す
+    if (inUse.every((entry) => entry.model === undefined)) return inUse;
+    return inUse.filter(
+      (entry) =>
+        entry.family !== undefined && (token.modelCooldowns?.[entry.family]?.until ?? 0) > at,
     );
   }
 
-  async function handleSuccess(token: AgentToken): Promise<void> {
-    const failedBefore = failureCount.get(token.id) ?? 0;
-    failureCount.delete(token.id);
-    pendingConfirmation.set(token.id, now());
-    const fold = describeTrialFailureFold(failedBefore);
-
-    // 現役かどうかは回し手が自分の直列のキューの中で読んで決める: こちらで読むと、読んだ後に回転が割り込むため。
-    const outcome = await options.recordTrialSuccess({ tokenId: token.id });
-    await options.onOutcome(annotateOutcome(outcome, fold));
-  }
-
-  async function runOneTrial(token: AgentToken): Promise<void> {
+  async function runOneTrial(token: AgentToken, at: number): Promise<void> {
     lastTriedAt.set(token.id, now());
-    let verdict: TokenCandidateVerdict;
-    try {
-      verdict = await options.trial.trial({ id: token.id, ...credentialOf(token) });
-    } catch (error) {
-      verdict = { verdict: 'undecidable', reason: reasonOf(error) };
-    }
-    if (verdict.verdict === 'usable') {
-      await handleSuccess(token);
-      return;
-    }
-    await handleFailure(token, verdict);
+    const entries = entriesToTry(token, at);
+    if (entries.length === 0) return;
+    await runTrials(token, entries);
   }
 
   async function tickBody(): Promise<void> {
@@ -158,7 +205,7 @@ export function startTokenTrialWatch(options: TokenTrialWatchOptions): TokenTria
       intervalMsFor,
     });
     if (target === undefined || target.value === undefined) return;
-    await runOneTrial(target);
+    await runOneTrial(target, at);
   }
 
   // 骨組みは起動時にすぐ1回走らせるが、この監視は従来どおり最初の回を `tickMs` 後にする（起動直後に試さない）ため、最初の1回は空で返す。

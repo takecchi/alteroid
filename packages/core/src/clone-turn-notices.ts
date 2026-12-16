@@ -20,6 +20,7 @@ import {
   situationPartChars,
 } from './situation.js';
 import type { Stores } from './store.js';
+import { modelFamilyOf } from './token-model-scope.js';
 import { toAgentTokenView } from './token-pool.js';
 
 // 戻っていた担当の知らせを畳む2組（`CloneTurnNotices.recoveredFoldFor`・`Clone` の `#foldRecoveredNotice`）。`#pump` はこの順に見る: 枠の知らせ（#4499）が先、枠以外の知らせ（#5048）が後
@@ -35,7 +36,9 @@ export type ListManagers = () => Promise<readonly ManagerSummary[]>;
  */
 export interface CloneTurnNoticesPorts {
   /** `Clone` の `#managers`（`list`・`runners` だけ読む） */
-  managers(): Pick<ManagerPool, 'list' | 'runners'>;
+  managers(): Pick<ManagerPool, 'list' | 'runners' | 'reportedModelFamilies'>;
+  /** `Clone` の `#model`（鍵を借りている系列を言うため） */
+  cloneModel(): string;
   /** `Clone` の `#stores`（鍵の `list`・`readActive` と、受信箱の `pending`・`peekPending` だけ読む） */
   stores(): {
     readonly tokens: Pick<Stores['tokens'], 'list' | 'readActive'>;
@@ -147,6 +150,10 @@ export class CloneTurnNotices {
         runners: fleet.runners,
         tokens: pool[0],
         active: pool[1],
+        tokenUses: {
+          clone: modelFamilyOf(this.#ports.cloneModel()),
+          manager: this.#ports.managers().reportedModelFamilies(),
+        },
         at: Date.now(),
         backlog: pool[2],
         // このターン自身は引かない: `#pump` が取り出してからここへ来るので、`#inbox.size` は既にこのターンの分を含まないため

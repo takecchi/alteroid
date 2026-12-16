@@ -5,6 +5,7 @@ import type { ArchiveReceiver } from './archive-receiver.js';
 import type { AutoFold } from './auto-fold.js';
 import { DAEMON_RUNNER_REGISTRY_SOURCE } from './daemon-self-notice.js';
 import type { DenialRenotifier } from './denial-renotify.js';
+import { foldModelsByFamily, modelFamilyOf, type ModelFamily } from './token-model-scope.js';
 import {
   journalEntryShape,
   noteBackgroundFailure,
@@ -998,6 +999,10 @@ export interface ManagerPool {
    * 片方だけ名乗られたら、名乗られた側だけ持つ。
    */
   runnerReportedModels(runnerId: string): { manager?: string; worker?: string } | undefined;
+  /** 名乗った runner の manager・作業者のモデルの系列（重複なし）。鍵を借りている系列を回し手が知るために使う。 */
+  reportedModelFamilies(): ModelFamily[];
+  /** 名乗った runner の manager・作業者のモデル（系列ごとに先に名乗られた1つ。系列が分からない文字列も残す）。鍵の試しが使われている系列を試すために使う。 */
+  reportedModels(): string[];
   /** 表示用。`undefined` は不明で、`[]` の「何も置かれていない」とは別。 */
   runnerReportedAnthropicRoute(runnerId: string): readonly string[] | undefined;
   /**
@@ -1279,7 +1284,12 @@ export interface ManagerTokenAssignmentPort {
   /** `container` は委譲が載る runner の id（#6642）。同じコンテナの作業には、できるかぎり同じ鍵を割り当てる（キャッシュのため）。 */
   assign(
     managerId: string,
-    hint: { prior?: string; container?: string },
+    hint: {
+      prior?: string;
+      container?: string;
+      /** 借りる側のモデルの系列。希望の段で、先頭ほど優先する。分からないときは載せない（保守側）。 */
+      models?: { tiers: readonly (readonly ModelFamily[])[] };
+    },
   ): Promise<
     { tokenId: string; generation: number; fingerprint: string; value: string } | undefined
   >;
@@ -3684,6 +3694,28 @@ class Pool implements ManagerPool {
     return this.#runnerModels.get(runnerId);
   }
 
+  /** 名乗った runner の manager・作業者のモデルの系列（重複なし）。鍵を借りている系列を回し手が知るために使う。 */
+  reportedModelFamilies(): ModelFamily[] {
+    const families = new Set<ModelFamily>();
+    for (const models of this.#runnerModels.values()) {
+      for (const model of [models.manager, models.worker]) {
+        const family = modelFamilyOf(model);
+        if (family !== undefined) families.add(family);
+      }
+    }
+    return [...families];
+  }
+
+  reportedModels(): string[] {
+    const models: string[] = [];
+    for (const reported of this.#runnerModels.values()) {
+      for (const model of [reported.manager, reported.worker]) {
+        if (model !== undefined) models.push(model);
+      }
+    }
+    return foldModelsByFamily(models);
+  }
+
   runnerReportedAnthropicRoute(runnerId: string): readonly string[] | undefined {
     return this.#runnerAnthropicRoutes.get(runnerId);
   }
@@ -5184,7 +5216,14 @@ class Pool implements ManagerPool {
               `managerId=${event.managerId} tokenId=${heldTokenId}` +
               '（作業者は担当と同じ鍵で走るので、担当本体が当たるのを待つと作業者だけが何度も落ちる）',
           });
-          await this.#observeForTokenRotation(event.managerId, { notice: heldKeyNotice });
+          // 作業者のモデルを載せる: 落ちたのは担当本体ではなく作業者のセッションで、系列だけの上限ならその作業者のモデルの系列が当たっているため
+          // （名乗りが無ければ載せない。担当本体のモデルで代えない）
+          await this.#observeForTokenRotation(
+            event.managerId,
+            { notice: heldKeyNotice },
+            undefined,
+            'worker',
+          );
         }
 
         // 逃すと自動で追いついたセッションにまで `manager_list` / `runner_list` の世代の食い違いが出続ける。世代の値は受け取らない: runner は世代を知らず、daemon が現役の身元を読み直す。
@@ -5894,9 +5933,21 @@ class Pool implements ManagerPool {
     if (port === undefined) return undefined;
     let assigned: Awaited<ReturnType<ManagerTokenAssignmentPort['assign']>>;
     try {
+      // manager のモデルでも作業者のモデルでも使える鍵を先に、無ければ manager のモデルで使える鍵を配る（manager は止めない）。
+      // runner が名乗っていない・系列が分からないときは載せない
+      const reported = container === undefined ? undefined : this.runnerReportedModels(container);
+      const managerFamily = modelFamilyOf(reported?.manager);
+      const workerFamily = modelFamilyOf(reported?.worker);
+      const tiers =
+        managerFamily === undefined
+          ? undefined
+          : workerFamily === undefined || workerFamily === managerFamily
+            ? [[managerFamily]]
+            : [[managerFamily, workerFamily], [managerFamily]];
       assigned = await port.assign(record.job.id, {
         ...(prior === undefined ? {} : { prior }),
         ...(container === undefined ? {} : { container }),
+        ...(tiers === undefined ? {} : { models: { tiers } }),
       });
     } catch (error) {
       noteDroppedRecord('委譲への鍵の割り当て', record.job.id, error);
@@ -5924,12 +5975,22 @@ class Pool implements ManagerPool {
     if (record !== undefined) record.reattachedAcrossRestart = undefined;
   }
 
+  // runner が hello で名乗った値だけを返す（`managerModelsOf` と同じ。既定の帯では埋めない: 動いていないモデルを名乗ることになるため）。
+  // 像に無い担当・名乗りの無い runner は undefined: 系列が決まらず、鍵まるごとの記録に倒れる（安全側）
+  #reportedModelOf(managerId: string, layer: 'manager' | 'worker'): string | undefined {
+    const runnerId = this.#records.get(managerId)?.job.runnerId;
+    if (runnerId === undefined) return undefined;
+    return this.#runnerModels.get(runnerId)?.[layer];
+  }
+
   // 投げてもマネージャーの経路を壊さない: 回せなかったことは枠に当たったこととは別の失敗で、後者の報告を前者で置き換えない。
   async #observeForTokenRotation(
     managerId: string,
     observation: Omit<TokenRotatorObservation, 'observedBy'>,
     // 像を外した後に呼ぶときに、外す前に控えた指紋（`UsageWake#wakeIfHeldTokenStale` と同じ）
     heldFingerprint: string | undefined = this.#sessionTokenFingerprintOf(managerId),
+    // どの層のセッションが出した観測か。作業者の上限の原文を流す経路は 'worker'
+    modelLayer: 'manager' | 'worker' = 'manager',
   ): Promise<void> {
     if (this.#onUsageObservation === undefined) return;
     const identity = this.#tokenIdentities.get(managerId);
@@ -5938,9 +5999,12 @@ class Pool implements ManagerPool {
     const fingerprint =
       identity === undefined && observation.succeeded !== true ? heldFingerprint : undefined;
     const observedBy = identity ?? (fingerprint === undefined ? undefined : { fingerprint });
+    // 観測を出したセッションのモデル（その runner が hello で名乗った値）。作業者の層は workerModel、それ以外は managerModel
+    const model = observation.model ?? this.#reportedModelOf(managerId, modelLayer);
     try {
       await this.#onUsageObservation({
         ...observation,
+        ...(model === undefined ? {} : { model }),
         ...(observedBy === undefined ? {} : { observedBy }),
       });
     } catch (error) {
