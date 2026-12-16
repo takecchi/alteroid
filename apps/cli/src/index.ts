@@ -114,6 +114,7 @@ import type {
   TasksReopenOptions,
 } from './tasks.js';
 import type { AttachmentsListOptions } from './attachments.js';
+import type { DbVacuumFullOptions } from './db.js';
 import { HELP_EXAMPLES } from './help-examples.js';
 import { describeCliVersion } from './version.js';
 import { describeCliFailure } from './failure-message.js';
@@ -516,6 +517,28 @@ program
   .option('--json', '整形せず、デーモンの応答を JSON で出す')
   .action(async (options: { json?: boolean }) => {
     await (await import('./journal-retention.js')).journalRetentionCommand(options);
+  });
+
+program
+  .command('db')
+  .description('記憶の器（PostgreSQL）の保守')
+  .command('vacuum-full')
+  .addHelpText('after', HELP_EXAMPLES.dbVacuumFull)
+  .description(
+    '次の起動の途中で VACUUM FULL を1回打つ印を立てる・見る・下ろす（過去に大量に消した表の空きを OS へ返す。打つ間その表は止まる。自動では打たない）',
+  )
+  .option(
+    '--available-gb <GB>',
+    'ボリュームの空き容量（GB。10^9 バイト。Railway の volume の画面で見る）。印を立てるとき必須',
+  )
+  .option(
+    '--tables <表>',
+    '打つ表（カンマ区切り。journal,archive,session_entries から選ぶ。省略すれば全部）。--available-gb と一緒に',
+  )
+  .option('--status', '立っている印と、最後に打った結果を見る')
+  .option('--cancel', '立てた印を下ろす')
+  .action(async (options: DbVacuumFullOptions) => {
+    await (await import('./db.js')).dbVacuumFullCommand(options);
   });
 
 program

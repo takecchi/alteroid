@@ -19,6 +19,8 @@ export interface TestDbHandle {
   exec(sql: string): Promise<void>;
   close(): Promise<void>;
   withLogger(logger: Logger): Db;
+  /** 実物の PostgreSQL のときだけ: この DB へ別の接続を張るための URL（PGlite は接続が1本なので無い） */
+  connectionUrl?: string;
 }
 
 export function realPostgresUrl(): string | undefined {
@@ -134,6 +136,7 @@ async function createRealDb(
   pool.on('error', () => {});
   const extra: pg.Pool[] = [];
   const client: TestDbHandle = {
+    connectionUrl: testUrl,
     async query<T = unknown>(sql: string) {
       const result = await pool.query(sql);
       return { rows: result.rows as T[] };
