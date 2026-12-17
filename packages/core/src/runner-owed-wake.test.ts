@@ -184,6 +184,24 @@ describe('RunnerOwedWake#blocksInputClose: CLI の入力を閉じる（手の空
     expect(owed.owedGraceLeftMs(GRACE)).toBe(0);
   });
 
+  it('inputCloseHold は、控えるかと残りの長さを同じ時刻読みから返す（猶予の境目で、控えるのに残り 0 を返さない。#6985）', () => {
+    // 読むたびに 1ms 進む時計: 2回読む作りなら、境目で「控える」と「残り 0」が同時に出る
+    let now = 1_000_000;
+    const owed = new RunnerOwedWake(() => now++);
+    owed.noteTurnActivity();
+    owed.noteLiveSet([{ id: 'bash-1', taskType: 'local_bash' }]);
+    owed.noteTurnEnded();
+    owed.noteLiveSet([]);
+    const owedAt = now - 1;
+    now = owedAt + GRACE - 1;
+    expect(owed.inputCloseHold(GRACE)).toEqual({ blocks: true, owedGraceLeftMs: 1 });
+    expect(owed.inputCloseHold(GRACE)).toEqual({ blocks: false, owedGraceLeftMs: 0 });
+
+    // ターンが開いていれば、借りの猶予が過ぎていても控える（残りは 0。起こすのはターンの終わり）
+    owed.noteTurnActivity();
+    expect(owed.inputCloseHold(GRACE)).toEqual({ blocks: true, owedGraceLeftMs: 0 });
+  });
+
   it('生きている背景処理の数は直前の一覧の数で、プロセスの起動で 0 へ戻る（クローンが入力を閉じる判定に使う）', () => {
     const owed = new RunnerOwedWake();
     expect(owed.liveCount).toBe(0);

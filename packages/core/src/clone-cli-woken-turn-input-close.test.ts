@@ -6,6 +6,7 @@ import { waitFor, wireEvents } from './clone-test-harness.js';
 import type { CloneHost } from './host.js';
 import { createLocalRunner } from './runner-local.js';
 import { createRunnerRegistry } from './runner-protocol.js';
+import { steppedClock } from './stepped-clock.test-support.js';
 import { createMemoryStores, humanMessage } from './testing.js';
 
 // クローンも、鍵の付け替え・文脈窓の詰め直し・開き直しで CLI の入力を閉じる（`#inputStream`）。
@@ -317,5 +318,35 @@ describe('クローンも、背景処理が生きている間は入力を閉じ�
 
     sdk.gates.bgDone.open();
     await waitFor(() => sessions(sdk.calls)[0]?.inputClosed === true, '猶予の後に入力を閉じること');
+  });
+});
+
+// 閉じるかの判定と、起こし直すタイマーを張る判定が、別々に時刻を読んでいた（#6985）。猶予の境目でその間に 1ms 進むと、
+// 前者は「まだ 1ms 残るので控える」、後者は「残り 0 なのでタイマーは要らない」となり、読み手は二度と起きない（鍵の付け替えが、
+// 別の入力が来るまで止まる）。本物の setTimeout は Date.now で測って 1ms 早く発火することがあり（手元で 300 回中 37 回）、
+// main be65f776 の CI（run 49882053217 の1回目）で上の「背景処理が終わった後…猶予が過ぎれば閉じる」が待ちを解けずに落ちた形である。
+describe('猶予の境目で時刻が 1ms 進んでも、読み手は眠ったままにならない（#6985）', () => {
+  it('鍵の付け替え: タイマーで起きた判定が「残り 1ms」を読み、直後に猶予を越えても、起こし直して閉じる', async () => {
+    const clock = steppedClock();
+    try {
+      const { sdk, clone } = await build({ inputCloseOwedWakeGraceMs: 100 });
+      clone.recycleSessionForToken();
+      await settle();
+
+      // 借りを止めた時刻に生じさせる。読み手は「残り 100ms」でタイマーを張る
+      clock.freeze();
+      sdk.gates.bgDone.open();
+      await settle(20);
+      expect(sessions(sdk.calls)[0]?.inputClosed).toBe(false);
+
+      // タイマーで起きた判定の1回目の読みは猶予の 1ms 手前、以後は猶予ちょうど
+      clock.readsNext(99, 100);
+      await waitFor(
+        () => sessions(sdk.calls)[0]?.inputClosed === true,
+        '猶予の境目を越えた後に入力を閉じること',
+      );
+    } finally {
+      clock.restore();
+    }
   });
 });

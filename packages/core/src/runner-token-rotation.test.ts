@@ -11,6 +11,7 @@ import { withEffectiveMcpServers } from './mcp-config-file.test-support.js';
 import { PEER_MCP_SERVER_NAME } from './peer-broker.js';
 import { createRunnerHost, type RunnerHost, type RunnerHostOptions } from './runner.js';
 import { runnerManagerStateSchema, type RunnerEvent } from './runner-protocol.js';
+import { steppedClock } from './stepped-clock.test-support.js';
 
 interface FakeManagerSession {
   inputs: readonly string[];
@@ -769,6 +770,43 @@ describe('認証トークンを回した後、走行中のマネージャーの�
       expect(second.inputs).toHaveLength(1);
     });
     expect(second.inputs[0]).toContain('id=bg-1');
+  });
+
+  // 閉じるかの判定（`#atInputCloseBoundary`）と、起こし直すタイマーを張る判定（`#wakeAfterOwedGrace`）が別々に時刻を読んでいた（#6985）。
+  // 猶予の境目でその間に 1ms 進むと、前者は「まだ 1ms 残るので控える」、後者は「残り 0 なのでタイマーは要らない」となり、
+  // 読み手は二度と起きない（別の入力が来るまで畳み直さない）。本物の setTimeout は Date.now で測って 1ms 早く発火することがある。
+  it('⚠️ 猶予の境目で時刻が 1ms 進んでも、起こし直して畳み直す（タイマーで起きた判定が「残り 1ms」を読んだ回）', async () => {
+    const grace = SHORT_OWED_WAKE_GRACE.inputCloseOwedWakeGraceMs;
+    const clock = steppedClock();
+    try {
+      const s = setupOutOfBand(SHORT_OWED_WAKE_GRACE);
+      await s.host.start({ managerId: 'mgr-1', request: '調べて', cwd: '/work/project' });
+      const first = await nthOutOfBandSession(s.sessions, 0);
+
+      first.backgroundTasksChanged([{ id: 'bg-1', taskType: 'shell' }]);
+      first.say('完了を待つ');
+      first.finish('完了を待つ');
+      await reportEvents(s.events, 1);
+
+      await s.host.setCredentials([
+        { name: 'CLAUDE_CODE_OAUTH_TOKEN', value: 'token-fake-new-998' },
+      ]);
+      await tick(30);
+      expect(s.sessions).toHaveLength(1);
+
+      // 借りを止めた時刻に生じさせる。読み手は「残り grace ms」でタイマーを張る
+      clock.freeze();
+      first.backgroundTasksChanged([]);
+      await tick(5);
+      expect(s.sessions).toHaveLength(1);
+
+      // タイマーで起きた判定の1回目の読みは猶予の 1ms 手前、以後は猶予ちょうど
+      clock.readsNext(grace - 1, grace);
+      await nthOutOfBandSession(s.sessions, 1);
+      expect(s.startedOptions[1]?.env?.CLAUDE_CODE_OAUTH_TOKEN).toBe('token-fake-new-998');
+    } finally {
+      clock.restore();
+    }
   });
 
   /**

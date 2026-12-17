@@ -4231,12 +4231,8 @@ class Clone implements CloneHost {
         this.#sdkSession.wantsReopen;
       const heldByBackground =
         this.#owedWake.liveCount > 0 && !this.#tokenRecycleBackgroundWaitOver();
-      if (
-        wantsClose &&
-        this.#sdkSession.turn === null &&
-        !this.#owedWake.blocksInputClose(this.#inputCloseOwedWakeGraceMs) &&
-        !heldByBackground
-      ) {
+      const owedHold = this.#owedWake.inputCloseHold(this.#inputCloseOwedWakeGraceMs);
+      if (wantsClose && this.#sdkSession.turn === null && !owedHold.blocks && !heldByBackground) {
         // 入力を閉じる（SDK のプロセスが終わる）前に、走っている文脈占有の観測の完了を待つ（取り消さない）。待つ間に状態が変わりうるので、待ったら境界の判定からやり直す
         if (this.#contextUsagePending > 0) {
           await this.#whenContextUsageIdle();
@@ -4266,7 +4262,7 @@ class Clone implements CloneHost {
         return;
       }
       // 閉じるのを借りの猶予だけが止めているなら、猶予が過ぎた所で判定し直す: 過ぎたこと自体は出来事にならず、誰も起こさないため
-      if (wantsClose) this.#wakeAfterOwedGrace();
+      if (wantsClose) this.#wakeAfterOwedGrace(owedHold.owedGraceLeftMs);
       // 鍵の付け替えを背景処理が止めているなら、待ちの上限で判定し直し、控えていることを日誌へ1行残す（#6929）
       if (heldByBackground && this.#sdkSession.wantsTokenRecycle) {
         this.#wakeAtTokenRecycleBackgroundDeadline();
@@ -4380,9 +4376,10 @@ class Clone implements CloneHost {
     }
   }
 
-  #wakeAfterOwedGrace(): void {
+  // `left` は閉じるかを判じたのと同じ時刻読み（`RunnerOwedWake#inputCloseHold`）から受け取る。ここで読み直さない:
+  // 猶予の境目で判定の後に 1ms 進むと、控えたのにタイマーを張らず、読み手が眠ったままになるため（#6985）
+  #wakeAfterOwedGrace(left: number): void {
     if (this.#owedGraceWakeTimer !== undefined) return;
-    const left = this.#owedWake.owedGraceLeftMs(this.#inputCloseOwedWakeGraceMs);
     if (left <= 0) return;
     const timer = setTimeout(() => {
       this.#owedGraceWakeTimer = undefined;

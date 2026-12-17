@@ -4569,7 +4569,8 @@ class RunnerSession {
       if (this.#sdkSession.stopped) return;
       // `#stopped` に相乗りしない: runner セッション全体の停止で、混ぜるとトークンを回したらマネージャーが止まるため
       // `#read` は `#endedInputForTokenRotation` だけを見る: 意図（`#recycleForToken`）と混ぜると、SDK 自身の閉じを畳み直しと誤認して嘘の `note` を出すため
-      if (this.#sdkSession.wantsTokenRecycle && this.#atInputCloseBoundary()) {
+      const owedHold = this.#owedWake.inputCloseHold(this.#inputCloseOwedWakeGraceMs);
+      if (this.#sdkSession.wantsTokenRecycle && this.#atInputCloseBoundary(owedHold)) {
         // 入力を閉じる（CLI が終わる）前に、走っている文脈占有の観測の完了を待つ（取り消さない）。待つ間に境界が崩れうるので、待ったら判定からやり直す
         if (this.#contextUsagePending > 0) {
           await this.#whenContextUsageIdle();
@@ -4606,7 +4607,7 @@ class RunnerSession {
         }
       }
       // 畳み直しを借りの猶予だけが止めているなら、猶予が過ぎた所で判定し直す: 過ぎたこと自体は出来事にならず、誰も起こさないため
-      if (this.#sdkSession.wantsTokenRecycle) this.#wakeAfterOwedGrace();
+      if (this.#sdkSession.wantsTokenRecycle) this.#wakeAfterOwedGrace(owedHold.owedGraceLeftMs);
       await this.#sdkSession.waitForInput();
     }
   }
@@ -4622,19 +4623,22 @@ class RunnerSession {
    * 背景処理の完了で CLI が起こすはずのターン（借り）を `RunnerOwedWake#blocksInputClose` から読む。
    * `status !== 'running'` も残す: `push()` した入力を CLI がまだ読んでおらず、ターンの頭（`init`）がまだ来ていない間を守るため。
    */
-  #atInputCloseBoundary(): boolean {
+  #atInputCloseBoundary(
+    owedHold = this.#owedWake.inputCloseHold(this.#inputCloseOwedWakeGraceMs),
+  ): boolean {
     return (
       this.#sdkSession.status !== 'running' &&
-      !this.#owedWake.blocksInputClose(this.#inputCloseOwedWakeGraceMs) &&
+      !owedHold.blocks &&
       this.#pending.length === 0 &&
       this.#sdkSession.liveBackgroundTasks.length === 0 &&
       this.#resumeState.sessionId !== undefined
     );
   }
 
-  #wakeAfterOwedGrace(): void {
+  // `left` は境界を判じたのと同じ時刻読み（`RunnerOwedWake#inputCloseHold`）から受け取る。ここで読み直さない:
+  // 猶予の境目で判定の後に 1ms 進むと、控えたのにタイマーを張らず、読み手が眠ったままになるため（#6985）
+  #wakeAfterOwedGrace(left: number): void {
     if (this.#owedGraceWakeTimer !== undefined) return;
-    const left = this.#owedWake.owedGraceLeftMs(this.#inputCloseOwedWakeGraceMs);
     if (left <= 0) return;
     const timer = setTimeout(() => {
       this.#owedGraceWakeTimer = undefined;

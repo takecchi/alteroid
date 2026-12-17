@@ -49,7 +49,17 @@ export class RunnerOwedWake {
    * 生きたまま `result` を出さない CLI では閉じない（#6919。上限の時間で外す案Bは、実例が見えてから決める）。
    */
   blocksInputClose(graceMs: number): boolean {
-    return this.#turnOpen || this.owedGraceLeftMs(graceMs) > 0;
+    return this.inputCloseHold(graceMs).blocks;
+  }
+
+  /**
+   * {@link blocksInputClose} と {@link owedGraceLeftMs} を、時刻を1回だけ読んで返す。入力を閉じるかを判じて、控えるなら
+   * 起こし直すタイマーを張る読み手はこちらを使う: 別々に読むと、猶予の境目でその間に 1ms 進んだ回に「まだ残るので控える」と
+   * 「残り 0 なのでタイマーは要らない」が同時に成り立ち、読み手は別の出来事が来るまで眠ったままになるため（#6985）。
+   */
+  inputCloseHold(graceMs: number): { blocks: boolean; owedGraceLeftMs: number } {
+    const owedGraceLeftMs = this.owedGraceLeftMs(graceMs);
+    return { blocks: this.#turnOpen || owedGraceLeftMs > 0, owedGraceLeftMs };
   }
 
   /**
