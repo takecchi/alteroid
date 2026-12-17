@@ -26,25 +26,46 @@ const DOUBLE_QUOTE_ACTIVE = /[$`\\]/;
  * 規則側（{@link containsShellMetacharacters}）は引用符を許さず従来どおり: 規則は広がる方向の検算の基準だから。
  */
 export function hasUnquotedShellMetacharacters(command: string): boolean {
+  return firstShellHazard(command) !== undefined;
+}
+
+/**
+ * {@link hasUnquotedShellMetacharacters} が真になった理由の種類（最初に当たったもの）。値は日誌と人間への知らせに載るので、文字そのものではなく種類だけを持つ。
+ * - `newline`: 改行・復帰（引用符の中も数える）
+ * - `expansion-in-double-quotes`: 二重引用符の中の `$` `` ` `` `\`
+ * - `unquoted-hash`: 引用符の外の `#`
+ * - `unquoted-metacharacter`: 引用符の外の `;&|$`()<>\`
+ * - `unclosed-quote`: 閉じていない引用符
+ */
+export type ShellHazard =
+  | 'newline'
+  | 'expansion-in-double-quotes'
+  | 'unquoted-hash'
+  | 'unquoted-metacharacter'
+  | 'unclosed-quote';
+
+// 判定の正本はここ1か所（`hasUnquotedShellMetacharacters` はこの結果の有無を見るだけ）: 理由を出す側と照合する側で走査を2本持つと、ずれたときに「外れた理由」が嘘になるため
+export function firstShellHazard(command: string): ShellHazard | undefined {
   let quote: "'" | '"' | null = null;
   for (const ch of command) {
-    if (ch === '\n' || ch === '\r') return true;
+    if (ch === '\n' || ch === '\r') return 'newline';
     if (quote === "'") {
       if (ch === "'") quote = null;
       continue;
     }
     if (quote === '"') {
       if (ch === '"') quote = null;
-      else if (DOUBLE_QUOTE_ACTIVE.test(ch)) return true;
+      else if (DOUBLE_QUOTE_ACTIVE.test(ch)) return 'expansion-in-double-quotes';
       continue;
     }
     if (ch === "'" || ch === '"') {
       quote = ch;
       continue;
     }
-    if (ch === '#' || SHELL_METACHARACTERS.test(ch)) return true;
+    if (ch === '#') return 'unquoted-hash';
+    if (SHELL_METACHARACTERS.test(ch)) return 'unquoted-metacharacter';
   }
-  return quote !== null;
+  return quote === null ? undefined : 'unclosed-quote';
 }
 
 export type PermissionRuleKind = 'exact' | 'prefix';
@@ -92,6 +113,109 @@ export function matchPermissionRule(rule: string, command: string): boolean {
   if (parsed.kind === 'exact') return command === parsed.command;
   // startsWith だけにしない: `gh release editfoo` が `gh release edit` に一致してしまう。
   return command === parsed.command || command.startsWith(`${parsed.command} `);
+}
+
+/**
+ * 規則に一致しなかったコマンドが、どの理由で外れたか（その理由が無ければ一致していた、と言える「近い外れ」だけ）。
+ * - `shell`: 字面は規則の形に当たるが、シェルの区切り・展開文字で外れた
+ * - `leading-words`: 規則の語の並びが、先頭ではなく途中から始まる（`timeout 60 gh pr merge …`・`GH_TOKEN=… gh …`・`cd x && gh …` の形）
+ * - `options-between-words`: 先頭の語は合うが、規則の語の間に `-` で始まる語が挟まる（`gh -R o/r pr merge …` の形）
+ */
+export type PermissionRuleMissCause =
+  | { kind: 'shell'; hazard: ShellHazard }
+  | { kind: 'leading-words' }
+  | { kind: 'options-between-words' };
+
+function wordsOf(value: string): string[] {
+  return value
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word.length > 0);
+}
+
+function sameWords(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((word, index) => word === b[index]);
+}
+
+// 規則の語が途中から並ぶか。完全一致の規則は後ろに語が残らないことまで求める
+function startsLater(
+  tokens: readonly string[],
+  ruleWords: readonly string[],
+  exact: boolean,
+): boolean {
+  for (let start = 1; start + ruleWords.length <= tokens.length; start += 1) {
+    if (!sameWords(tokens.slice(start, start + ruleWords.length), ruleWords)) continue;
+    if (!exact || start + ruleWords.length === tokens.length) return true;
+  }
+  return false;
+}
+
+// 先頭の語が合い、残りの規則の語が順に現れ、飛ばした語に `-` で始まるものが在るか
+function optionsInterleaved(
+  tokens: readonly string[],
+  ruleWords: readonly string[],
+  exact: boolean,
+): boolean {
+  if (ruleWords.length < 2 || tokens[0] !== ruleWords[0]) return false;
+  let next = 1;
+  let skippedOption = false;
+  let index = 1;
+  for (; index < tokens.length && next < ruleWords.length; index += 1) {
+    const token = tokens[index] as string;
+    if (token === ruleWords[next]) {
+      next += 1;
+      continue;
+    }
+    if (token.startsWith('-')) skippedOption = true;
+  }
+  if (next < ruleWords.length || !skippedOption) return false;
+  return !exact || index === tokens.length;
+}
+
+/**
+ * `matchPermissionRule` が偽のとき、外れた理由が「近い外れ」の形なら返す。一致している・遠い（理由を言えない）なら `undefined`。
+ * 照合そのものは変えない（ここは読むだけの説明で、何も通さない）。語の切り分けは空白だけで、引用符の中の空白は見ない粗い判定である。
+ */
+export function explainPermissionRuleMiss(
+  rule: string,
+  command: string,
+): PermissionRuleMissCause | undefined {
+  if (matchPermissionRule(rule, command)) return undefined;
+  const parsed = parsePermissionRule(rule);
+  if (!parsed.ok) return undefined;
+  const exact = parsed.kind === 'exact';
+  const literal = exact
+    ? command === parsed.command
+    : command === parsed.command || command.startsWith(`${parsed.command} `);
+  const hazard = firstShellHazard(command);
+  if (literal) return hazard === undefined ? undefined : { kind: 'shell', hazard };
+  const tokens = wordsOf(command);
+  const ruleWords = wordsOf(parsed.command);
+  if (startsLater(tokens, ruleWords, exact)) return { kind: 'leading-words' };
+  if (optionsInterleaved(tokens, ruleWords, exact)) return { kind: 'options-between-words' };
+  return undefined;
+}
+
+const SHELL_HAZARD_TEXT: Readonly<Record<ShellHazard, string>> = {
+  newline: '改行が在る（引用符の中の改行も外す。本文は --body-file で渡す）',
+  'expansion-in-double-quotes':
+    '二重引用符の中に $・バッククォート・\\ が在る（単一引用符なら外れない）',
+  'unquoted-hash': '引用符の外に # が在る（引用符で囲めば外れない）',
+  'unquoted-metacharacter':
+    '引用符の外に ; & | $ ( ) < > などが在る（コマンドを繋がず1つだけ打つ）',
+  'unclosed-quote': '閉じていない引用符が在る',
+};
+
+/** 外れた理由の説明文（日誌と人間への知らせで同じ文を使う）。コマンドの本文は載せない。 */
+export function describePermissionRuleMissCause(cause: PermissionRuleMissCause): string {
+  switch (cause.kind) {
+    case 'shell':
+      return SHELL_HAZARD_TEXT[cause.hazard];
+    case 'leading-words':
+      return '規則の語が先頭に無い（timeout・env・変数の代入・cd などの前置きを外し、規則の語から打つ）';
+    case 'options-between-words':
+      return '規則の語の間にオプションが挟まっている（-R などは規則の語の後ろへ置く）';
+  }
 }
 
 /**

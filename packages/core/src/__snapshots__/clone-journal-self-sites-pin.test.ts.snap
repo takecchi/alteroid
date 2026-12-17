@@ -17,8 +17,9 @@ exports[`clone.ts の、日誌へ with: self の1行を書く箇所の role と 
 [
   "<top> 'inbound' \`\${EXCHANGE_KIND_THINNING_PREFIX}二重書き込み防止のために覚えている拒否の記憶が上限\` + \`（\${DENIED_TOOL_USE_MEMORY_LIMIT}件）に達したので、古い \${ids.length} 件を忘れた: \` + \`\${ids.join(', ')}。この tool_use_id の拒否が生の合図と result の両方から\` + '再び届くと、同じ拒否がもう一度日誌に載る。'",
   "<top> 'inbound' \`\${EXCHANGE_KIND_THINNING_PREFIX}許可 DB の規則に一致して allow を返した記憶が上限\` + \`（\${ALLOWED_BY_GRANT_MEMORY_LIMIT}件）に達したので、古い \${ids.length} 件を忘れた: \` + \`\${ids.join(', ')}。この tool_use_id への拒否が後から届いても、もう「hook の allow を\` + '追い越した」とは検出できない。'",
+  "<top> 'inbound' \`\${EXCHANGE_KIND_THINNING_PREFIX}許可 DB の規則に一致しなかった照合の控えが上限\` + \`（\${ALLOWED_BY_GRANT_MEMORY_LIMIT}件）に達したので、古い \${ids.length} 件を忘れた: \` + \`\${ids.join(', ')}。この tool_use_id への拒否が後から届いても、許可の照合の結果は添えられない。\`",
   "noteDenial 'inbound' \`\${EXCHANGE_KIND_DECISION_PREFIX}先に書いた \${tool} の拒否について、ターン終わりの記録（合図の出所: result）に\` + \`入力が載っていた。値には鍵が入りうるので本文は残さず、形だけ残す: \${later}\`",
-  "noteDenial 'inbound' \`\${EXCHANGE_KIND_DECISION_PREFIX}\${tool} の実行が、確認へ上がらずに止められた\${why}。\` + \`止められたのは \${actorLabel} の手（合図の出所: \${via}）。\` + \`入力の形: \${denialInputShape(denial.input) ?? denialInputAbsence(via)}。\` + \`許可モードは \${this.#permissionMode} で、この層に確認を回す相手は居ない。\`",
+  "noteDenial 'inbound' \`\${EXCHANGE_KIND_DECISION_PREFIX}\${tool} の実行が、確認へ上がらずに止められた\${why}。\` + \`止められたのは \${actorLabel} の手（合図の出所: \${via}）。\` + \`入力の形: \${denialInputShape(denial.input) ?? denialInputAbsence(via)}。\` + (grantMissText ?? '') + \`許可モードは \${this.#permissionMode} で、この層に確認を回す相手は居ない。\`",
   "#noteGrantFunneled 'inbound' \`\${EXCHANGE_KIND_DECISION_PREFIX}許可 DB の規則 \${funneled.rule}（grant \${funneled.grantId}）で \` + \`PreToolUse が allow を返したのに、同じ呼び出し（合図の出所: \${via}）が拒否された\${why}。\` + guidance",
   "onSubagentStop 'inbound' \`\${EXCHANGE_KIND_DECISION_PREFIX}許可 DB の規則 \${funneled.rule}（grant \${funneled.grantId}）で \` + \`PreToolUse が allow を返した作業者（agentId: \${agentId}）の呼び出し\` + \`（tool_use_id: \${toolUseId}）が、実行の決着も拒否の記録も無いまま、\` + \`その作業者の SubagentStop を迎えた。決着しなかった。\${guidance}\`",
 ]

@@ -221,9 +221,15 @@ import type {
   JournalEntry,
   JournalEntryInput,
   PendingApproval,
+  PermissionGrant,
   ScheduledRequest,
 } from './schema.js';
-import { matchPermissionRule } from './permission-rule.js';
+import {
+  describePermissionRuleMissCause,
+  explainPermissionRuleMiss,
+  matchPermissionRule,
+} from './permission-rule.js';
+import { commandHeadWord } from './denial-shape.js';
 import { resolveBuildRevision, resolveBuildTime } from './revision.js';
 import type { CloneRuntimeFacts, SelfFacts } from './self.js';
 import { UnreadableApprovalError } from './store.js';
@@ -4762,6 +4768,7 @@ class Clone implements CloneHost {
    * - `Bash` 以外は素通りにする: 何でも通しうる門にしない。このフックは本セッションにしか配線しない（蒸留・マネージャー・作業者はこの許可を見ない）。
    * - 許可はキャッシュせず呼び出しのたびに引き直す: 「取り消しは次の呼び出しから効く」が崩れるため。
    * - `lastUsedAt` が書けなくても allow を止めない: 観測用の副作用で、一致した事実を覆さない。
+   * - 一致しなかった呼び出しは `#rememberGrantMiss` で照合の結果（近い規則と外れた理由）を控え、拒否が来たらその行へ添える（#5431）。
    * - `allow` を返した呼び出しは `#denials.rememberAllowedByGrant` で控える: SDK が allow を分類器へ回して拒否することがあり、その拒否を `CloneDenialJournal#noteDenial` で見分けるため。`agentId` が読めれば同じ控えへ足す（`CloneDenialJournal#onSubagentStop` は欄が無い控えを拾わない）。
    */
   async #onPreToolUse(record: AgentPreToolRecord): Promise<AgentPreToolDecision> {
@@ -4799,7 +4806,39 @@ class Clone implements CloneHost {
         reason: `人間が承認した許可に一致した（${grant.rule}）`,
       };
     }
+    this.#rememberGrantMiss(record.toolUseId, command, grants);
     return { kind: 'continue' };
+  }
+
+  /**
+   * 許可に一致しなかった Bash の呼び出しの照合の結果を、拒否が来たときに添えるために控える（#5431）。
+   * 拒否の合図（live）には入力が付かないので、外れた理由はここ（コマンドが見える唯一の時点）で決めるしかない。
+   * - 生きている許可が無ければ控えない: 添える話が無く、許可を持たない器の拒否の行を変えないため
+   * - 控えるのは規則・外れた理由の種類・先頭の語・文字数だけで、コマンド本文は持たない
+   */
+  #rememberGrantMiss(
+    toolUseId: string | undefined,
+    command: string,
+    grants: readonly PermissionGrant[],
+  ): void {
+    if (typeof toolUseId !== 'string') return;
+    const live = grants.filter((grant) => grant.revokedAt === undefined);
+    if (live.length === 0) return;
+    const headWord = commandHeadWord(command);
+    const shape = { ...(headWord === undefined ? {} : { headWord }), chars: command.length };
+    for (const grant of live) {
+      const cause = explainPermissionRuleMiss(grant.rule, command);
+      if (cause === undefined) continue;
+      this.#denials.rememberGrantMiss(toolUseId, {
+        kind: 'near',
+        grantId: grant.id,
+        rule: grant.rule,
+        cause: describePermissionRuleMissCause(cause),
+        ...shape,
+      });
+      return;
+    }
+    this.#denials.rememberGrantMiss(toolUseId, { kind: 'none', grants: live.length, ...shape });
   }
 
   /**

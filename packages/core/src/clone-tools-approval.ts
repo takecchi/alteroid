@@ -150,6 +150,8 @@ export function describePermissionEvidence(
     found.message === undefined
       ? undefined
       : `拒否文 ${excerptLine(found.message, PERMISSION_EVIDENCE_EXCERPT)}`,
+    // 器の原文ではなく alteroid の照合の結果なので、原文の欄とは別に最後へ置く（#5431）
+    found.grantMiss === undefined ? undefined : `（ここからは器の原文ではない） ${found.grantMiss}`,
   ].filter((part): part is string => part !== undefined);
   return `直前の拒否（器が返した原文。クローンの要約ではない。長い欄は ${PERMISSION_EVIDENCE_EXCERPT} 字で切る）: ${parts.join(' / ')}`;
 }

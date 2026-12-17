@@ -10,6 +10,8 @@ export interface RecentDenial {
   readonly reasonType?: string;
   readonly reason?: string;
   readonly message?: string;
+  /** PreToolUse で見た、人間が承認した許可との照合の結果（コマンド本文は含まない文。#5431） */
+  readonly grantMiss?: string;
 }
 
 // 空文字を置かない: 「空のコマンド」と「入力が届かない経路」が同じ字面になるため
@@ -104,8 +106,11 @@ export class RecentDenialLog {
     at: string,
     tool: string,
     denial: { input?: unknown; reasonType?: string; reason?: string; message?: string },
+    // live の合図は入力を持たないので、PreToolUse で控えた先頭の語と照合の結果をここで足す
+    seenBeforeDenial: { headWord?: string; grantMiss?: string } = {},
   ): void {
-    const headWord = denialCommandHeadWord(denial.input);
+    const headWord = denialCommandHeadWord(denial.input) ?? seenBeforeDenial.headWord;
+    const grantMiss = seenBeforeDenial.grantMiss;
     this.#entries.push({
       toolUseId,
       denial: {
@@ -115,6 +120,7 @@ export class RecentDenialLog {
         ...(denial.reasonType === undefined ? {} : { reasonType: denial.reasonType }),
         ...(denial.reason === undefined ? {} : { reason: denial.reason }),
         ...(denial.message === undefined ? {} : { message: denial.message }),
+        ...(grantMiss === undefined ? {} : { grantMiss }),
       },
     });
     if (this.#entries.length > this.#limit) {
