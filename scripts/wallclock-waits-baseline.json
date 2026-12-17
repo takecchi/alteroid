@@ -49,6 +49,7 @@
   "packages/core/src/manager.test.ts": 16,
   "packages/core/src/persona-contract.ts": 1,
   "packages/core/src/profile-service.test.ts": 2,
+  "packages/core/src/real-cli-timeout-background-wake.test.ts": 1,
   "packages/core/src/restore-double-delivery.test.ts": 1,
   "packages/core/src/runner-registry.test.ts": 1,
   "packages/core/src/runner-rescue-ref.test.ts": 1,
