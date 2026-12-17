@@ -27,7 +27,11 @@ export const SINGLE_CHUNK_MAX_BYTES = 262_144;
 // 2026-12-17、退避・委譲の生ログの保持（#1311 の2本目）で +1,888 B（1,350,039 B）になり 407 B 超えた。増えたのは
 // journal-summary のチャンクだけで、日誌の1行表示（summarizeJournalRetention）に足した「何件消したか・除外の理由ごとの件数」
 // の文と理由の呼び名の表（依頼者が日誌から読めることを求めた分）。+2 KiB（1_349_632 → 1_351_680）。実測 1,350,039 B、残り 1,641 B。
-export const TOTAL_MAX_BYTES = 1_351_680;
+// 2026-12-17、フォーク（The-Phage-Inc/alteroid）の会話のアーカイブ（フォークの #7。Web UI の Archive / ArchiveRestore のアイコン・
+// ヘッダーのボタン・一覧の切り替えと解除・新しい発言での取り直し）を戻して 1,354,682 B になり 3,002 B 超えた。直前の実測からの増分 +4,643 B は、
+// フォークで #7 を入れたときの増分（約 4.6 KB）と同じ大きさ。機能は削らず +4 KiB（1_351_680 → 1_355_776）。+3 KiB では残り 70 B。
+// 実測 1,354,682 B、残り 1,094 B。
+export const TOTAL_MAX_BYTES = 1_355_776;
 
 export function judgeBundleSize(files) {
   const sorted = [...files].sort((a, b) => b.bytes - a.bytes);
