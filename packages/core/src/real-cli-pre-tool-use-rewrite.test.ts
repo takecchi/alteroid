@@ -222,14 +222,16 @@ describe('本物の本体: PreToolUse の updatedInput（#2088 の前提）', ()
     }, 60_000);
   }
 
-  it('updatedInput で書き換えた timeout が効く（元は十分長いのに、書き換えた短い値で打ち切られる）', async () => {
+  it('updatedInput で書き換えた timeout が効く（元は十分長いのに、書き換えた短い値で背景へ回される）', async () => {
     const probe = await runProbe({
       permissionMode: 'auto',
       toolInput: { command: 'sleep 4; echo slept', timeout: 345678, description: 'probe' },
       rewrite: (input) => ({ ...input, timeout: 1500 }),
     });
-    expect(probe.toolResults).toHaveLength(1);
+    // 件数ではなく異なり数で見る: CLI 2.1.349 から時間切れのコマンドは打ち切られず背景へ回り、その完了の知らせで次の要求が起きると、同じ tool_result が履歴として再び送られるため（来るかは result との競争で、1件か2件かが揺れる）
+    expect(new Set(probe.toolResults).size).toBe(1);
     expect(probe.toolResults[0]).not.toContain('slept');
-    expect(probe.toolResults[0]).toMatch(/timed out/i);
+    // `timed out` を待たない: CLI 2.1.349 から時間切れは打ち切りではなく背景への移動になった（changelog「they move to the background at their timeout」）。秒数の `2s` が、元の 345678ms ではなく書き換えた 1500ms が効いた印である
+    expect(probe.toolResults[0]).toMatch(/did not complete within its 2s timeout/);
   }, 60_000);
 });
