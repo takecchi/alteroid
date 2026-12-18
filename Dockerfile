@@ -28,7 +28,7 @@ ARG CODEX_VERSION=0.166.0
 # プロジェクトの app と runner が一斉にビルドし、Railway のビルダーが Docker Hub の匿名の
 # 取得制限（429 Too Many Requests）に当たってビルドが落ちた（2026-10-10 JST）。
 # ミラーは Docker 公式イメージと同じ digest を持つので、中身は digest のまま変わらない。
-FROM public.ecr.aws/docker/library/node:22-trixie-slim@sha256:8eb619e402eaede1748a3c8173bffab391592812e85136452f781741c7242ddf AS build
+FROM public.ecr.aws/docker/library/node:22-trixie-slim@sha256:8aab0e10f343ab58893adc2250a47ec2bd1d3bf0d255e2d971a3045abbaea4e1 AS build
 
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
@@ -80,7 +80,7 @@ ENV ALTEROID_BUILD_REV=${ALTEROID_BUILD_REV:-$RAILWAY_GIT_COMMIT_SHA}
 RUN pnpm build
 
 
-FROM public.ecr.aws/docker/library/node:22-trixie-slim@sha256:8eb619e402eaede1748a3c8173bffab391592812e85136452f781741c7242ddf AS runtime
+FROM public.ecr.aws/docker/library/node:22-trixie-slim@sha256:8aab0e10f343ab58893adc2250a47ec2bd1d3bf0d255e2d971a3045abbaea4e1 AS runtime
 
 # マネージャーが人間と同じ手つきで作業するための素の道具（runner で使う）。
 #
