@@ -199,7 +199,7 @@ function summarizeBackgroundTasks(tasks: readonly { id: string; taskType: string
 
 // `result` が含まれていなくても落とさずに足す: 本文には出ないまま結果だけが来ることがあり、黙って捨てると終わり方が分からなくなるため
 // `（報告なし）` という文字列に一致させない: `contentless` は構造化された印で、文言の判定ではないため
-// 結論は「最後の発言」で切る: SDK の `result` は最後の assistant の本文で、Codex の `turn_ended.body` も最後の agentMessage なので、両 provider で同じ線になるため
+// 結論は「`result` を覆う最後の発言の並び」で切る: Codex の `turn_ended.body` は最後の agentMessage で、SDK の `result` も CLI 2.1.351 までは最後の text ブロックだったので、どちらも最後の発言1つになる
 // 全文（`fullText`）は捨てずに運ぶ: 途中の発言を見たいときに `manager_report` と画面から引けることがオーナーの条件のため
 export function reportText(
   said: readonly string[],
@@ -207,11 +207,34 @@ export function reportText(
 ): { text: string; fullText?: string; contentless: boolean } {
   const body = said.join('\n\n').trim();
   if (body.length === 0) return { text: result.text, contentless: result.empty };
-  const full = body.includes(result.text.trim()) ? body : `${body}\n\n${result.text}`;
-  const last = (said.at(-1) ?? '').trim();
-  const conclusion = last.includes(result.text.trim()) ? last : `${last}\n\n${result.text}`.trim();
+  const finalReply = finalReplyOf(said, result.text);
+  const full =
+    finalReply !== undefined || body.includes(result.text.trim())
+      ? body
+      : `${body}\n\n${result.text}`;
+  const last = (finalReply ?? said.slice(-1)).join('\n\n').trim();
+  const conclusion =
+    finalReply !== undefined || last.includes(result.text.trim())
+      ? last
+      : `${last}\n\n${result.text}`.trim();
   if (conclusion === full) return { text: full, contentless: false };
   return { text: conclusion, fullText: full, contentless: false };
+}
+
+// 区切りの空白を無視して突き合わせる: CLI 2.1.352 からの `result` は最終応答の text ブロックを区切り無しで連結したもので（`PART-A` と `PART-B` の2ブロックが `"PART-A…PART-B…"`）、
+// 発言は1ブロックずつ trim して積むので、そのまま `includes` すると「result が発言に無い」と読んで結論へ result を重ねて足すため
+function finalReplyOf(said: readonly string[], resultText: string): string[] | undefined {
+  const target = withoutWhitespace(resultText);
+  if (target.length === 0) return undefined;
+  for (let start = said.length - 1; start >= 0; start -= 1) {
+    const tail = said.slice(start);
+    if (withoutWhitespace(tail.join('')).includes(target)) return tail;
+  }
+  return undefined;
+}
+
+function withoutWhitespace(text: string): string {
+  return text.replace(/\s+/g, '');
 }
 
 // 先頭で「応答ではない」と言い切る: 支出上限の英語文言が「マネージャーの報告」として台帳・日誌・受信箱へ入るため

@@ -27,6 +27,25 @@ describe('reportText — 結論（最後の発言）と全文を分ける', () =
     expect(out.fullText).toBe('途中\n\n最後\n\n別の結果');
   });
 
+  // 入力は CLI 2.1.352 の実測の形: 最終応答の2ブロックが assistant メッセージ2通で届き、result は区切り無しの連結になる（2.1.351 までは最後のブロックだけだった）
+  it('result が最終応答の複数ブロックの連結なら、結論はそのブロックの並びで、result を重ねて足さない', () => {
+    const out = reportText(['main を確かめます', 'PART-A first block', 'PART-B second block'], {
+      text: 'PART-A first blockPART-B second block',
+      empty: false,
+    });
+    expect(out.text).toBe('PART-A first block\n\nPART-B second block');
+    expect(out.fullText).toBe('main を確かめます\n\nPART-A first block\n\nPART-B second block');
+  });
+
+  it('最終応答の全部が発言なら、fullText は載らない（連結の result でも）', () => {
+    expect(
+      reportText(['## 結論\nPR を出した', '残りは無い'], {
+        text: '## 結論\nPR を出した残りは無い',
+        empty: false,
+      }),
+    ).toEqual({ text: '## 結論\nPR を出した\n\n残りは無い', contentless: false });
+  });
+
   it('発言が無ければ result がそのまま本文になり、空なら contentless', () => {
     expect(reportText([], { text: '結果だけ', empty: false })).toEqual({
       text: '結果だけ',
