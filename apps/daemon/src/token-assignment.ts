@@ -52,6 +52,11 @@ export const CLONE_ASSIGNMENT_UNIT = 'clone';
 export const CONTAINER_REBALANCE_GAP = 2;
 
 /**
+ * clone の使える鍵がこの本数以下になったら、それを使っているほかのコンテナの新しい作業を、clone の使えない鍵へ切り替える（#6999 の案 A）。
+ */
+export const CLONE_RESERVE_MAX = 1;
+
+/**
  * 配り方 `balanced` の割り当ての帳面（#6633）。デーモンのメモリにだけ持つ（委譲の割り当ては job に id だけ残し、引き取りで `adopt` し直す）。
  *
  * **同じ担当（コンテナ）には、できるかぎり同じ鍵を割り当て続ける**（#6642。キャッシュはアカウントをまたがないため）。
@@ -206,6 +211,11 @@ export function createTokenAssignmentBook(
     const preferredId = containerTokenOf(container, unitId);
     const preferred = tokens.find((token) => token.id === preferredId);
     if (usableWith(preferred, at, isReady) && !(exclude ?? []).includes(preferred.id)) {
+      const reserve = cloneReserveRelief(tokens, unitId, preferred.id, at, isReady, exclude);
+      if (reserve !== undefined) {
+        containerToken.set(container, reserve.id);
+        return reserve;
+      }
       const score = loadScores(unitId).get(preferred.id);
       if (score !== undefined) {
         if (keepsContainerToken(score)) {
@@ -235,6 +245,44 @@ export function createTokenAssignmentBook(
     const picked = pickBalanced(tokens, unitId, at, isReady, exclude);
     if (picked !== undefined) containerToken.set(container, picked.id);
     return picked;
+  };
+
+  /**
+   * clone の使える鍵が残り {@link CLONE_RESERVE_MAX} 本以下で、clone 以外のコンテナの鍵がその鍵なら、
+   * そのコンテナの**新しい作業**を clone の使えない鍵へ切り替える（#6999 の案 A）。
+   * 走っている会話（`assign` の続きの鍵）は移さない。キャッシュを失うのは、このコンテナの新しい会話の1回分だけ。
+   *
+   * 数え方: clone が `assign` で名乗った段 0 の系列（ふつう `[fable]`）で、既存の `readyFor`（= `tokenAvailabilityFor`）が
+   * ready と言い、値の在る鍵の本数。clone がまだ系列を名乗っていない（models 無し・release 後）ときは働かない。
+   * 切り替え先は、この担当の段で使えて clone の使えない鍵から、`pickBalanced` と同じ選び方で選ぶ。混み具合が
+   * `CONTAINER_AFFINITY_MAX_LOAD`（90%）以上の鍵へは切り替えない（`keepsContainerToken`）。
+   */
+  const cloneReserveRelief = (
+    tokens: readonly AgentToken[],
+    unitId: string,
+    currentId: string,
+    at: number,
+    isReady: (token: AgentToken, at: number) => boolean,
+    exclude?: readonly string[],
+  ): (AgentToken & { value: string }) | undefined => {
+    if (unitId === CLONE_ASSIGNMENT_UNIT) return undefined;
+    const cloneFamilies = tiersOf.get(CLONE_ASSIGNMENT_UNIT)?.[0];
+    if (cloneFamilies === undefined) return undefined;
+    const cloneReady = readyFor(cloneFamilies);
+    const cloneUsable = tokens.filter((token) => usableWith(token, at, cloneReady));
+    if (
+      cloneUsable.length > CLONE_RESERVE_MAX ||
+      !cloneUsable.some((token) => token.id === currentId)
+    ) {
+      return undefined;
+    }
+    const picked = pickBalanced(tokens, unitId, at, isReady, [
+      ...(exclude ?? []),
+      ...cloneUsable.map((token) => token.id),
+    ]);
+    return picked !== undefined && keepsContainerToken(loadScores(unitId).get(picked.id))
+      ? picked
+      : undefined;
   };
 
   const containersOn = (tokenId: string, exceptContainer: string): number => {
