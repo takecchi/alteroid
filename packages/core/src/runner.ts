@@ -2908,6 +2908,10 @@ class RunnerSession {
   readonly #allowedButDenied = createRecentMap<{ readonly expiresAt: number }>({
     limit: ONE_SHOT_ALLOWED_TOOL_USE_MEMORY_LIMIT,
   });
+  // 分類器が使えなかった回に、確認を上げず1回撃ち直させた呼び出しの鍵（生の入力は持たない）。1回だけの許可とは別の控え（許可は出していない）（#7002）
+  readonly #classifierUnavailableRetried = createRecentMap<{ readonly expiresAt: number }>({
+    limit: ONE_SHOT_ALLOWED_TOOL_USE_MEMORY_LIMIT,
+  });
   // クローンの allow で足した一時規則（#4905）。タイマーを置かない（`#noteUnusedExpiredOneShotAllows` と同じ遅延評価）: 期限切れは次の出来事とセッションの終わりで掃くため
   readonly #sessionAllowRules = new SessionAllowRuleBook();
   // 置き直しを1本ずつ流す: `applyFlagSettings` は一覧を丸ごと置き換えるので、追い越すと古い一覧が後から勝つため
@@ -3010,6 +3014,9 @@ class RunnerSession {
       vaultValues: () => this.#vaultValues(),
       oneShotAllowedToolUses: this.#oneShotAllowedToolUses,
       allowedButDenied: this.#allowedButDenied,
+      classifierUnavailableRetried: this.#classifierUnavailableRetried,
+      noteDecision: (text, grounds) =>
+        this.#emit({ type: 'note', managerId: this.#id, text, decision: { grounds } }),
     });
     this.#failureClassifier = new RunnerFailureClassifier({
       emit: (event) => this.#emit(event),
@@ -5630,6 +5637,7 @@ class RunnerSession {
     const judged = this.#denialJudge.judge(record);
     if (judged.kind === 'decided') return judged.decision;
     const { actor, toolName, streakActor, inputHead, permitKey, id } = judged;
+    const unavailableAgain = judged.classifierUnavailableAgain === true;
 
     const already = this.#pending.find((request) => request.id === id);
     if (already) {
@@ -5657,6 +5665,7 @@ class RunnerSession {
       ruleable,
       record.reason,
       inputHead,
+      unavailableAgain,
     );
     const askedAt = new Date().toISOString();
 

@@ -1043,6 +1043,13 @@ export const runnerEventSchema = z.discriminatedUnion('type', [
      */
     notifyClone: z.literal(true).optional(),
     /**
+     * 判断として日誌に残す note にだけ載せる（#7002。分類器が使えなかった回に確認を上げず1回撃ち直させた、など）。`text` が判断の本文、`grounds` が根拠。
+     * デーモンは exchange ではなく `decision` の行で日誌へ書き、クローンの受信箱へは出さない。
+     * `escalate` と同じく、判定は必ずこの欄で行い `note.text` の文言では行わない。
+     * `.optional()`: 旧デーモンは未知の欄を落として `[記録]` の exchange として日誌に残すだけで壊れず、旧 runner は欄を送らない。
+     */
+    decision: z.object({ grounds: z.string() }).optional(),
+    /**
      * 作業者だけが利用上限で落ちた note にだけ載せる（#5021）。デーモンが原文の `resets …` を鍵のプールの枠と突き合わせるための材料で、
      * `text` の文言から原文を切り出さない。`raw` は伏せ字を通した後の原文（300字まで）。
      * `preRotationKey` は、落ちた時点でそのセッションが鍵の差し替えを受け取って境界を待っていた（回転前の鍵で走っている）こと。

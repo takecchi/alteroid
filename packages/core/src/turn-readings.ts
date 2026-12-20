@@ -341,12 +341,12 @@ export const TURN_READING_ENTRIES: readonly { name: ReadingName; where: string; 
   },
   {
     name: READING.denialAfterAnswer,
-    where: '分類器の拒否の確認（一時規則を足せない呼び出し）',
+    where: '分類器の拒否・判定できなかった回の確認（一時規則を足せない呼び出し）',
     text: DENIAL_ASK_AFTER_ANSWER_PARAGRAPH,
   },
   {
     name: READING.denialAfterAnswerBashRule,
-    where: '分類器の拒否の確認（一時規則を足せる Bash の呼び出し）',
+    where: '分類器の拒否・判定できなかった回の確認（一時規則を足せる Bash の呼び出し）',
     text: DENIAL_ASK_AFTER_ANSWER_PARAGRAPH_BASH_RULE,
   },
   {

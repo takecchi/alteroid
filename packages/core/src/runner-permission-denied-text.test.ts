@@ -4,6 +4,8 @@ import {
   DENIAL_ASK_AFTER_ANSWER_PARAGRAPH_BASH_RULE,
 } from './classifier-denial-streak.js';
 import {
+  CLASSIFIER_UNAVAILABLE_RETRY_PHRASE,
+  buildClassifierUnavailableRetryNote,
   buildDenialAllowedButDeniedNote,
   buildDenialAllowedByCloneNote,
   buildDenialAskSummary,
@@ -178,5 +180,50 @@ describe('buildDenialAskSummary', () => {
       理由: (無し)
       入力の先頭（伏せ字・最大160字。issue #1105 P0）: (取れなかった)"
     `);
+  });
+  it('判定できなかった回の 2 回目は 1 段落目だけが変わり、他の段落は今と同じ（#7002）', () => {
+    const usual = buildDenialAskSummary(
+      '連続の段落',
+      '担当',
+      'Bash',
+      true,
+      'Classifier unavailable',
+      'git push',
+    );
+    const again = buildDenialAskSummary(
+      '連続の段落',
+      '担当',
+      'Bash',
+      true,
+      'Classifier unavailable',
+      'git push',
+      true,
+    );
+    const usualParagraphs = usual.split('\n\n');
+    const againParagraphs = again.split('\n\n');
+    expect(againParagraphs[0]).toBe(usualParagraphs[0]);
+    expect(againParagraphs[1]).toBe(
+      '分類器が 担当 の Bash 呼び出しを判定できなかった（分類器が応答しなかった。危ないという判定ではない）。1回自動で撃ち直したが、また判定できなかった。この1回だけ許可しますか。',
+    );
+    expect(againParagraphs.slice(2)).toEqual(usualParagraphs.slice(2));
+    expect(again).toContain(DENIAL_ASK_AFTER_ANSWER_PARAGRAPH_BASH_RULE);
+    expect(again).toContain('理由: Classifier unavailable');
+  });
+});
+
+describe('buildClassifierUnavailableRetryNote', () => {
+  it('固定の語句・理由・入力の先頭を含む', () => {
+    const text = buildClassifierUnavailableRetryNote('manager:m1', 'Bash', 'git push');
+    expect(text).toBe(
+      `分類器が manager:m1 の Bash 呼び出しを${CLASSIFIER_UNAVAILABLE_RETRY_PHRASE}（retry。理由: Classifier unavailable）。入力の先頭（伏せ字・最大160字）: git push`,
+    );
+    expect(CLASSIFIER_UNAVAILABLE_RETRY_PHRASE).toBe(
+      '判定できなかったので、確認を上げずに1回撃ち直させた',
+    );
+  });
+  it('入力の先頭が取れなかった回', () => {
+    expect(buildClassifierUnavailableRetryNote('a', 'Write', undefined)).toContain(
+      '入力の先頭（伏せ字・最大160字）: (取れなかった)',
+    );
   });
 });

@@ -73,7 +73,14 @@ export class ManagerNoteReceiver {
     // 受信箱へは出さず日誌にだけ残す（マネージャーの発言ではない）。`escalate` の有無で変えない（下で足すだけ）。
     // `event.stall` の欄で判定し、本文の文字列で嗅がない。旧 runner の note は `stall` を知らず `exchange` に落ちる。
     // `[応答]` ではなく `[記録]` で残す: 担当の返事ではなく runner の記録なので、`journal_read` / `exchanges` で返事に見せないため。
-    if (event.stall === undefined) {
+    // `event.decision` があれば exchange ではなく `decision` の行で残す（#7002）。数える側が種別で引けるように。受信箱へは出さない
+    if (event.decision !== undefined) {
+      await this.#journal({
+        type: 'decision',
+        decision: `[${event.managerId}] ${noteText}`,
+        grounds: event.decision.grounds,
+      });
+    } else if (event.stall === undefined) {
       await this.#journalExchange(
         'inbound',
         `${EXCHANGE_KIND_RECORD_PREFIX}[${event.managerId}] ${noteText}`,
