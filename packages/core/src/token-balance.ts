@@ -50,6 +50,23 @@ export function keepsContainerToken(loadScore: number | undefined): boolean {
   return loadScore === undefined || loadScore < CONTAINER_AFFINITY_MAX_LOAD;
 }
 
+/**
+ * 借りる側の系列で使えると分かっている候補のうち、先に選ぶ鍵か（#6973 の続き）。
+ * 借りる側が使わない系列だけが止まっている鍵（鍵まるごとで見ると ready でない）で、混みすぎていない（{@link keepsContainerToken}）もの。
+ *
+ * どの系列でも使える鍵は、その系列を借りる側（例: fable の clone）のために残したい。Fable の上限だけに当たった鍵を
+ * opus の manager が先に使えば、全部使える鍵が 5 時間枠・週の枠に当たって clone の使える鍵が無くなる事態を遅らせられる。
+ * 判定は既存の `tokenAvailabilityAt` だけで足りる: 候補は呼び手が借りる側の系列（`tokenAvailabilityFor`）で絞ってあるので、
+ * その中で鍵まるごとで ready でないのは「他の系列だけが冷えている」鍵に限られる。
+ */
+export function sparesOtherFamilies(
+  token: AgentToken,
+  at: number,
+  loadScore: number | undefined,
+): boolean {
+  return tokenAvailabilityAt(token, at) !== 'ready' && keepsContainerToken(loadScore);
+}
+
 export interface BalancedTokenPickInput {
   tokens: readonly AgentToken[];
   at: number;
@@ -66,6 +83,8 @@ export interface BalancedTokenPickInput {
  * 配り方 `balanced` で、新しい作業単位に割り当てる鍵を選ぶ（#6633）。
  *
  * 厳密な均等は狙わない（オーナーの依頼は「なんとなくならせれば良い」）。順は:
+ * 0. 借りる側が使わない系列だけ止まっていて、混みすぎていない鍵（{@link sparesOtherFamilies}）。`isReady` を渡したときだけ当たりうる
+ *    （既定の判定では、系列の冷却が生きている鍵はそもそも候補に入らない）
  * 1. 混み具合が低い。**測っていない鍵は、プール全体で測れた鍵の平均として扱う** —— 最も空いている扱いにすると、
  *    probe が取れない鍵へ全部が流れ、最も混んでいる扱いにすると、足したばかりの鍵が測れるまで使われないため
  * 2. 割り当て中のセッションが少ない（どれも測れていない構成では、これが実質の振り分けになる）
@@ -95,9 +114,16 @@ export function selectBalancedToken(input: BalancedTokenPickInput): TokenSelecti
     measured.length === 0 ? 0 : measured.reduce((sum, score) => sum + score, 0) / measured.length;
   const scoreOf = (token: AgentToken) => input.loadScores.get(token.id) ?? fallbackScore;
   const countOf = (token: AgentToken) => input.assignedCounts.get(token.id) ?? 0;
+  // 混みすぎの判定は測れた値だけで見る（測っていない鍵を平均で読むのは順位づけのためで、閾値には使わない。keepsContainerToken と同じ）
+  const spareOf = (token: AgentToken) =>
+    sparesOtherFamilies(token, input.at, input.loadScores.get(token.id)) ? 0 : 1;
 
   const [best] = [...ready].sort(
-    (a, b) => scoreOf(a) - scoreOf(b) || countOf(a) - countOf(b) || a.order - b.order,
+    (a, b) =>
+      spareOf(a) - spareOf(b) ||
+      scoreOf(a) - scoreOf(b) ||
+      countOf(a) - countOf(b) ||
+      a.order - b.order,
   );
   // `ready` が空でないので必ず在る
   return { kind: 'candidate', token: best as AgentToken };

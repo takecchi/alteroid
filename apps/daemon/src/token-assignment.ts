@@ -2,6 +2,7 @@ import {
   fingerprintOf,
   keepsContainerToken,
   selectBalancedToken,
+  sparesOtherFamilies,
   tokenAvailabilityAt,
   tokenAvailabilityFor,
   tokenLoadScoreOf,
@@ -214,7 +215,15 @@ export function createTokenAssignmentBook(
       } else {
         // 測れない鍵では使用率の閾値が成り立たない（profile スコープの無い鍵ではふつう）ので、寄っているコンテナの数で偏りを見る（#6649）。
         // これが無いと、一度の停止で全コンテナが残った鍵へ寄り、止まった鍵が戻っても failover と同じ偏りのまま戻らない
-        const relief = lessCrowdedToken(tokens, container, preferred.id, at, isReady, exclude);
+        const relief = lessCrowdedToken(
+          tokens,
+          unitId,
+          container,
+          preferred.id,
+          at,
+          isReady,
+          exclude,
+        );
         if (relief === undefined) {
           containerToken.set(container, preferred.id);
           return preferred;
@@ -239,9 +248,11 @@ export function createTokenAssignmentBook(
   /**
    * コンテナの鍵より空いている通る鍵（#6649）。寄っているコンテナの数の差が {@link CONTAINER_REBALANCE_GAP} 以上のときだけ返す。
    * 差 1 で移さない: 移した先が今度は 1 多くなり、行ったり来たりしてキャッシュを毎回失うため。
+   * 移すと決まった候補の中では、借りる側が使わない系列だけ止まっている鍵（`sparesOtherFamilies`）を先にする。移すかどうかの判定は変えない。
    */
   const lessCrowdedToken = (
     tokens: readonly AgentToken[],
+    unitId: string,
     container: string,
     currentId: string,
     at: number,
@@ -249,23 +260,24 @@ export function createTokenAssignmentBook(
     exclude?: readonly string[],
   ): (AgentToken & { value: string }) | undefined => {
     const here = containersOn(currentId, container) + 1;
-    let best: (AgentToken & { value: string }) | undefined;
-    let bestCount = Number.POSITIVE_INFINITY;
-    for (const token of [...tokens].sort((a, b) => a.order - b.order)) {
+    const scores = loadScores(unitId);
+    const candidates = tokens.flatMap((token) => {
       if (
         token.id === currentId ||
         (exclude ?? []).includes(token.id) ||
         !usableWith(token, at, isReady)
       ) {
-        continue;
+        return [];
       }
       const count = containersOn(token.id, container);
-      if (count < bestCount) {
-        best = token;
-        bestCount = count;
-      }
-    }
-    return best !== undefined && here - bestCount >= CONTAINER_REBALANCE_GAP ? best : undefined;
+      if (here - count < CONTAINER_REBALANCE_GAP) return [];
+      const spare = sparesOtherFamilies(token, at, scores.get(token.id)) ? 0 : 1;
+      return [{ token, count, spare }];
+    });
+    const [best] = candidates.sort(
+      (a, b) => a.spare - b.spare || a.count - b.count || a.token.order - b.token.order,
+    );
+    return best?.token;
   };
 
   const pickBalanced = (
