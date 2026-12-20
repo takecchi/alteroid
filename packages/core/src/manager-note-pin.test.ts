@@ -487,6 +487,30 @@ describe('note の知らせ（#emitNoteNotices）', () => {
     expect(falsy.notices).toEqual([]);
     expect(falsy.lines).toHaveLength(2);
   });
+
+  it('decision 欄付き（#7002）: exchange ではなく decision の行で日誌へ書き、受信箱へは何も積まない。欄が無い note は今のまま exchange', async () => {
+    const s = await open();
+    const decided = await s.note({
+      text: '分類器が判定できなかったので、確認を上げずに1回撃ち直させた',
+      decision: { grounds: '判定が無かった' },
+    });
+    // 観測の `lines` は exchange・subagent_stall だけを引く。decision は別に引く
+    expect(decided.lines).toEqual([]);
+    const decisions = await s.stores.journal.list({ types: ['decision'] });
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]).toMatchObject({
+      type: 'decision',
+      decision: '[mgr-note-pin] 分類器が判定できなかったので、確認を上げずに1回撃ち直させた',
+      grounds: '判定が無かった',
+    });
+    expect(decided.notices).toEqual([]);
+    const plain = await s.note({ text: '欄なし' });
+    expect(plain.lines.at(-1)).toMatchObject({
+      type: 'exchange',
+      text: '[記録] [mgr-note-pin] 欄なし',
+    });
+    expect(await s.stores.journal.list({ types: ['decision'] })).toHaveLength(1);
+  });
 });
 
 describe('作業者の落ち（workerLimit）', () => {

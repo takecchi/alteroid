@@ -45,6 +45,8 @@ interface Harness {
   settled: Array<{ toolUseId: string | undefined; outcome: unknown }>;
   oneShotAllowedToolUses: ReturnType<typeof createRecentMap<Funneled>>;
   allowedButDenied: ReturnType<typeof createRecentMap<{ readonly expiresAt: number }>>;
+  classifierUnavailableRetried: ReturnType<typeof createRecentMap<{ readonly expiresAt: number }>>;
+  decisions: Array<{ text: string; grounds: string }>;
 }
 
 function harness(
@@ -63,6 +65,10 @@ function harness(
   const settled: Harness['settled'] = [];
   const oneShotAllowedToolUses = createRecentMap<Funneled>({ limit: 50 });
   const allowedButDenied = createRecentMap<{ readonly expiresAt: number }>({ limit: 50 });
+  const classifierUnavailableRetried = createRecentMap<{ readonly expiresAt: number }>({
+    limit: 50,
+  });
+  const decisions: Array<{ text: string; grounds: string }> = [];
   const originalEntries = oneShotAllowedToolUses.entries.bind(oneShotAllowedToolUses);
   oneShotAllowedToolUses.entries = () => {
     calls.push('oneShotAllowedToolUses.entries');
@@ -115,6 +121,11 @@ function harness(
       }),
     oneShotAllowedToolUses,
     allowedButDenied,
+    classifierUnavailableRetried,
+    noteDecision: (text, grounds) => {
+      calls.push('noteDecision');
+      decisions.push({ text, grounds });
+    },
   });
   cryptoSpy.onUuid = () => {
     calls.push('randomUUID');
@@ -123,7 +134,16 @@ function harness(
     calls.push('Date.now');
     return NOW;
   });
-  return { judge, calls, notes, settled, oneShotAllowedToolUses, allowedButDenied };
+  return {
+    judge,
+    calls,
+    notes,
+    settled,
+    oneShotAllowedToolUses,
+    allowedButDenied,
+    classifierUnavailableRetried,
+    decisions,
+  };
 }
 
 function record(fields: Partial<AgentPermissionDeniedRecord> = {}): AgentPermissionDeniedRecord {
@@ -352,6 +372,128 @@ describe('口が同期で投げたときの伝わり方', () => {
     });
     expect(() => h.judge.judge(record({ toolName: undefined }))).toThrow('口が落ちた（テスト用）');
   });
+});
+
+describe('分類器が使えなかった回（#7002）', () => {
+  const key = permitKeyOf('Bash', { command: 'ls' });
+  const unavailable = (fields: Partial<AgentPermissionDeniedRecord> = {}) =>
+    record({ reason: 'Classifier unavailable', ...fields });
+
+  it.each(['Classifier unavailable', '  Classifier unavailable\n', '\tClassifier unavailable '])(
+    '1 回目（reason=%j）は確認を上げず retry。許可・一時規則の控えは置かず、数えも進めず、decision を出す',
+    (reason) => {
+      const h = harness();
+      const result = h.judge.judge(unavailable({ reason, toolInput: { command: 'ls' } }));
+      expect(result).toEqual({ kind: 'decided', decision: { kind: 'retry' } });
+      expect(h.calls).not.toContain('denialStreaks.noteDenial');
+      expect(h.oneShotAllowedToolUses.entries()).toEqual([]);
+      expect(h.classifierUnavailableRetried.get(key)).toEqual({
+        expiresAt: NOW + ONE_SHOT_ALLOW_TTL_MS,
+      });
+      expect(h.decisions).toHaveLength(1);
+      expect(h.decisions[0]?.text).toContain('判定できなかったので、確認を上げずに1回撃ち直させた');
+      expect(h.decisions[0]?.text).toContain('入力の先頭（伏せ字・最大160字）: ');
+      expect(h.decisions[0]?.text).toContain('ls');
+      expect(h.decisions[0]?.grounds).toContain('実機で確かめていない');
+    },
+  );
+
+  it('settle・sweep と入口の note は使えなかった回でも今まで通り出る', () => {
+    const h = harness();
+    h.judge.judge(unavailable());
+    expect(h.calls.slice(0, 3)).toEqual([
+      'settleSessionAllowRuleUse',
+      'sweepExpiredSessionAllowRules',
+      'note',
+    ]);
+    expect(h.notes[0]).toContain('分類器の拒否のフックが届いた');
+  });
+
+  it('同じ入力・同じ担い手の 2 回目は continue（印つき）で、数えは進まず、控えは残る', () => {
+    const h = harness();
+    expect(h.judge.judge(unavailable()).kind).toBe('decided');
+    const second = h.judge.judge(unavailable());
+    expect(second).toMatchObject({ kind: 'continue', classifierUnavailableAgain: true });
+    expect(h.calls).not.toContain('denialStreaks.noteDenial');
+    expect(h.decisions).toHaveLength(1);
+    expect(h.classifierUnavailableRetried.get(key)).toBeDefined();
+    expect(h.judge.judge(unavailable())).toMatchObject({ classifierUnavailableAgain: true });
+  });
+
+  it('違う入力・違う作業者の使えなかった回は、それぞれ 1 回目として retry', () => {
+    const h = harness();
+    expect(h.judge.judge(unavailable()).kind).toBe('decided');
+    expect(h.judge.judge(unavailable({ toolInput: { command: 'pwd' } }))).toEqual({
+      kind: 'decided',
+      decision: { kind: 'retry' },
+    });
+    expect(h.judge.judge(unavailable({ agentId: 'ag-1', agentType: 'w' }))).toEqual({
+      kind: 'decided',
+      decision: { kind: 'retry' },
+    });
+    expect(h.decisions).toHaveLength(3);
+  });
+
+  it('期限（ONE_SHOT_ALLOW_TTL_MS）を過ぎた後は 1 回目として retry', () => {
+    const h = harness();
+    h.classifierUnavailableRetried.set(key, { expiresAt: NOW });
+    expect(h.judge.judge(unavailable())).toEqual({ kind: 'decided', decision: { kind: 'retry' } });
+    expect(h.classifierUnavailableRetried.get(key)).toEqual({
+      expiresAt: NOW + ONE_SHOT_ALLOW_TTL_MS,
+    });
+  });
+
+  it('入口の判定（allowedButDenied・撃ち直し待ち）は使えなかった回でも先に効く', () => {
+    const h = harness();
+    h.allowedButDenied.set(key, { expiresAt: NOW + 1 });
+    expect(h.judge.judge(unavailable())).toEqual({
+      kind: 'decided',
+      decision: { kind: 'no-retry' },
+    });
+    expect(h.decisions).toEqual([]);
+  });
+
+  it('道具名なし・鍵が作れない回は使えなかった回でも no-retry（retry しない）', () => {
+    const h = harness();
+    expect(h.judge.judge(unavailable({ toolName: undefined }))).toEqual({
+      kind: 'decided',
+      decision: { kind: 'no-retry' },
+    });
+    expect(h.judge.judge(unavailable({ toolInput: undefined }))).toEqual({
+      kind: 'decided',
+      decision: { kind: 'no-retry' },
+    });
+  });
+
+  it.each([
+    ['Classifier unavailable.'],
+    ['classifier unavailable'],
+    ['Classifier unavailable - blocking for safety'],
+    ['Auto mode classifier unavailable, denying with retry guidance (fail closed)'],
+    [''],
+    [undefined],
+    ['分類器が止めた'],
+  ])(
+    '一致させない reason（%j）は今まで通り: 数えが進み、continue（印なし）、控えを置かない',
+    (reason) => {
+      const h = harness();
+      const result = h.judge.judge(record({ reason }));
+      expect(result).toEqual({
+        kind: 'continue',
+        actor: 'manager:m1',
+        toolName: 'Bash',
+        streakActor: 'manager',
+        inputHead: expect.any(String),
+        permitKey: key,
+        id: 'tu-1',
+      });
+      expect(h.calls).toContain('denialStreaks.noteDenial');
+      expect(h.classifierUnavailableRetried.entries()).toEqual([]);
+      expect(h.decisions).toEqual([]);
+      // 2 回目も同じ（自動の撃ち直しは起きない）
+      expect(h.judge.judge(record({ reason })).kind).toBe('continue');
+    },
+  );
 });
 
 function failing(): never {

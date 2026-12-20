@@ -68,7 +68,8 @@ export function buildDenialAllowedButDeniedNote(actor: string, toolName: string)
 }
 
 /** 後から grep で数えるための固定の語句（#7002）。`buildClassifierUnavailableRetryNote` の本文に入る。 */
-export const CLASSIFIER_UNAVAILABLE_RETRY_PHRASE = '判定できなかったので、確認を上げずに1回撃ち直させた';
+export const CLASSIFIER_UNAVAILABLE_RETRY_PHRASE =
+  '判定できなかったので、確認を上げずに1回撃ち直させた';
 
 /** 分類器が使えなかった回に、確認を上げず1回撃ち直させたときの decision の `grounds`。 */
 export const CLASSIFIER_UNAVAILABLE_RETRY_GROUNDS =

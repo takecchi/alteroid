@@ -2082,3 +2082,97 @@ describe('emit が同期で投げたとき（どの出力が投げても、フ�
     `);
   });
 });
+
+// #7002: 分類器が使えなかった回（reason が `Classifier unavailable`）。runner 全体を通して縛る
+describe('分類器が使えなかった回（#7002）', () => {
+  const UNAVAILABLE = 'Classifier unavailable';
+  const noteTexts = (rig: Rig): string[] =>
+    rig.events.flatMap((event) => (event.type === 'note' ? [event.text] : []));
+
+  it('1 回目: 確認を上げず retry。1 回だけの許可・一時規則は置かず、decision の note（欄つき・伏せ字の入力の先頭）が出る。連続拒否の数えも進まない', async () => {
+    const rig = await open();
+    const called = fire(rig, { reason: ` ${UNAVAILABLE}\n`, tool_use_id: 'tu-u1' });
+    await until(called.done);
+    expect(called.value()).toEqual(RETRY);
+    expect(asksOf(rig.events)).toEqual([]);
+    expect(rig.started.flagAllows).toEqual([]);
+    // 許可は置かれていない: 撃ち直しの PreToolUse は continue（allow ではない）
+    expect(await pre(rig, 'tu-u1-retry', 'Bash', { command: 'echo hi' })).toBe('continue');
+    const decisions = rig.events.flatMap((event) =>
+      event.type === 'note' && event.decision !== undefined ? [event] : [],
+    );
+    expect(decisions).toHaveLength(1);
+    expect(decisions[0]?.text).toContain('判定できなかったので、確認を上げずに1回撃ち直させた');
+    expect(decisions[0]?.text).toContain('manager:mgr-1 の Bash');
+    expect(decisions[0]?.text).toContain('入力の先頭（伏せ字・最大160字）: echo hi');
+    expect(decisions[0]?.decision?.grounds).toContain('実機で確かめていない');
+    expect(noteTexts(rig).some((text) => text.includes('連続で'))).toBe(false);
+  });
+
+  it('同じ入力・同じ担い手の 2 回目: 新しい書き出しの確認が上がる。allow すれば今と同じ（一時規則・1 回だけの許可）', async () => {
+    const rig = await open();
+    const first = fire(rig, { reason: UNAVAILABLE, tool_use_id: 'tu-u1' });
+    await until(first.done);
+    const second = fire(rig, { reason: UNAVAILABLE, tool_use_id: 'tu-u2' });
+    await until(() => asksOf(rig.events).length === 1);
+    const summary = asksOf(rig.events)[0]?.summary ?? '';
+    expect(summary).toContain(
+      '分類器が manager:mgr-1 の Bash 呼び出しを判定できなかった（分類器が応答しなかった。危ないという判定ではない）。1回自動で撃ち直したが、また判定できなかった。この1回だけ許可しますか。',
+    );
+    expect(summary).toContain('理由: Classifier unavailable');
+    await answerAllow(rig, 'tu-u2');
+    await until(second.done);
+    expect(second.value()).toEqual(RETRY);
+    expect(rig.started.flagAllows.at(-1)).toEqual(['Bash(echo hi)']);
+    expect(await pre(rig, 'tu-u2-retry', 'Bash', { command: 'echo hi' })).toBe('allow');
+  });
+
+  it('違う入力・違う作業者は、それぞれ 1 回目として retry（確認は上がらない）', async () => {
+    const rig = await open();
+    for (const [id, overrides] of [
+      ['tu-a', {}],
+      ['tu-b', { tool_input: { command: 'echo other' } }],
+      ['tu-c', WORKER],
+    ] as const) {
+      const called = fire(rig, { reason: UNAVAILABLE, tool_use_id: id, ...overrides });
+      await until(called.done);
+      expect(called.value()).toEqual(RETRY);
+    }
+    expect(asksOf(rig.events)).toEqual([]);
+  });
+
+  it('控えの期限（ONE_SHOT_ALLOW_TTL_MS）を過ぎた後の使えなかった回は 1 回目として retry', async () => {
+    const rig = await open();
+    setClock(0);
+    const first = fire(rig, { reason: UNAVAILABLE, tool_use_id: 'tu-t1' });
+    await until(first.done);
+    setClock(ONE_SHOT_ALLOW_TTL_MS + 1);
+    const later = fire(rig, { reason: UNAVAILABLE, tool_use_id: 'tu-t2' });
+    await until(later.done);
+    expect(later.value()).toEqual(RETRY);
+    expect(asksOf(rig.events)).toEqual([]);
+  });
+
+  it.each([
+    'Classifier unavailable.',
+    'classifier unavailable',
+    'Classifier unavailable - blocking for safety',
+    'Auto mode classifier unavailable, denying with retry guidance (fail closed)',
+    '',
+  ])(
+    '一致させない reason（%j）は今まで通り: 確認が上がり、書き出しは「拒否した」',
+    async (reason) => {
+      const rig = await open();
+      const called = fire(rig, { reason, tool_use_id: 'tu-n1' });
+      await until(() => asksOf(rig.events).length === 1);
+      expect(asksOf(rig.events)[0]?.summary).toContain(
+        '分類器が manager:mgr-1 の Bash 呼び出しを拒否した。この1回だけ許可しますか。',
+      );
+      expect(
+        rig.events.some((event) => event.type === 'note' && event.decision !== undefined),
+      ).toBe(false);
+      await rig.host.answer('mgr-1', { requestId: 'tu-n1', decision: 'deny', message: 'だめ' });
+      await until(called.done);
+    },
+  );
+});
