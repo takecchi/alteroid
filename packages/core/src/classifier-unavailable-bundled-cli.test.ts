@@ -1,8 +1,11 @@
 import { createReadStream, existsSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
+
+import { makeTempDir } from '../../../vitest.tmpdir.js';
 
 import {
   CLASSIFIER_UNAVAILABLE_REASON,
@@ -84,42 +87,31 @@ describe('文言の一致（A）', () => {
 
 describe('塊ごとの検索の境界', () => {
   it('塊の境界を跨ぐ一致も拾い、無いものは拾わない', async () => {
-    const { mkdtemp, writeFile, rm } = await import('node:fs/promises');
-    const { tmpdir } = await import('node:os');
-    const dir = await mkdtemp(join(tmpdir(), 'cu-chunk-'));
-    try {
-      const file = join(dir, 'f.bin');
-      const needle = Buffer.from('Classifier unavailable');
-      // 塊 8 バイトで、needle が境界を跨ぐ位置に置く
-      await writeFile(
-        file,
-        Buffer.concat([Buffer.from('xxxxxxxxxxxxx'), needle, Buffer.from('yy')]),
-      );
-      expect(await fileContainsBytes(file, needle, 8)).toBe(true);
-      await writeFile(file, Buffer.from('Classifier unavailabl' + 'x'.repeat(50)));
-      expect(await fileContainsBytes(file, needle, 8)).toBe(false);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
+    const dir = await makeTempDir('cu-chunk-');
+    const file = join(dir, 'f.bin');
+    const needle = Buffer.from('Classifier unavailable');
+    // 塊 8 バイトで、needle が境界を跨ぐ位置に置く
+    await writeFile(file, Buffer.concat([Buffer.from('xxxxxxxxxxxxx'), needle, Buffer.from('yy')]));
+    expect(await fileContainsBytes(file, needle, 8)).toBe(true);
+    await writeFile(file, Buffer.from('Classifier unavailabl' + 'x'.repeat(50)));
+    expect(await fileContainsBytes(file, needle, 8)).toBe(false);
   });
 });
 
 describe('同梱の CLI に使えなかった回の文言が入っている', () => {
   const path = bundledCliPath();
-  // 実行体が無い環境: CI では落とす（歯が黙って抜けるのを避ける）。手元では理由を書いて skip する
-  if (path === undefined) {
-    if (process.env['CI'] !== undefined && process.env['CI'] !== '') {
-      it('同梱の CLI の実行体が見つからない（CI では落とす）', () => {
+  // 実行体が無い環境: CI では落とす（歯が黙って抜けるのを避ける）。手元（CI が立っていない）では skipIf で外す
+  const inCi = process.env['CI'] !== undefined && process.env['CI'] !== '';
+  it.skipIf(path === undefined && !inCi)(
+    `実行体に「${CLASSIFIER_UNAVAILABLE_REASON}」が在る（実行体が無い環境は CI では落ち、手元では skip）`,
+    async () => {
+      if (path === undefined) {
         throw new Error(
           'SDK 同梱の claude 実行体が見つからない。この歯が抜けるので CI では落とす（#7002）',
         );
-      });
-    } else {
-      it.skip('同梱の CLI の実行体が見つからないので skip（手元のみ。CI では落ちる）', () => {});
-    }
-    return;
-  }
-  it(`実行体に「${CLASSIFIER_UNAVAILABLE_REASON}」が在る`, async () => {
-    expect(await fileContainsBytes(path, Buffer.from(CLASSIFIER_UNAVAILABLE_REASON))).toBe(true);
-  }, 120_000);
+      }
+      expect(await fileContainsBytes(path, Buffer.from(CLASSIFIER_UNAVAILABLE_REASON))).toBe(true);
+    },
+    120_000,
+  );
 });
