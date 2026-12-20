@@ -2,6 +2,7 @@ import {
   DENIAL_ASK_AFTER_ANSWER_PARAGRAPH,
   DENIAL_ASK_AFTER_ANSWER_PARAGRAPH_BASH_RULE,
 } from './classifier-denial-streak.js';
+import { CLASSIFIER_UNAVAILABLE_REASON } from './classifier-unavailable.js';
 import { clipWithEllipsis } from './excerpt.js';
 
 /** `ClassifierDenialStreaks.view` の戻り（その型は非公開なので、読む欄だけ同じ形で受ける）。 */
@@ -66,7 +67,31 @@ export function buildDenialAllowedButDeniedNote(actor: string, toolName: string)
   );
 }
 
-/** クローンへ上げる確認の `summary`。`ruleable` は一時規則を足せる Bash の回か。 */
+/** 後から grep で数えるための固定の語句（#7002）。`buildClassifierUnavailableRetryNote` の本文に入る。 */
+export const CLASSIFIER_UNAVAILABLE_RETRY_PHRASE = '判定できなかったので、確認を上げずに1回撃ち直させた';
+
+/** 分類器が使えなかった回に、確認を上げず1回撃ち直させたときの decision の `grounds`。 */
+export const CLASSIFIER_UNAVAILABLE_RETRY_GROUNDS =
+  '分類器が応答せず判定が無かった（危ないという判定ではない）。同梱の CLI の拒否文も1回そのままの撃ち直しを案内している。' +
+  '同じ呼び出しの鍵でまた判定できなければ確認を上げる。撃ち直しが分類器をもう一度通るかは実機で確かめていない（#7002）';
+
+/** 分類器が使えなかった回に、確認を上げず1回撃ち直させたときの decision の本文（runner の note の `text`）。 */
+export function buildClassifierUnavailableRetryNote(
+  actor: string,
+  toolName: string,
+  inputHead: string | undefined,
+): string {
+  return (
+    `分類器が ${actor} の ${toolName} 呼び出しを${CLASSIFIER_UNAVAILABLE_RETRY_PHRASE}` +
+    `（retry。理由: ${CLASSIFIER_UNAVAILABLE_REASON}）。` +
+    `入力の先頭（伏せ字・最大160字）: ${inputHead ?? '(取れなかった)'}`
+  );
+}
+
+/**
+ * クローンへ上げる確認の `summary`。`ruleable` は一時規則を足せる Bash の回か。
+ * `unavailableAgain` は、分類器が使えなかった回に1回自動で撃ち直させたのに、また使えなかった回（1段落目だけ変わる）。
+ */
 export function buildDenialAskSummary(
   streakNote: string | null,
   actor: string,
@@ -74,11 +99,15 @@ export function buildDenialAskSummary(
   ruleable: boolean,
   reason: string | undefined,
   inputHead: string | undefined,
+  unavailableAgain = false,
 ): string {
   return (
     (streakNote === null ? '' : `${streakNote}\n\n`) +
     // 段落を空行で分ける（#4943）: 変わる値の行・固定の長い段落・変わる値（理由・入力の先頭）の行を別の段落にし、クローンの入力で固定の段落だけを同じ会話の2回目から参照にできるようにする
-    `分類器が ${actor} の ${toolName} 呼び出しを拒否した。この1回だけ許可しますか。\n\n` +
+    // どちらの書き出しも `分類器が ` で始まる（`manager-waiting.ts` の `CLASSIFIER_DENIAL_ASK_HEAD` が先頭で見分ける）
+    (unavailableAgain
+      ? `分類器が ${actor} の ${toolName} 呼び出しを判定できなかった（分類器が応答しなかった。危ないという判定ではない）。1回自動で撃ち直したが、また判定できなかった。この1回だけ許可しますか。\n\n`
+      : `分類器が ${actor} の ${toolName} 呼び出しを拒否した。この1回だけ許可しますか。\n\n`) +
     `${ruleable ? DENIAL_ASK_AFTER_ANSWER_PARAGRAPH_BASH_RULE : DENIAL_ASK_AFTER_ANSWER_PARAGRAPH}\n\n` +
     `理由: ${reason ?? '(無し)'}\n` +
     `入力の先頭（伏せ字・最大160字。issue #1105 P0）: ${inputHead ?? '(取れなかった)'}`
