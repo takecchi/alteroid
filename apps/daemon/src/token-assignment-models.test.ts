@@ -144,3 +144,88 @@ describe('借りる側のモデルを見た割り当て（#6973 の2）', () => 
     expect(clone?.tokenId).toBe('b');
   });
 });
+
+// どの系列でも使える鍵は fable の clone のために残し、Fable だけ止まっている鍵を opus の manager へ先に配る
+describe('借りる側が使わない系列だけ止まっている鍵を先に配る', () => {
+  it('新しく選ぶとき、manager は混み具合・order で負けていても Fable だけ止まっている鍵を先に取り、clone は全部使える鍵を取る', async () => {
+    const { b } = book([token('a', 0), token('b', 1, cooled('fable'))], {
+      a: usage([{ kind: 'five_hour', utilization: 10 }]),
+      b: usage([{ kind: 'five_hour', utilization: 50 }]),
+    });
+    expect((await b.assign('mgr-1', MANAGER_HINT))?.tokenId).toBe('b');
+    expect((await b.assign(CLONE_ASSIGNMENT_UNIT, CLONE_HINT))?.tokenId).toBe('a');
+  });
+
+  it('今のプールの実例（全部使える 2 本・Fable だけ止まっている 3 本）で、別々のコンテナの manager は全部使える鍵を1本も取らない', async () => {
+    const { b } = book(
+      [
+        token('f1', 0),
+        token('f2', 1),
+        token('p1', 2, cooled('fable')),
+        token('p2', 3, cooled('fable')),
+        token('p3', 4, cooled('fable')),
+      ],
+      {
+        f1: usage([{ kind: 'five_hour', utilization: 5 }]),
+        f2: usage([{ kind: 'five_hour', utilization: 6 }]),
+        p1: usage([{ kind: 'five_hour', utilization: 40 }]),
+        p2: usage([{ kind: 'five_hour', utilization: 41 }]),
+        p3: usage([{ kind: 'five_hour', utilization: 42 }]),
+      },
+    );
+    expect((await b.assign(CLONE_ASSIGNMENT_UNIT, CLONE_HINT))?.tokenId).toBe('f1');
+    const held = [];
+    for (const runner of ['r1', 'r2', 'r3']) {
+      held.push((await b.assign(`mgr-${runner}`, { ...MANAGER_HINT, container: runner }))?.tokenId);
+    }
+    expect(held.every((id) => id?.startsWith('p'))).toBe(true);
+  });
+
+  it('混み具合が 90% 以上の Fable だけ止まっている鍵は優先しない（keepsContainerToken と同じ閾値）', async () => {
+    const { b } = book([token('a', 0), token('b', 1, cooled('fable'))], {
+      a: usage([{ kind: 'five_hour', utilization: 5 }]),
+      b: usage([{ kind: 'five_hour', utilization: 95 }]),
+    });
+    expect((await b.assign('mgr-1', MANAGER_HINT))?.tokenId).toBe('a');
+  });
+
+  it('既に全部使える鍵を使っているコンテナの新しい作業は、Fable だけ止まっている鍵が増えてもその鍵のまま（キャッシュのため移さない）', async () => {
+    const { b, state } = book([token('a', 0), token('c', 2)], {
+      a: usage([{ kind: 'five_hour', utilization: 10 }]),
+      c: usage([{ kind: 'five_hour', utilization: 20 }]),
+    });
+    expect((await b.assign('mgr-1', { ...MANAGER_HINT, container: 'r1' }))?.tokenId).toBe('a');
+    state.tokens = [token('a', 0), token('b', 1, cooled('fable')), token('c', 2)];
+    state.loads = { ...state.loads, b: usage([{ kind: 'five_hour', utilization: 1 }]) };
+    expect((await b.assign('mgr-2', { ...MANAGER_HINT, container: 'r1' }))?.tokenId).toBe('a');
+  });
+
+  it('枠に当たって移すときの移り先も、Fable だけ止まっている鍵が先', async () => {
+    const { b, state } = book([token('a', 0)]);
+    await b.assign('mgr-1', { ...MANAGER_HINT, container: 'r1' });
+    state.tokens = [
+      token('a', 0, { cooldownUntil: LATER }),
+      token('b', 1),
+      token('c', 2, cooled('fable')),
+    ];
+    state.loads = {
+      b: usage([{ kind: 'five_hour', utilization: 5 }]),
+      c: usage([{ kind: 'five_hour', utilization: 30 }]),
+    };
+    const result = await b.evacuate('a');
+    expect(result.moved.map((move) => [move.unitId, move.to.tokenId])).toEqual([['mgr-1', 'c']]);
+  });
+
+  it('測れない鍵でコンテナを空いている鍵へ移すとき（#6649）も、移り先は Fable だけ止まっている鍵が先', async () => {
+    const { b, state } = book([token('a', 0)]);
+    await b.assign('mgr-1', { ...MANAGER_HINT, container: 'r1' });
+    await b.assign('mgr-2', { ...MANAGER_HINT, container: 'r2' });
+    state.tokens = [token('a', 0), token('b', 1), token('c', 2, cooled('fable'))];
+    expect((await b.assign('mgr-3', { ...MANAGER_HINT, container: 'r1' }))?.tokenId).toBe('c');
+  });
+
+  it('clone から見ても同じ: opus だけ止まっている鍵を、全部使える鍵より先に取る', async () => {
+    const { b } = book([token('a', 0), token('b', 1, cooled('opus'))]);
+    expect((await b.assign(CLONE_ASSIGNMENT_UNIT, CLONE_HINT))?.tokenId).toBe('b');
+  });
+});
