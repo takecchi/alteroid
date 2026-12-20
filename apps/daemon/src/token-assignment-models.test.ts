@@ -229,3 +229,70 @@ describe('借りる側が使わない系列だけ止まっている鍵を先に�
     expect((await b.assign(CLONE_ASSIGNMENT_UNIT, CLONE_HINT))?.tokenId).toBe('b');
   });
 });
+
+// 案 A: clone の使える鍵が残り 1 本以下で、manager のコンテナがその鍵を使っているときだけ、そのコンテナの新しい作業を切り替える
+describe('clone の使える鍵が残り 1 本以下のとき（#6999 の案 A）', () => {
+  // manager のコンテナ r1 が f1 を使っている状態を作る（Fable だけ止まっている鍵が出る前に割り当てた）
+  // 既定は全部測れている（測れない鍵では #6649 の「寄っているコンテナの数」で移りうるので、案 A だけを見るため）
+  const MEASURED = {
+    f1: usage([{ kind: 'five_hour', utilization: 10 }]),
+    f2: usage([{ kind: 'five_hour', utilization: 10 }]),
+    p1: usage([{ kind: 'five_hour', utilization: 20 }]),
+  };
+  async function managerOnFull(
+    rest: AgentToken[],
+    loads: Record<string, AccountUsageState> = MEASURED,
+  ) {
+    const fixture = book([token('f1', 0)]);
+    const first = await fixture.b.assign('mgr-1', { ...MANAGER_HINT, container: 'r1' });
+    expect(first?.tokenId).toBe('f1');
+    expect((await fixture.b.assign(CLONE_ASSIGNMENT_UNIT, CLONE_HINT))?.tokenId).toBe('f1');
+    fixture.state.tokens = [token('f1', 0), ...rest];
+    fixture.state.loads = loads;
+    return { ...fixture, first };
+  }
+
+  it('当たるとき: そのコンテナの新しい作業は、clone の使えない鍵へ切り替わる', async () => {
+    const { b } = await managerOnFull([token('p1', 1, cooled('fable'))]);
+    expect((await b.assign('mgr-2', { ...MANAGER_HINT, container: 'r1' }))?.tokenId).toBe('p1');
+    // 切り替えた先がそのコンテナの鍵になる（以後の新しい作業もそちらへ寄る）
+    expect((await b.assign('mgr-3', { ...MANAGER_HINT, container: 'r1' }))?.tokenId).toBe('p1');
+  });
+
+  it('当たるときも、走っている会話（続きの鍵）は移らない。reconcile でも移らない', async () => {
+    const { b, first } = await managerOnFull([token('p1', 1, cooled('fable'))]);
+    await b.assign('mgr-2', { ...MANAGER_HINT, container: 'r1' });
+    expect((await b.reconcile()).moved).toEqual([]);
+    expect(b.target('mgr-1')).toEqual({
+      tokenId: 'f1',
+      generation: first?.generation,
+      fingerprint: first?.fingerprint,
+    });
+    expect(
+      (await b.assign('mgr-1', { ...MANAGER_HINT, prior: 'f1', container: 'r1' }))?.tokenId,
+    ).toBe('f1');
+    expect(b.target('mgr-1')?.generation).toBe(first?.generation);
+  });
+
+  it('当たらないとき（clone の使える鍵が 2 本ある）: 新しい作業も今の鍵のまま', async () => {
+    const { b } = await managerOnFull([token('f2', 1), token('p1', 2, cooled('fable'))]);
+    expect((await b.assign('mgr-2', { ...MANAGER_HINT, container: 'r1' }))?.tokenId).toBe('f1');
+  });
+
+  it('当たらないとき（切り替え先が 90% 以上）: 新しい作業も今の鍵のまま', async () => {
+    const { b } = await managerOnFull([token('p1', 1, cooled('fable'))], {
+      f1: usage([{ kind: 'five_hour', utilization: 10 }]),
+      p1: usage([{ kind: 'five_hour', utilization: 95 }]),
+    });
+    expect((await b.assign('mgr-2', { ...MANAGER_HINT, container: 'r1' }))?.tokenId).toBe('f1');
+  });
+
+  it('当たらないとき（clone が系列を名乗っていない）: 新しい作業も今の鍵のまま', async () => {
+    const { b, state } = book([token('f1', 0)]);
+    await b.assign('mgr-1', { ...MANAGER_HINT, container: 'r1' });
+    await b.assign(CLONE_ASSIGNMENT_UNIT);
+    state.tokens = [token('f1', 0), token('p1', 1, cooled('fable'))];
+    state.loads = MEASURED;
+    expect((await b.assign('mgr-2', { ...MANAGER_HINT, container: 'r1' }))?.tokenId).toBe('f1');
+  });
+});
