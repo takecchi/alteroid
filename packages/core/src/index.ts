@@ -138,6 +138,9 @@ export type {
   AnswerApprovalVia,
   ClonePluginLoadObservation,
   CloneHost,
+  ChatQueueCurrent,
+  ChatQueuePending,
+  ChatQueueStatus,
   PendingMessage,
 } from './host.js';
 export { PROGRESS_FORECAST_METHOD, summarizeProgress } from './progress.js';

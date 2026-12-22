@@ -30,6 +30,7 @@ type ExpectedAppSchema = {
   '/chat': '$post';
   '/client-messages/:clientMessageId': '$get';
   '/chat/:conversationId/stream': '$get';
+  '/chat/:conversationId/queue': '$get';
   '/chat/:conversationId/end': '$post';
   '/clone/interrupt': '$post';
   '/clone/session/reopen': '$post';

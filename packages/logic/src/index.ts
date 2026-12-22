@@ -19,6 +19,7 @@ export * from './load-error.js';
 export * from './plugin-source.js';
 export * from './managers-links.js';
 export * from './progress-labels.js';
+export * from './queue-status.js';
 export * from './redact.js';
 export * from './reopen-display.js';
 export * from './runner-push.js';

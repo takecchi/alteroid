@@ -2783,6 +2783,123 @@
         ]
       }
     },
+    "/chat/{conversationId}/queue": {
+      "get": {
+        "operationId": "getChatByConversationIdQueue",
+        "tags": ["chat"],
+        "summary": "その会話の待ち状況（順番待ちの位置と、いま処理している物の種類）",
+        "description": "`GET /chat/:conversationId/stream` の `open` が持つ `pending` に、待ち行列の位置と、クローンがいま処理している物の種類・始まった時刻を足した写し。**読むのはデーモンのメモリだけ**（受信箱の待ち行列と処理中の束。ストアは引かない）なので、数秒おきに引いてよい。`pending` は `/stream` の `open.pending` と同じ集合・同じ並び（`clientMessageId` を持つこの会話の発言）。`state: queued` の要素にだけ `ahead` が付き、受信箱の待ち行列でその発言より前に並んでいる合図の数を表す（他の会話・定期の仕事・担当の報告など内部の合図も数える。0 なら次の番）。`current` はクローンがいま処理している束で、無ければ `null`。`kinds` は合図の種類（`human_message` など。初出順・重複なし）、`ownConversation` は束にこの会話の合図が含まれるか、`startedAt` は**受信箱から取り出した時刻**であって、モデルへ渡った時刻ではない。**他の会話については、種類と件数以外（会話 id・本文・`clientMessageId`・task の題）を返さない。**",
+        "responses": {
+          "200": {
+            "description": "待ち状況。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "conversationId": {
+                      "type": "string"
+                    },
+                    "pending": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "clientMessageId": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": ["running", "starting", "held", "queued"]
+                          },
+                          "ahead": {
+                            "description": "`state` が `queued` のときだけ。受信箱の待ち行列で、この発言より前に並んでいる合図の数（他の会話・内部の合図を含む）。0 なら次の番。",
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "required": ["clientMessageId", "state"],
+                        "additionalProperties": false
+                      },
+                      "description": "`GET /chat/:conversationId/stream` の `open.pending` と同じ集合・同じ並び。"
+                    },
+                    "current": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kinds": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "human_message",
+                                  "human_answer",
+                                  "distill",
+                                  "timer",
+                                  "external",
+                                  "self_initiative",
+                                  "manager_message"
+                                ]
+                              },
+                              "description": "いま処理している束の合図の種類（初出順・重複なし）。"
+                            },
+                            "ownConversation": {
+                              "type": "boolean",
+                              "description": "束にこの会話の合図（発言・回答）が含まれるか。"
+                            },
+                            "startedAt": {
+                              "type": "string",
+                              "description": "受信箱から取り出した時刻（ISO 8601）。モデルへ渡った時刻ではない。"
+                            }
+                          },
+                          "required": ["kinds", "ownConversation", "startedAt"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "いまクローンが処理している物。無ければ `null`。"
+                    }
+                  },
+                  "required": ["conversationId", "pending", "current"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "この会話は削除されている（`code: conversation_deleted`。`/stream` と同じ）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "conversationId",
+            "required": true
+          }
+        ]
+      }
+    },
     "/chat/{conversationId}/end": {
       "post": {
         "operationId": "postChatByConversationIdEnd",

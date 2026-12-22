@@ -1,7 +1,7 @@
 import type { AgentPluginLoad } from './agent-events.js';
 import type { ClonePromptSnapshot } from './clone-prompt-snapshot.js';
 import type { ManagerPool } from './manager.js';
-import type { ApprovalSelection, ChatStreamEvent, InboxEvent } from './schema.js';
+import type { ApprovalSelection, ChatStreamEvent, InboxEvent, InboxEventType } from './schema.js';
 
 // プレーンな TS の型で持つ: packages/core は apps/daemon の `Principal` を知らない（層が逆）ため
 // ここ（host.ts）に置く: clone.ts が host.ts を import しており、逆向きだと循環になるため
@@ -84,6 +84,32 @@ export interface PendingMessage {
 }
 
 /**
+ * 会話の中の1発言の待ち状況（{@link ChatQueueStatus} の `pending`）。`state` が `queued` のときだけ `ahead` を持つ。
+ * `ahead` は受信箱の待ち行列で、その発言より前に並んでいる合図の数（他の会話・内部の合図を含む全部）。
+ */
+export interface ChatQueuePending {
+  readonly clientMessageId: string;
+  readonly state: PendingMessageState;
+  readonly ahead?: number;
+}
+
+/**
+ * いまクローンが処理している束の、種類だけの写し。他の会話の id・本文・`clientMessageId`・task の題は型の上でも持たない。
+ * `startedAt` は受信箱から取り出した時刻（ISO）で、モデルへ渡った時刻ではない。
+ */
+export interface ChatQueueCurrent {
+  readonly kinds: readonly InboxEventType[];
+  readonly ownConversation: boolean;
+  readonly startedAt: string;
+}
+
+/** `queueStatus` の戻り値（`GET /chat/:conversationId/queue`）。 */
+export interface ChatQueueStatus {
+  readonly pending: readonly ChatQueuePending[];
+  readonly current: ChatQueueCurrent | null;
+}
+
+/**
  * クローン自身の**最後のセッション開始の init** が知らせた plugin の読み込み結果。
  * `at` はクローンが init を受けた時刻（ISO）。
  */
@@ -121,6 +147,12 @@ export interface CloneHost {
     pending: PendingMessage[];
     unsubscribe: () => void;
   };
+
+  /**
+   * **その会話の待ち状況**（`Clone#queueStatus` の doc）。メモリだけを読み、`await` を挟まない。
+   * 他の会話については種類と件数（`ahead`）しか返さない。
+   */
+  queueStatus(conversationId: string): ChatQueueStatus;
 
   /**
    * **いま走っているクローンのターンを止める**（#1398 c23-1）。止めるものが
