@@ -303,6 +303,18 @@ describe('alteroid model unset', () => {
 
     await expect(modelUnsetCommand('manager')).rejects.toThrow('持ち主だけ');
   });
+
+  it('read のトークンの 403（持ち主の文言ではない）は API の文言をそのまま出して非0', async () => {
+    setReply('GET', '/model-settings', { status: 200, body: view() });
+    setReply('PUT', '/model-settings/manager', {
+      status: 403,
+      body: { error: 'read のアクセストークンでは書き込めない' },
+    });
+
+    await expect(modelSetCommand('manager', 'opus')).rejects.toThrow(
+      'デーモンの応答: read のアクセストークンでは書き込めない',
+    );
+  });
 });
 
 describe('登録と委譲一覧', () => {

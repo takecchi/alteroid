@@ -118,14 +118,22 @@ async function describeFailure(
   fallback: string,
 ): Promise<Error> {
   if (response.status === 403) {
-    // `not_operator` の文言を消さない: 持ち主以外の403と未 grant の403は直し方が違うため
+    // `not_operator` の文言を消さない: 持ち主以外の403と未 grant の403は直し方が違うため。
+    // read のアクセストークンの 403 など、どちらでもないときは API の文言をそのまま出す（変えられるのは read より上の資格だけ）
+    const apiBody = (await response
+      .clone()
+      .json()
+      .catch(() => ({}))) as { error?: unknown };
+    const apiMessage =
+      typeof apiBody.error === 'string' ? `\nデーモンの応答: ${redactError(apiBody.error)}` : '';
     return forbiddenError(response, target, {
       notOperator:
         'モデルの指定を触れるのは、その実行環境の持ち主だけです。\n' +
         'デーモンが動いているのと同じ環境で実行してください:\n' +
         '  docker compose exec app alteroid model show\n',
       unknown:
-        'モデルの指定へのアクセスが拒否されました（403）。理由を判別できなかったため、次にすべきことは案内しません。',
+        'モデルの指定へのアクセスが拒否されました（403）。理由を判別できなかったため、次にすべきことは案内しません。' +
+        apiMessage,
     });
   }
   const described = describeAuthFailure(response.status, target);
