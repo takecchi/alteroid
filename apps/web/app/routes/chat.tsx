@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import {
@@ -107,6 +107,7 @@ export {
   type FailedTurn,
 } from './chat-lines';
 import { ConversationList } from './chat-conversation-list';
+import { ChatQueueStatusLine } from './chat-queue-status';
 import {
   DRAFT_SAVE_DELAY_MS,
   useChatAttachmentHolding,
@@ -1033,13 +1034,20 @@ export function ChatPane({
         });
       };
 
-      const setTransient = (text: string) => {
+      const setTransient = (text: string, waiting = false) => {
         if (!writable()) return;
         setLines((previous) => {
           const withoutTransient = previous.filter((line) => line.transient !== true);
           return [
             ...withoutTransient,
-            { key: `t-${Date.now()}`, role: 'system', text, transient: true, of: stream.id },
+            {
+              key: `t-${Date.now()}`,
+              role: 'system',
+              text,
+              transient: true,
+              ...(waiting ? { waiting: true } : {}),
+              of: stream.id,
+            },
           ];
         });
       };
@@ -1073,7 +1081,7 @@ export function ChatPane({
           // 返信の行をここで分ける:デーモンは人間の発言を記録するとき、それまでの返信を先に日誌へ書く。続きを同じ行へ足すと、その発言より上に出るうえ、日誌の本文とも合わない
           case 'queued':
             endReply();
-            setTransient('順番を待っている…');
+            setTransient('順番を待っている…', true);
             break;
           case 'thinking':
             setTransient('考えている…');
@@ -2302,7 +2310,7 @@ export function ChatPane({
                   const displayedAttachments =
                     viewing === undefined ? line.attachments : viewing.attachments;
 
-                  return (
+                  const message = (
                     <ChatMessage
                       key={line.key}
                       role={line.role}
@@ -2413,6 +2421,13 @@ export function ChatPane({
                         />
                       ) : undefined}
                     </ChatMessage>
+                  );
+                  if (line.waiting !== true) return message;
+                  return (
+                    <Fragment key={line.key}>
+                      {message}
+                      <ChatQueueStatusLine conversationId={line.of} />
+                    </Fragment>
                   );
                 })}
               </ChatMessageList>

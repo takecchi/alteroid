@@ -59,6 +59,7 @@ import {
 } from '@alteroid/core/unpushed-work-observation-format';
 import {
   JOURNAL_MAX_LIMIT,
+  formatQueueStatusForCli,
   parseSseJson,
   readSse,
   readThroughUnreadable,
@@ -912,6 +913,27 @@ async function renderChatEvents(
     stdout.writeRaw(`  … ${label}`);
     statusShown = true;
   };
+  // 順番待ちのあいだだけ待ち状況を引き直して、状態の行を書き換える。他の出来事が来たとき・流れが終わったときに必ず止める（タイマーも飛行中の問い合わせも残さない）
+  let queuePoll: { timer: ReturnType<typeof setInterval>; abort: AbortController } | null = null;
+  const stopQueuePoll = (): void => {
+    if (queuePoll === null) return;
+    clearInterval(queuePoll.timer);
+    queuePoll.abort.abort();
+    queuePoll = null;
+  };
+  const startQueuePoll = (id: string): void => {
+    stopQueuePoll();
+    const abort = new AbortController();
+    const refresh = async (): Promise<void> => {
+      const status = await fetchQueueStatus(target, id, abort.signal);
+      if (status === null || abort.signal.aborted || wrote) return;
+      clearStatus();
+      showStatus(formatQueueStatusForCli(status, Date.now()));
+    };
+    const timer = setInterval(() => void refresh(), QUEUE_POLL_MS);
+    queuePoll = { timer, abort };
+    void refresh();
+  };
   // 描いている間だけ、溜めた断片を書き切る口を公開する。Ctrl-C で止めた文は、先に届いていた断片の後ろへ回さない。
   const outerFlush = flushRenderedText;
   flushRenderedText = flushPending;
@@ -919,6 +941,7 @@ async function renderChatEvents(
   try {
     for await (const event of events) {
       sawEvent = true;
+      stopQueuePoll();
       clearStatus();
       if (event.event !== 'text') flushPending();
       if (event.event !== 'open') sawAfterOpen = true;
@@ -1007,6 +1030,10 @@ async function renderChatEvents(
         }
         case 'queued':
           showStatus('順番を待っている');
+          // 会話 id はこの流れの `open` で受け取った id（無ければ引かない）。端末でなければ状態の行を出さないので引かない
+          if (stdout.isTTY && !wrote && nextConversationId !== null) {
+            startQueuePoll(nextConversationId);
+          }
           break;
         case 'thinking':
           showStatus('考えている');
@@ -1016,6 +1043,7 @@ async function renderChatEvents(
       }
     }
   } catch (error) {
+    stopQueuePoll();
     clearStatus();
     flushPending();
     ended = true;
@@ -1040,6 +1068,7 @@ async function renderChatEvents(
     failedOrLimited = true;
   }
 
+  stopQueuePoll();
   clearStatus();
   flushPending();
   flushRenderedText = outerFlush;
@@ -1067,6 +1096,42 @@ async function renderChatEvents(
 }
 
 const RESUME_PROBE_LIMIT = 5;
+
+const QUEUE_POLL_MS = 5000;
+
+// 失敗は黙って `null`（従来の「順番を待っている」のまま）: 待ち状況は添え物で、引けないことが発言の送信を壊してはならない
+interface QueueStatusBody {
+  pending: { state: string; ahead?: number }[];
+  current: { kinds: string[]; ownConversation: boolean; startedAt: string } | null;
+}
+
+async function fetchQueueStatus(
+  target: Target,
+  conversationId: string,
+  signal: AbortSignal,
+): Promise<QueueStatusBody | null> {
+  try {
+    const response = await fetch(
+      `${target.baseUrl}/chat/${encodeURIComponent(conversationId)}/queue`,
+      { method: 'GET', headers: target.headers, signal },
+    );
+    if (!response.ok) return null;
+    const body = (await response.json()) as {
+      pending?: unknown;
+      current?: { kinds?: unknown } | null;
+    };
+    if (!Array.isArray(body.pending)) return null;
+    if (
+      body.current !== null &&
+      (typeof body.current !== 'object' || !Array.isArray(body.current.kinds))
+    ) {
+      return null;
+    }
+    return body as QueueStatusBody;
+  } catch {
+    return null;
+  }
+}
 
 async function openChatStream(
   target: Target,

@@ -372,6 +372,126 @@ describe('順番待ちの合図（queued）', () => {
     expect(await screen.findByText('順番を待っている…')).toBeTruthy();
   });
 
+  function stubWaiting(
+    queue: unknown,
+    options: { thinking?: ReturnType<typeof gate> } = {},
+  ): { queuedGate: ReturnType<typeof gate> } {
+    const queuedGate = gate();
+    stubFetch((url, init) => {
+      if (url.endsWith('/chat')) {
+        return sse(
+          [
+            { event: 'open', data: { conversationId: CONVERSATION_ID } },
+            { event: 'queued', data: { type: 'queued' }, after: queuedGate.promise },
+            ...(options.thinking === undefined
+              ? []
+              : [
+                  {
+                    event: 'thinking',
+                    data: { type: 'thinking' },
+                    after: options.thinking.promise,
+                  },
+                ]),
+          ],
+          { keepOpen: true, signal: init?.signal },
+        );
+      }
+      if (url.includes(`/chat/${CONVERSATION_ID}/queue`)) return json(queue);
+      if (url.includes('/approvals')) return json({ approvals: [] });
+      if (url.includes('/conversations')) return json({ conversations: [], scanned: 0 });
+      return undefined;
+    });
+    return { queuedGate };
+  }
+
+  const startedAgo = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
+
+  it('待ち状況が引ければ、「順番を待っている…」の下に前の件数・処理中の種類・経過が出る', async () => {
+    const { queuedGate } = stubWaiting({
+      conversationId: CONVERSATION_ID,
+      pending: [{ clientMessageId: 'cm-1', state: 'queued', ahead: 2 }],
+      current: { kinds: ['timer'], ownConversation: false, startedAt: startedAgo(83) },
+    });
+    const { router } = renderChat();
+    await send('やあ');
+    await untilOpenSettled(router, CONVERSATION_ID);
+    queuedGate.open();
+
+    expect(await screen.findByText('順番を待っている…')).toBeTruthy();
+    const status = await screen.findByTestId('chat-queue-status');
+    expect(status.textContent).toMatch(/^前に 2 件 · いま処理中: 定期の仕事（1分2\d秒）$/);
+  });
+
+  it('知らない種類の処理中は「別の仕事」と出す（デーモンと画面の版がずれても落ちない）', async () => {
+    const { queuedGate } = stubWaiting({
+      conversationId: CONVERSATION_ID,
+      pending: [{ clientMessageId: 'cm-1', state: 'queued', ahead: 0 }],
+      current: { kinds: ['brand_new_kind'], ownConversation: false, startedAt: startedAgo(5) },
+    });
+    const { router } = renderChat();
+    await send('やあ');
+    await untilOpenSettled(router, CONVERSATION_ID);
+    queuedGate.open();
+
+    const status = await screen.findByTestId('chat-queue-status');
+    expect(status.textContent).toContain('次の番');
+    expect(status.textContent).toContain('いま処理中: 別の仕事');
+    expect(status.textContent).not.toContain('brand_new_kind');
+  });
+
+  it('待ち状況を引けなければ、追加の行は出ず「順番を待っている…」だけが残る', async () => {
+    const queuedGate = gate();
+    const stub = stubFetch((url, init) => {
+      if (url.endsWith('/chat')) {
+        return sse(
+          [
+            { event: 'open', data: { conversationId: CONVERSATION_ID } },
+            { event: 'queued', data: { type: 'queued' }, after: queuedGate.promise },
+          ],
+          { keepOpen: true, signal: init?.signal },
+        );
+      }
+      if (url.includes('/queue')) return json({ error: 'こわれた' }, 500);
+      if (url.includes('/approvals')) return json({ approvals: [] });
+      if (url.includes('/conversations')) return json({ conversations: [], scanned: 0 });
+      return undefined;
+    });
+    const { router } = renderChat();
+    await send('やあ');
+    await untilOpenSettled(router, CONVERSATION_ID);
+    queuedGate.open();
+
+    expect(await screen.findByText('順番を待っている…')).toBeTruthy();
+    await waitFor(() => {
+      expect(stub.calls.some((url) => url.includes('/queue'))).toBe(true);
+    });
+    for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    expect(screen.queryByTestId('chat-queue-status')).toBeNull();
+  });
+
+  it('thinking が来て行が差し替わると、待ち状況の行も消える', async () => {
+    const thinking = gate();
+    const { queuedGate } = stubWaiting(
+      {
+        conversationId: CONVERSATION_ID,
+        pending: [{ clientMessageId: 'cm-1', state: 'queued', ahead: 1 }],
+        current: { kinds: ['human_message'], ownConversation: false, startedAt: startedAgo(3) },
+      },
+      { thinking },
+    );
+    const { router } = renderChat();
+    await send('やあ');
+    await untilOpenSettled(router, CONVERSATION_ID);
+    queuedGate.open();
+    await screen.findByTestId('chat-queue-status');
+
+    thinking.open();
+    expect(await screen.findByText('考えている…')).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.queryByTestId('chat-queue-status')).toBeNull();
+    });
+  });
+
   it('順番が来たら「考えている…」へ移る（queued を置き換えるのではなく後に続く）', async () => {
     const queuedGate = gate();
     const thinkingGate = gate();
