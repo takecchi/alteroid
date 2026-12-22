@@ -11,12 +11,16 @@ import { modelFamilyOf } from './token-model-scope.js';
 import { createMemoryStores } from './testing.js';
 
 describe('parseModelSettingValue', () => {
-  it.each(['opus', 'sonnet', 'claude-opus-5-5', 'claude-opus-5-5[1m]', 'opus[1m]', 'まだ無いモデル'])(
-    '既知の一覧に無くても通す: %s',
-    (raw) => {
-      expect(parseModelSettingValue(raw)).toEqual({ ok: true, model: raw });
-    },
-  );
+  it.each([
+    'opus',
+    'sonnet',
+    'claude-opus-5-5',
+    'claude-opus-5-5[1m]',
+    'opus[1m]',
+    'まだ無いモデル',
+  ])('既知の一覧に無くても通す: %s', (raw) => {
+    expect(parseModelSettingValue(raw)).toEqual({ ok: true, model: raw });
+  });
 
   it('前後の空白を落とす', () => {
     expect(parseModelSettingValue('  claude-opus-5-5\n')).toEqual({

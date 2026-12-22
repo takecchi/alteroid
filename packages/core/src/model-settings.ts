@@ -26,8 +26,7 @@ export const modelSettingSchema = z.object({
 export type ModelSetting = z.infer<typeof modelSettingSchema>;
 
 export type ModelSettingsRead =
-  | { state: 'ok'; settings: Record<string, ModelSetting> }
-  | { state: 'unreadable'; reason: string };
+  { state: 'ok'; settings: Record<string, ModelSetting> } | { state: 'unreadable'; reason: string };
 
 // 空白・制御文字（NUL を含む）を含まない1語。ゼロ幅や不可視の空白も弾く: 見えない文字が入ったモデル名は目で見て直せない
 const FORBIDDEN_IN_MODEL = /[\p{Cc}\p{Cf}\p{Z}]/u;

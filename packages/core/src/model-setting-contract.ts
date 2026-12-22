@@ -21,7 +21,8 @@ export async function verifyModelSettingStoreContract(store: ModelSettingStore):
   if (reread.state !== 'ok' || reread.settings['clone']?.model !== 'claude-opus-5-5') {
     fail(`指定を読み戻せない: ${JSON.stringify(reread)}`);
   }
-  if (reread.settings['clone']?.updatedAt !== saved.updatedAt) fail('updatedAt が読み戻しで変わった');
+  if (reread.settings['clone']?.updatedAt !== saved.updatedAt)
+    fail('updatedAt が読み戻しで変わった');
   if (reread.settings['manager'] !== undefined) fail('指定していない層に指定が在る');
 
   // 置き換え（upsert）。別の層は動かない。層の名前は文字列で、将来の層も入る

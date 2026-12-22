@@ -13,6 +13,7 @@ import type {
   Stores,
   TokenPoolService,
   ManualTokenTry,
+  ModelTrialResult,
   VacuumFullControl,
 } from '@alteroid/core';
 import {
@@ -50,6 +51,7 @@ import { memoryRoutes } from './app-routes-memory.js';
 import { authRoutes } from './app-routes-auth.js';
 import { workspaceRoutes } from './app-routes-workspace.js';
 import { tokensRoutes } from './app-routes-tokens.js';
+import { modelSettingsRoutes } from './app-routes-model-settings.js';
 import { profileRoutes } from './app-routes-profile.js';
 import { pluginsRoutes } from './app-routes-plugins.js';
 import { credentialsRoutes } from './app-routes-credentials.js';
@@ -119,6 +121,8 @@ export interface AppDeps {
   tokens?: TokenPoolService;
   // 鍵を1回試す口（人間の手動。`startTokenTrialWatch` の自動の試しとは間隔を共有しない）。無ければ `POST /tokens/:id/try` は 400
   tokenTry?: ManualTokenTry;
+  // 指定のモデルで本物の1ターンを1回試す口（`PUT /model-settings/:layer` の保存前の確認。`runModelTrial`）。無ければ確認は `unverified`（試せなかった）になり、`force` が無いと保存しない
+  modelTrial?: (model: string) => Promise<ModelTrialResult>;
   // 鍵ごとの枠の観測（#6633）。無ければ `GET /tokens` は `loads` を載せない
   tokenLoads?: () => readonly { tokenId: string; state: AccountUsageState }[];
   // 無ければ `storage.state` は `unknown`: 確かめる手段が無いことを `ok` に化けさせない。毎リクエストでは叩かない。
@@ -451,6 +455,8 @@ export function createApp(deps: AppDeps) {
     .route('/', credentialsRoutes(deps))
 
     .route('/', tokensRoutes(deps))
+
+    .route('/', modelSettingsRoutes(deps))
 
     .route('/', workspaceRoutes(ctx))
 
