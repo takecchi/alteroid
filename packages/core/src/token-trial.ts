@@ -76,7 +76,8 @@ export interface TokenTrialPort {
   // 試しが走るモデル（別名でも完全な id でもよい）。試しの結果を記録する口（recordTrialVerdict / recordTrialSuccess）へ渡す。無ければ系列は決まらず、鍵まるごとの記録になる
   readonly model?: string;
   // 使われている系列ごとの代表のモデル（clone の系列が先頭。#6973 の3）。無いか空なら `model` だけで試す
-  modelsInUse?(): readonly string[];
+  // 設定で版つき id に替わりうるので、呼ぶたびに今の値から作る（非同期でもよい）
+  modelsInUse?(): readonly string[] | Promise<readonly string[]>;
   // `options.model` を渡さなければ `model` で試す
   trial(
     token: { id: string } & TokenCredential,
@@ -90,10 +91,10 @@ export interface TokenTrialModel {
   family?: ModelFamily;
 }
 
-export function trialModelsOf(
+export async function trialModelsOf(
   port: Pick<TokenTrialPort, 'model' | 'modelsInUse'>,
-): TokenTrialModel[] {
-  const inUse = port.modelsInUse?.() ?? [];
+): Promise<TokenTrialModel[]> {
+  const inUse = (await port.modelsInUse?.()) ?? [];
   const models = foldModelsByFamily(
     inUse.length > 0 ? inUse : port.model === undefined ? [] : [port.model],
   );

@@ -4,6 +4,7 @@ import {
   MODEL_SETTING_LAYERS,
   MODEL_SETTINGS_APPLIES_FROM,
   WORKER_MODEL_ENV_KEY,
+  decideCloneModel,
   isModelSettingLayer,
   noteDroppedRecord,
   parseModelSettingValue,
@@ -11,6 +12,7 @@ import {
   resolveCloneModel,
   type ModelSetting,
   type ModelSettingLayer,
+  type ModelSettingsRead,
   type ModelTrialResult,
 } from '@alteroid/core';
 import { describeRoute } from 'hono-openapi';
@@ -89,6 +91,38 @@ function describeEnvDefault(envDefault: View['layers'][number]['envDefault']): s
   return '環境変数の既定（値は不明）';
 }
 
+function effectiveOf(
+  deps: AppDeps,
+  layer: ModelSettingLayer,
+  read: ModelSettingsRead,
+): View['layers'][number]['effective'] {
+  if (layer === 'clone') {
+    const decided = decideCloneModel(read, deps.env ?? process.env);
+    const open = deps.clone.currentModel ?? decided.model;
+    return {
+      model: decided.model,
+      source: decided.source === 'default' ? 'builtin' : decided.source,
+      ...(open === decided.model ? {} : { openSessionModel: open }),
+      ...(decided.settingsUnreadable === undefined
+        ? open === decided.model
+          ? {}
+          : {
+              note: `いま開いているセッションは ${open} のまま（次に開くセッションから ${decided.model}）`,
+            }
+        : { note: `指定が読めないので環境変数の既定で開く（${decided.settingsUnreadable}）` }),
+    };
+  }
+  const setting = read.state === 'ok' ? read.settings[layer] : undefined;
+  if (setting !== undefined) return { model: setting.model, source: 'setting' };
+  return {
+    source: 'runner_env',
+    note:
+      read.state === 'ok'
+        ? `指定が無いので runner の環境変数 ${ENV_KEY_OF[layer]}（無ければ組み込みの既定）で起きる。値は runner が名乗ったもの（envDefault）`
+        : `指定が読めない（${read.reason}）ので runner の環境変数で起こす`,
+  };
+}
+
 async function viewOf(deps: AppDeps): Promise<View> {
   const read = await deps.stores.modelSettings.read();
   const settings: Record<string, ModelSetting> = read.state === 'ok' ? read.settings : {};
@@ -106,6 +140,7 @@ async function viewOf(deps: AppDeps): Promise<View> {
   return {
     layers: MODEL_SETTING_LAYERS.map((layer) => ({
       layer,
+      effective: effectiveOf(deps, layer, read),
       // 読めないときは欄ごと載せない: null（指定なし）と読ませて、黙って既定へ倒さない
       ...(read.state === 'ok' ? { setting: settings[layer] ?? null } : {}),
       envDefault: envDefaultOf(deps, layer),

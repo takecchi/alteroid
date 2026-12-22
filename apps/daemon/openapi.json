@@ -6290,6 +6290,59 @@
                           "workerModel": {
                             "type": "string"
                           },
+                          "modelStatus": {
+                            "type": "object",
+                            "properties": {
+                              "manager": {
+                                "type": "object",
+                                "properties": {
+                                  "requested": {
+                                    "type": "string"
+                                  },
+                                  "origin": {
+                                    "type": "string",
+                                    "enum": ["setting", "runner"]
+                                  },
+                                  "reported": {
+                                    "type": "string"
+                                  },
+                                  "reportedNote": {
+                                    "type": "string"
+                                  },
+                                  "mismatch": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": ["origin", "mismatch"],
+                                "additionalProperties": false
+                              },
+                              "worker": {
+                                "type": "object",
+                                "properties": {
+                                  "requested": {
+                                    "type": "string"
+                                  },
+                                  "origin": {
+                                    "type": "string",
+                                    "enum": ["setting", "runner"]
+                                  },
+                                  "reported": {
+                                    "type": "string"
+                                  },
+                                  "reportedNote": {
+                                    "type": "string"
+                                  },
+                                  "mismatch": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": ["origin", "mismatch"],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": ["manager", "worker"],
+                            "additionalProperties": false
+                          },
                           "request": {
                             "type": "string"
                           },
@@ -6675,6 +6728,59 @@
                           },
                           "workerModel": {
                             "type": "string"
+                          },
+                          "modelStatus": {
+                            "type": "object",
+                            "properties": {
+                              "manager": {
+                                "type": "object",
+                                "properties": {
+                                  "requested": {
+                                    "type": "string"
+                                  },
+                                  "origin": {
+                                    "type": "string",
+                                    "enum": ["setting", "runner"]
+                                  },
+                                  "reported": {
+                                    "type": "string"
+                                  },
+                                  "reportedNote": {
+                                    "type": "string"
+                                  },
+                                  "mismatch": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": ["origin", "mismatch"],
+                                "additionalProperties": false
+                              },
+                              "worker": {
+                                "type": "object",
+                                "properties": {
+                                  "requested": {
+                                    "type": "string"
+                                  },
+                                  "origin": {
+                                    "type": "string",
+                                    "enum": ["setting", "runner"]
+                                  },
+                                  "reported": {
+                                    "type": "string"
+                                  },
+                                  "reportedNote": {
+                                    "type": "string"
+                                  },
+                                  "mismatch": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": ["origin", "mismatch"],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": ["manager", "worker"],
+                            "additionalProperties": false
                           },
                           "request": {
                             "type": "string"
@@ -31787,6 +31893,87 @@
                           },
                           "workerModel": {
                             "type": "string"
+                          },
+                          "modelPlacement": {
+                            "type": "object",
+                            "properties": {
+                              "manager": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "worker": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "placedAt": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                              },
+                              "reportedManager": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "reportedAt": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                              }
+                            },
+                            "additionalProperties": false
+                          },
+                          "modelStatus": {
+                            "type": "object",
+                            "properties": {
+                              "manager": {
+                                "type": "object",
+                                "properties": {
+                                  "requested": {
+                                    "type": "string"
+                                  },
+                                  "origin": {
+                                    "type": "string",
+                                    "enum": ["setting", "runner"]
+                                  },
+                                  "reported": {
+                                    "type": "string"
+                                  },
+                                  "reportedNote": {
+                                    "type": "string"
+                                  },
+                                  "mismatch": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": ["origin", "mismatch"],
+                                "additionalProperties": false
+                              },
+                              "worker": {
+                                "type": "object",
+                                "properties": {
+                                  "requested": {
+                                    "type": "string"
+                                  },
+                                  "origin": {
+                                    "type": "string",
+                                    "enum": ["setting", "runner"]
+                                  },
+                                  "reported": {
+                                    "type": "string"
+                                  },
+                                  "reportedNote": {
+                                    "type": "string"
+                                  },
+                                  "mismatch": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": ["origin", "mismatch"],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": ["manager", "worker"],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -32829,6 +33016,87 @@
                         },
                         "workerModel": {
                           "type": "string"
+                        },
+                        "modelPlacement": {
+                          "type": "object",
+                          "properties": {
+                            "manager": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "worker": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "placedAt": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                            },
+                            "reportedManager": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "reportedAt": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                            }
+                          },
+                          "additionalProperties": false
+                        },
+                        "modelStatus": {
+                          "type": "object",
+                          "properties": {
+                            "manager": {
+                              "type": "object",
+                              "properties": {
+                                "requested": {
+                                  "type": "string"
+                                },
+                                "origin": {
+                                  "type": "string",
+                                  "enum": ["setting", "runner"]
+                                },
+                                "reported": {
+                                  "type": "string"
+                                },
+                                "reportedNote": {
+                                  "type": "string"
+                                },
+                                "mismatch": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": ["origin", "mismatch"],
+                              "additionalProperties": false
+                            },
+                            "worker": {
+                              "type": "object",
+                              "properties": {
+                                "requested": {
+                                  "type": "string"
+                                },
+                                "origin": {
+                                  "type": "string",
+                                  "enum": ["setting", "runner"]
+                                },
+                                "reported": {
+                                  "type": "string"
+                                },
+                                "reportedNote": {
+                                  "type": "string"
+                                },
+                                "mismatch": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": ["origin", "mismatch"],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": ["manager", "worker"],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -38556,6 +38824,26 @@
                             "type": "string",
                             "enum": ["clone", "manager", "worker"]
                           },
+                          "effective": {
+                            "type": "object",
+                            "properties": {
+                              "model": {
+                                "type": "string"
+                              },
+                              "source": {
+                                "type": "string",
+                                "enum": ["setting", "env", "builtin", "runner_env"]
+                              },
+                              "openSessionModel": {
+                                "type": "string"
+                              },
+                              "note": {
+                                "type": "string"
+                              }
+                            },
+                            "required": ["source"],
+                            "additionalProperties": false
+                          },
                           "setting": {
                             "anyOf": [
                               {
@@ -38623,7 +38911,7 @@
                             "additionalProperties": false
                           }
                         },
-                        "required": ["layer", "envDefault"],
+                        "required": ["layer", "effective", "envDefault"],
                         "additionalProperties": false
                       }
                     },
@@ -38781,6 +39069,26 @@
                             "type": "string",
                             "enum": ["clone", "manager", "worker"]
                           },
+                          "effective": {
+                            "type": "object",
+                            "properties": {
+                              "model": {
+                                "type": "string"
+                              },
+                              "source": {
+                                "type": "string",
+                                "enum": ["setting", "env", "builtin", "runner_env"]
+                              },
+                              "openSessionModel": {
+                                "type": "string"
+                              },
+                              "note": {
+                                "type": "string"
+                              }
+                            },
+                            "required": ["source"],
+                            "additionalProperties": false
+                          },
                           "setting": {
                             "anyOf": [
                               {
@@ -38848,7 +39156,7 @@
                             "additionalProperties": false
                           }
                         },
-                        "required": ["layer", "envDefault"],
+                        "required": ["layer", "effective", "envDefault"],
                         "additionalProperties": false
                       }
                     },
@@ -39134,6 +39442,26 @@
                             "type": "string",
                             "enum": ["clone", "manager", "worker"]
                           },
+                          "effective": {
+                            "type": "object",
+                            "properties": {
+                              "model": {
+                                "type": "string"
+                              },
+                              "source": {
+                                "type": "string",
+                                "enum": ["setting", "env", "builtin", "runner_env"]
+                              },
+                              "openSessionModel": {
+                                "type": "string"
+                              },
+                              "note": {
+                                "type": "string"
+                              }
+                            },
+                            "required": ["source"],
+                            "additionalProperties": false
+                          },
                           "setting": {
                             "anyOf": [
                               {
@@ -39201,7 +39529,7 @@
                             "additionalProperties": false
                           }
                         },
-                        "required": ["layer", "envDefault"],
+                        "required": ["layer", "effective", "envDefault"],
                         "additionalProperties": false
                       }
                     },

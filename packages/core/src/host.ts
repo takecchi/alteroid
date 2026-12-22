@@ -96,6 +96,9 @@ export interface ClonePluginLoadObservation {
 export type PostPersistOutcome = 'persisted' | 'unavailable';
 
 export interface CloneHost {
+  /** いま開いているクローンのセッションのモデル（読むだけ。設定を置いた直後は次にセッションを開くまで変わらない）。 */
+  readonly currentModel?: string;
+
   post(event: InboxEvent): void;
 
   // 受信箱のメモリにも積まない: 積むと、失敗を受けた呼び手の送り直しと二重に届くため

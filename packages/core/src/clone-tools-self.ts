@@ -402,6 +402,7 @@ function renderSelfStatusFull(args: {
   runtime: SelfStatusRuntime;
   runnerModels: SelfStatusRunnerModels;
   runnerAnthropicRoutes: SelfStatusRunnerRoutes;
+  modelSettingLines: readonly string[] | undefined;
   runnerNotes: string[];
   memorySize: string;
   ledger: string;
@@ -411,10 +412,11 @@ function renderSelfStatusFull(args: {
   journalRetention: string;
   peerReach: string[];
 }): string {
-  const { runtime, runnerModels, runnerAnthropicRoutes } = args;
+  const { runtime, runnerModels, runnerAnthropicRoutes, modelSettingLines } = args;
   return [
     describeCloneRuntime({
       ...runtime,
+      ...(modelSettingLines === undefined ? {} : { modelSettingLines }),
       ...(runnerModels === undefined ? {} : { runnerModels }),
       ...(runnerAnthropicRoutes === undefined ? {} : { runnerAnthropicRoutes }),
     }),
@@ -451,6 +453,12 @@ async function readSelfStatusFull(
     runnerAnthropicRoutes = await context.runnerAnthropicRoutes?.();
   } catch (error) {
     runnerNotes.push(renderSelfStatusRunnerUnreadable('接続中の runner の SDK の接続先', error));
+  }
+  let modelSettingLines: readonly string[] | undefined;
+  try {
+    modelSettingLines = await context.modelSettingLines?.();
+  } catch (error) {
+    runnerNotes.push(renderSelfStatusRunnerUnreadable('モデルの設定', error));
   }
   const [memorySize, ledger, codexAuth, turnTiming, httpTiming, journalRetention] =
     await Promise.all([
@@ -490,6 +498,7 @@ async function readSelfStatusFull(
     runtime,
     runnerModels,
     runnerAnthropicRoutes,
+    modelSettingLines,
     runnerNotes,
     memorySize,
     ledger,

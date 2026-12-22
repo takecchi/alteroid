@@ -6,7 +6,7 @@ import {
   resultFailureOf,
   type SdkFailure,
 } from './sdk-failure.js';
-import { modelFamilySchema } from './token-model-scope.js';
+import { reportedModelMismatch } from './model-match.js';
 import type { TokenCandidateVerdict } from './token-candidate.js';
 import { runTokenTrial, type RunTokenTrialOptions, type TokenTrialQuery } from './token-trial.js';
 
@@ -63,27 +63,8 @@ async function* observed(
   }
 }
 
-// `[1m]` のような接尾辞は別名にも完全な id にも付く。比べるのは接尾辞を除いた部分
-function withoutSuffix(model: string): string {
-  return model.replace(/\[[^\]]*\]$/, '').trim();
-}
-
-// 別名（`opus` など）は SDK が版へ解決するので、返ってきた id と文字列では比べない。完全な id だけを比べる
-function isFullModelId(model: string): boolean {
-  const base = withoutSuffix(model).toLowerCase();
-  return !(modelFamilySchema.options as readonly string[]).includes(base);
-}
-
-/**
- * 指定した id が、SDK の報告した実際のモデルと食い違っていないか。日付の接尾辞（`claude-opus-5-5-20260101`）は食い違いに数えない。
- * 食い違うのは、指定が黙って別のモデルに置き換わった疑い。
- */
-export function reportedModelMismatch(requested: string, reported: string): boolean {
-  if (!isFullModelId(requested)) return false;
-  const want = withoutSuffix(requested).toLowerCase();
-  const got = withoutSuffix(reported).toLowerCase();
-  return !(got.startsWith(want) || want.startsWith(got));
-}
+// 比べ方は表示側と共有する（`model-match.ts`）。ここへ書き直さない
+export { reportedModelMismatch };
 
 export function classifyModelTrial(input: {
   requested: string;

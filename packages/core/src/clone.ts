@@ -180,6 +180,7 @@ import {
   renderMemoryDocuments,
   renderMemoryDocumentsWithBake,
 } from './memory.js';
+import { MODEL_SETTINGS_APPLIES_FROM, type ModelSettingsRead } from './model-settings.js';
 import { resolveModelTier } from './model-tier.js';
 import { heuristicChars } from './quantity.js';
 import { resolvePermissionModeFor, type PermissionModeName } from './permission-mode.js';
@@ -346,11 +347,38 @@ function appendReply(turn: Turn, text: string): void {
 
 export const CLONE_MODEL = 'opus';
 
-// 途中で読み直さない: 走行中の SDK セッションのモデルは差し替えられず、読み直すと蒸留のサイドクエリだけがずれるため
+// セッションを開くときにだけ読み直す（`#openSessionModel`）: 走行中の SDK セッションのモデルは差し替えられず、途中で読み直すと蒸留のサイドクエリだけがずれるため
 export const CLONE_MODEL_ENV_KEY = 'ALTEROID_CLONE_MODEL';
 
 export function resolveCloneModel(env: NodeJS.ProcessEnv = process.env): string {
   return resolveModelTier(env, CLONE_MODEL_ENV_KEY, CLONE_MODEL);
+}
+
+export type CloneModelSource = 'setting' | 'env' | 'default';
+
+export interface CloneModelDecision {
+  model: string;
+  source: CloneModelSource;
+  /** 設定が読めなかったときの理由。読めないときは環境変数の既定へ倒すが、倒したことは見える形で残す。 */
+  settingsUnreadable?: string;
+}
+
+/**
+ * クローンのセッションを開くときのモデルを決める。優先は「設定 > 環境変数 `ALTEROID_CLONE_MODEL` > 組み込みの既定」。
+ * 設定が読めないときは、開くのを止めず環境変数の既定で開く（クローンが止まると人間が設定を直す入口も要らなくなるため）。
+ * 黙らない: 呼び手が `settingsUnreadable` を日誌と `self_status` に出す。
+ */
+export function decideCloneModel(
+  read: ModelSettingsRead,
+  env: NodeJS.ProcessEnv = process.env,
+): CloneModelDecision {
+  const fromEnv = {
+    model: resolveCloneModel(env),
+    source: placedCloneModel(env) === null ? ('default' as const) : ('env' as const),
+  };
+  if (read.state === 'unreadable') return { ...fromEnv, settingsUnreadable: read.reason };
+  const setting = read.settings.clone?.model;
+  return setting === undefined ? fromEnv : { model: setting, source: 'setting' };
 }
 
 // 「既定と違うか」で言い換えない: 置いた値が既定と同じでも「置いた」であり、`self_status` が返すのは承認が置かれているかのため
@@ -770,11 +798,16 @@ class Clone implements CloneHost {
     asked: new Set(),
   };
   readonly #managers: ManagerPool;
-  // 本セッションと蒸留のサイドクエリで同じものを使う: 片方だけ帯が違うと、蒸留＝人格の書き手だけが別の頭になるため
-  readonly #model: string;
+  // 本セッションと蒸留のサイドクエリで同じものを使う: 片方だけ帯が違うと、蒸留＝人格の書き手だけが別の頭になるため。
+  // 書くのはセッションを開くとき（`#openSessionModel`）だけ。開いている途中で設定が変わっても、そのセッションの蒸留・上限の観測・プロンプトの控えは変わらない
+  #model: string;
+  /** 構築時に渡された環境（セッションを開くたびに、設定が無いときの既定としてここから解く）。 */
+  readonly #envSource: NodeJS.ProcessEnv;
   readonly #self: SelfFacts | undefined;
-  /** `#model` が既定（`CLONE_MODEL`）から差し替えられているか（`self_status` の材料）。 */
-  readonly #modelOverridden: boolean;
+  /** `#model` の出所（`self_status` の材料）。 */
+  #modelSource: CloneModelSource;
+  /** 設定が読めず環境変数の既定で開いたときの理由。次に設定が読めたら消える。 */
+  #modelSettingsUnreadable: string | undefined;
   // `#observedPermissionMode` と1本にしない: 頼んだ値と SDK が init で報告した値の片方だけだと、頼んだ値が通っていないことに気づけないため
   readonly #permissionMode: PermissionModeName;
   readonly #humanPriority: boolean;
@@ -1182,8 +1215,10 @@ class Clone implements CloneHost {
             () => this.#secretValueRedactor(),
           );
     const envSource = env ?? process.env;
+    this.#envSource = envSource;
+    // 最初のセッションを開くまでの値（環境変数の既定）。開くたびに `#openSessionModel` が設定込みで決め直す
     this.#model = resolveCloneModel(envSource);
-    this.#modelOverridden = placedCloneModel(envSource) !== null;
+    this.#modelSource = placedCloneModel(envSource) === null ? 'default' : 'env';
     this.#permissionMode = permissionMode ?? resolveClonePermissionMode(envSource);
     this.#humanPriority = humanPriority ?? resolveCloneHumanPriority(envSource);
     this.#mergedBatchLimit = mergedBatchLimit ?? MERGED_BATCH_SIZE_LIMIT;
@@ -1382,6 +1417,14 @@ class Clone implements CloneHost {
 
   claudeCodeVersion(): string | null {
     return this.#claudeCodeVersion;
+  }
+
+  /**
+   * いま開いている（最後に開いた）クローンのセッションのモデル。鍵の系列の見分けと試しが使う。
+   * 設定を置いた直後は、次にセッションを開くまで変わらない（開いている途中のセッションを差し替えないため）。
+   */
+  get currentModel(): string {
+    return this.#model;
   }
 
   /** デーモンの HTTP 層から一覧・生ログへ降りるための口。 */
@@ -4547,7 +4590,61 @@ class Clone implements CloneHost {
     }));
   }
 
+  /**
+   * このセッションが使うモデルを、設定（`stores.modelSettings`）→ `ALTEROID_CLONE_MODEL` → 既定の順で決め直す。
+   * 読み直すのはセッションを開くときだけ（新規・resume・鍵の回転の開き直しはどれも `#buildSessionSpec` を通る）。
+   * 設定が読めないときは環境変数の既定で開き、変わったときだけ日誌へ残す（毎回書かない）。
+   */
+  async #openSessionModel(): Promise<void> {
+    let read: ModelSettingsRead;
+    try {
+      read = await this.#stores.modelSettings.read();
+    } catch (error) {
+      read = { state: 'unreadable', reason: reasonOf(error) };
+    }
+    const decided = decideCloneModel(read, this.#envSource);
+    const unreadableBefore = this.#modelSettingsUnreadable;
+    this.#model = decided.model;
+    this.#modelSource = decided.source;
+    this.#modelSettingsUnreadable = decided.settingsUnreadable;
+    if (decided.settingsUnreadable !== undefined && unreadableBefore === undefined) {
+      await this.#journalSelf(
+        'outbound',
+        `${EXCHANGE_KIND_DECISION_PREFIX}モデルの設定が読めなかったので、環境変数の既定（${decided.model}）でクローンのセッションを開いた（理由: ${decided.settingsUnreadable}）`,
+      );
+    }
+  }
+
+  /** 開いているセッションのモデルを、システムプロンプトの「層の対応」の行へ載せる（起動時に焼いた値を使うと、設定を変えた後に古い名前を名乗る）。 */
+  #selfWithModel(): SelfFacts | undefined {
+    return this.#self === undefined
+      ? undefined
+      : { ...this.#self, models: { ...this.#self.models, clone: this.#model } };
+  }
+
+  /** `self_status` に出す、マネージャー・作業者のモデルの設定の行。読むだけ（書く口は足さない）。 */
+  async #modelSettingLines(): Promise<string[]> {
+    const read = await this.#stores.modelSettings.read();
+    if (read.state === 'unreadable') {
+      return [
+        `設定を読めなかった（理由: ${read.reason}）。いま新しく起こすと runner の環境変数のモデルになる`,
+      ];
+    }
+    const describe = (layer: 'manager' | 'worker', label: string): string => {
+      const setting = read.settings[layer];
+      return setting === undefined
+        ? `${label}: 設定なし（runner の環境変数、無ければ組み込みの既定）`
+        : `${label}: ${setting.model}（設定。${setting.updatedAt} に ${setting.updatedBy}）`;
+    };
+    return [
+      describe('manager', 'マネージャー'),
+      describe('worker', '作業者'),
+      MODEL_SETTINGS_APPLIES_FROM,
+    ];
+  }
+
   async #buildSessionSpec(resume: string | null): Promise<AgentCloneSessionSpec> {
+    await this.#openSessionModel();
     const readAt = new Date().toISOString();
     const documents = await this.#stores.persona.documents();
     const { text: memory, bake: memoryBake } = renderMemoryDocumentsWithBake(documents);
@@ -4559,9 +4656,10 @@ class Clone implements CloneHost {
     // 前のセッションの印を持ち越さない: 載せる必要が無い索引をもう一度会話へ積むため（`#memoryIndexRefreshPending` の doc「下ろすのは …と `#buildSessionSpec`」）
     this.#distillMemory.takeMemoryIndexRefreshPending();
 
+    const self = this.#selfWithModel();
     const systemPrompt = buildCloneSystemPrompt({
       memory,
-      ...(this.#self === undefined ? {} : { self: this.#self }),
+      ...(self === undefined ? {} : { self }),
     });
     this.#distillMemory.recordBuiltSizes(systemPrompt.length, memory.length);
 
@@ -4583,7 +4681,7 @@ class Clone implements CloneHost {
 
     return {
       model: this.#model,
-      modelPlaced: this.#modelOverridden,
+      modelPlaced: this.#modelSource !== 'default',
       permissionMode: this.#permissionMode,
       input: this.#inputStream(),
       tools,
@@ -4647,6 +4745,7 @@ class Clone implements CloneHost {
       ...(this.#scheduler === undefined ? {} : { scheduler: this.#scheduler }),
       runtime: () => this.#runtimeFacts(),
       runnerModels: () => collectRunnerModelLines(this.#managers),
+      modelSettingLines: () => this.#modelSettingLines(),
       runnerAnthropicRoutes: () => collectRunnerRouteLines(this.#managers),
       memoryCause: () => (this.#sdkSession.turn?.kind === 'distill' ? 'distill' : 'clone'),
       // 渡さないと `inbox_remove_many` は1件も消さずに断る
@@ -4712,8 +4811,12 @@ class Clone implements CloneHost {
       revision: resolveBuildRevision(),
       buildTime: resolveBuildTime(),
       declaredModel: this.#model,
-      modelOverridden: this.#modelOverridden,
+      modelOverridden: this.#modelSource !== 'default',
       modelEnvKey: CLONE_MODEL_ENV_KEY,
+      modelSource: this.#modelSource,
+      ...(this.#modelSettingsUnreadable === undefined
+        ? {}
+        : { modelSettingsUnreadable: this.#modelSettingsUnreadable }),
       sdkModel: this.#sdkModel,
       effort: this.#effort,
       requestedEffort: null,
@@ -5193,7 +5296,7 @@ class Clone implements CloneHost {
       plugins,
       systemPrompt: buildCloneSystemPrompt({
         memory,
-        ...(this.#self === undefined ? {} : { self: this.#self }),
+        ...(this.#selfWithModel() === undefined ? {} : { self: this.#selfWithModel() }),
       }),
       // 身元を捕まえない組み立て（#4880。この行は変えていない）: 本セッションが走っている間に鍵が回っても、本セッションの身元を新しい鍵で上書きしないため。
       env: this.#childEnvWithoutIdentityCapture(),

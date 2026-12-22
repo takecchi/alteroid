@@ -154,8 +154,8 @@ export function startTokenTrialWatch(options: TokenTrialWatchOptions): TokenTria
   }
 
   // 全体の冷却が生きていれば使われている系列を全部、そうでなければ冷却が生きている系列のうち使われているものだけを試す
-  function entriesToTry(token: AgentToken, at: number): TokenTrialModel[] {
-    const inUse = trialModelsOf(options.trial);
+  async function entriesToTry(token: AgentToken, at: number): Promise<TokenTrialModel[]> {
+    const inUse = await trialModelsOf(options.trial);
     const globalCooling = token.cooldownUntil !== undefined && token.cooldownUntil > at;
     if (globalCooling) return inUse;
     // モデルの分からない試し（口がモデルを持たない構成）は今までどおり1回試す
@@ -168,7 +168,7 @@ export function startTokenTrialWatch(options: TokenTrialWatchOptions): TokenTria
 
   async function runOneTrial(token: AgentToken, at: number): Promise<void> {
     lastTriedAt.set(token.id, now());
-    const entries = entriesToTry(token, at);
+    const entries = await entriesToTry(token, at);
     if (entries.length === 0) return;
     await runTrials(token, entries);
   }

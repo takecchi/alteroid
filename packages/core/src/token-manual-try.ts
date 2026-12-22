@@ -136,7 +136,7 @@ export function createManualTokenTry(options: ManualTokenTryOptions): ManualToke
 
       const results: ManualTokenTryModelResult[] = [];
       let lastOutcome: TokenRotationOutcome | undefined;
-      const entries = trialModelsOf(options.trial);
+      const entries = await trialModelsOf(options.trial);
       for (const entry of entries) {
         let verdict: TokenCandidateVerdict;
         try {

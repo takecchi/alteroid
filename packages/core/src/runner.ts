@@ -282,6 +282,7 @@ import { type PendingRequest, RunnerRequestQueue } from './runner-request-queue.
 import { RunnerResumeState } from './runner-resume-state.js';
 import { RunnerTurnTally } from './runner-turn-tally.js';
 import { WorkerToolWatch, type WorkerToolWatchClock } from './runner-worker-tool-watch.js';
+import type { PlacedModels } from './model-placement.js';
 import { RunnerFenceError } from './runner-protocol.js';
 import { definedProps } from './defined-props.js';
 import type {
@@ -1770,6 +1771,7 @@ class Host implements RunnerHost {
     request: string,
     cwd: string,
     agentToken: string | undefined,
+    models: PlacedModels | undefined,
   ): RunnerSession {
     const sessionGeneration = randomUUID();
     // セッションごとに持つ（host の集合に直接足さない）: 終わり方が分かるのは閉じた後で、それまでは守る側のままにするため
@@ -1787,6 +1789,7 @@ class Host implements RunnerHost {
         managerTools: this.#managerTools,
         delegationSubreaper: this.#delegationSubreaper,
         agentToken,
+        models,
       }),
       ...this.#sessionOverrides,
       env: this.#env,
@@ -1917,6 +1920,7 @@ class Host implements RunnerHost {
       command.request,
       command.cwd,
       command.agentToken?.value,
+      command.models,
     );
     try {
       session.acceptLease(command.lease);
@@ -2006,6 +2010,7 @@ class Host implements RunnerHost {
         command.request,
         command.cwd,
         command.agentToken?.value,
+        command.models,
       );
       let parked: ParkedPeers | undefined;
       try {
@@ -2638,6 +2643,8 @@ interface RunnerSessionOptions {
   credentials?: CredentialStore;
   /** このセッションだけが使う Claude の鍵（#6633）。在れば host の袋の同じ名前より上に重なる。 */
   agentToken?: string;
+  /** デーモンの設定が決めたモデル（`runnerStartCommandSchema.models`）。在る層は runner の環境変数より優先する。 */
+  models?: PlacedModels;
   permissionMode: ManagerPermissionMode;
   bashGuard: BashGuardMode;
   codexAuth: CodexChatgptAuthHandle;
@@ -2721,6 +2728,8 @@ class RunnerSession {
   readonly #childUser: RunnerChildUser | undefined;
   readonly #credentials: CredentialStore | undefined;
   readonly #agentToken: string | undefined;
+  // セッションを作るときに凍る（`agentToken` と同じ）。鍵の回転の開き直しも同じ値で開く: 途中で設定を変えても走っているセッションは変わらない
+  readonly #models: PlacedModels | undefined;
   readonly #permissionMode: ManagerPermissionMode;
   readonly #bashGuard: BashGuardMode;
   readonly #bashGuardInspector: RunnerBashGuard;
@@ -2965,6 +2974,7 @@ class RunnerSession {
     this.#queryFn = options.queryFn;
     this.#credentials = options.credentials;
     this.#agentToken = options.agentToken;
+    this.#models = options.models;
     this.#permissionMode = options.permissionMode;
     this.#bashGuard = options.bashGuard;
     this.#profileEnv = options.profileEnv;
@@ -4122,8 +4132,11 @@ class RunnerSession {
     const bashGuards = this.#sessionBashGuards();
     return {
       input: this.#inputStream(inputGate),
-      model: resolveManagerModel(this.#env),
-      modelPlaced: placedEnvValue(this.#env, MANAGER_MODEL_ENV_KEY) !== null,
+      // デーモンの設定が在ればそれ、無ければ今までどおり runner の環境変数（黙って別のモデルへ倒さない）
+      model: this.#models?.manager ?? resolveManagerModel(this.#env),
+      modelPlaced:
+        this.#models?.manager !== undefined ||
+        placedEnvValue(this.#env, MANAGER_MODEL_ENV_KEY) !== null,
       permissionMode: this.#permissionMode,
       systemPromptAppend: withReportLanguageParagraph(
         buildManagerSystemPrompt({
@@ -4145,7 +4158,7 @@ class RunnerSession {
       workerPrompt: withReportLanguageParagraph(buildWorkerPrompt(bashGuards), reportLanguage),
       ...(reportLanguage === 'off' ? {} : { reportLanguage }),
       // 省略しない: SDK の既定は親の継承で、省くとマネージャーを差し替えた人が作業者まで巻き添えで動かすため
-      workerModel: resolveWorkerModel(this.#env),
+      workerModel: this.#models?.worker ?? resolveWorkerModel(this.#env),
       cwd: this.#cwd,
       env: childEnv,
       managerAutoMemoryEnabled: resolveManagerAutoMemoryEnabled(this.#env),
@@ -4943,6 +4956,10 @@ class RunnerSession {
       ...(event.runtime.pluginLoad === null ? {} : { pluginLoad: event.runtime.pluginLoad }),
       // `mcp_servers` が読めなかった（null）なら欄ごと省く: 「観測していない」を「0本」として運ばないため
       ...(event.runtime.mcpServers === null ? {} : { mcpServers: event.runtime.mcpServers }),
+      // 実際のモデルが取れなかった（null・空）なら欄ごと省く: 指定の値で埋めない
+      ...(event.runtime.model === null || event.runtime.model.length === 0
+        ? {}
+        : { reportedModel: event.runtime.model }),
     });
     return;
   }

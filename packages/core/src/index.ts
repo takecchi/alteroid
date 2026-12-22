@@ -20,6 +20,22 @@ export {
   runModelTrial,
   type ModelTrialResult,
 } from './model-trial.js';
+export {
+  REPORTED_NOT_YET_NOTE,
+  WORKER_REPORTED_NOTE,
+  describeLayerModelStatus,
+  describeManagerModelStatus,
+  managerModelStatusOf,
+  modelPlacementSchema,
+  placedModelsOf,
+  placedModelsSchema,
+  placementFromSettings,
+  type LayerModelOrigin,
+  type LayerModelStatus,
+  type ManagerModelStatus,
+  type ModelPlacement,
+  type PlacedModels,
+} from './model-placement.js';
 /** HTTP の要求ごとの時間（#5089）。DB の数え方はストアのプールが、窓の集計と日誌の行はデーモンが使う。 */
 export { RequestTiming, currentRequestTiming, runWithRequestTiming } from './request-timing.js';
 export {
@@ -758,6 +774,7 @@ export {
   type RunnerStagedAttachmentMeta,
   RUNNER_CAPABILITY_MANAGER_OUTBOX,
   RUNNER_CAPABILITY_TRANSCRIPT_TAIL,
+  RUNNER_CAPABILITY_MODEL_PLACEMENT,
   RUNNER_CAPABILITY_MANAGER_PEERS,
   runnerResumeCommandSchema,
   runnerSessionOpenResultSchema,
@@ -842,7 +859,10 @@ export {
   MAX_UTF8_BYTES_PER_CODE_POINT,
   createClone,
   placedClonePermissionMode,
+  decideCloneModel,
   resolveCloneModel,
+  type CloneModelDecision,
+  type CloneModelSource,
   staleObservedRecoveryForBlockedKey,
 } from './clone.js';
 export {

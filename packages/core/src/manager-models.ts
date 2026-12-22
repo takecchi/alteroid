@@ -1,30 +1,47 @@
 import { ANTHROPIC_ROUTE_NONE_LINE } from './anthropic-route-env.js';
 import type { ManagerPool } from './manager.js';
+import {
+  describeManagerModelStatus,
+  managerModelStatusOf,
+  type ManagerModelStatus,
+  type ModelPlacement,
+} from './model-placement.js';
 
 type ManagerModelSource = Pick<ManagerPool, 'runnerReportedModels'>;
 
 export interface ManagerModels {
   managerModel?: string;
   workerModel?: string;
+  /** 指定（出所つき）・SDK が報告した実際の id・食い違い。起こした時点の記録か報告が在る委譲だけに付く。 */
+  modelStatus?: ManagerModelStatus;
 }
 
-/** runner が `hello` で名乗った値だけを返す。デーモンの環境変数や既定の帯では埋めない: 動いていないモデルを名乗ることになるため。 */
+/**
+ * runner が `hello` で名乗った値を返す。デーモンの環境変数や既定の帯では埋めない: 動いていないモデルを名乗ることになるため。
+ * 起こした時点で設定が置いたモデルが在る層は、その値（実際に載せた値）を `managerModel` / `workerModel` にし、`modelStatus` を足す。
+ */
 export function managerModelsOf(
   pool: ManagerModelSource | undefined,
-  summary: { runnerId?: string | undefined },
+  summary: { runnerId?: string | undefined; modelPlacement?: ModelPlacement | undefined },
 ): ManagerModels {
-  if (summary.runnerId === undefined) return {};
-  const models = pool?.runnerReportedModels(summary.runnerId);
-  if (models === undefined) return {};
+  const models =
+    summary.runnerId === undefined ? undefined : pool?.runnerReportedModels(summary.runnerId);
+  const placement = summary.modelPlacement;
+  const managerModel = placement?.manager ?? models?.manager;
+  const workerModel = placement?.worker ?? models?.worker;
   return {
-    ...(models.manager === undefined ? {} : { managerModel: models.manager }),
-    ...(models.worker === undefined ? {} : { workerModel: models.worker }),
+    ...(managerModel === undefined ? {} : { managerModel }),
+    ...(workerModel === undefined ? {} : { workerModel }),
+    ...(placement === undefined
+      ? {}
+      : { modelStatus: managerModelStatusOf({ placement, runnerModels: models }) }),
   };
 }
 
 export const MODEL_UNKNOWN_LABEL = '不明（名乗りを受けていない）';
 
 export function describeManagerModels(models: ManagerModels): string {
+  if (models.modelStatus !== undefined) return describeManagerModelStatus(models.modelStatus);
   return `マネージャー ${models.managerModel ?? '不明'} / 作業者 ${models.workerModel ?? '不明'}`;
 }
 
