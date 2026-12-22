@@ -160,15 +160,16 @@ describe('クローン — queueStatus（待ち状況）', () => {
     t.clone.post(said('三番目', 'conv-a', 'cm-3'));
     const firstStartedAt = t.clone.queueStatus('conv-a').current?.startedAt ?? '';
 
-    // 時計が進むまで待つ（実時間の固定待ちにしない）: 同じミリ秒だと「最初の束より後」を測れない
-    await waitFor(() => Date.now() > Date.parse(firstStartedAt), '時計が進む');
+    // 時計が進むのを待たない（壁時計を条件にした待ちは置かない。scripts/clone-test-no-wallclock-deadlines.test.ts）: 放した時刻より前でないことで、先客の束の時刻を引き継いでいないことを見る
+    const releasedAt = Date.now();
     t.release();
     await waitFor(() => t.inputs.length === 2, 'まとめたターンが始まる');
     const merged = t.clone.queueStatus('conv-a').current;
     expect(t.inputs[1]).toContain('三番目');
     expect(merged?.kinds).toEqual(['human_message']);
     expect(merged?.ownConversation).toBe(true);
-    expect(Date.parse(merged?.startedAt ?? '')).toBeGreaterThan(Date.parse(firstStartedAt));
+    expect(Date.parse(merged?.startedAt ?? '')).toBeGreaterThanOrEqual(releasedAt);
+    expect(Date.parse(merged?.startedAt ?? '')).toBeGreaterThanOrEqual(Date.parse(firstStartedAt));
 
     t.openAll();
     await waitFor(() => t.clone.queueStatus('conv-a').current === null, '答え終わる');
