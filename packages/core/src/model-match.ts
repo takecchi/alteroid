@@ -11,6 +11,15 @@ function isFullModelId(model: string): boolean {
   return !(modelFamilySchema.options as readonly string[]).includes(base);
 }
 
+// 前方一致にしない: `claude-opus-5-5` を頼んで `claude-opus-5` が答えても一致に見え、版の取り違えを見逃すため
+const DATE_SUFFIX = /^-\d{8}$/;
+
+function sameOrDated(longer: string, base: string): boolean {
+  return (
+    longer === base || (longer.startsWith(base) && DATE_SUFFIX.test(longer.slice(base.length)))
+  );
+}
+
 /**
  * 指定したモデルが、SDK の報告した実際のモデルと食い違っていないか。設定の確認（`model-trial.ts`）と、走っている委譲・クローンの
  * 「指定と実際」の表示（`model-placement.ts`）が同じ規則を使う（2か所に書くと片方だけ直って食い違う）。
@@ -27,5 +36,5 @@ export function reportedModelMismatch(requested: string, reported: string): bool
   }
   const want = withoutSuffix(requested).toLowerCase();
   const got = withoutSuffix(reported).toLowerCase();
-  return !(got.startsWith(want) || want.startsWith(got));
+  return !(sameOrDated(got, want) || sameOrDated(want, got));
 }
