@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { json, Providers, sse, stubFetch, storeTestBaseUrl } from '../test-support';
@@ -139,6 +140,57 @@ describe('useTopology', () => {
     );
     await waitFor(() => expect(text('status')).toBe('offline'));
     expect(text('observed')).toBe('-');
+  });
+
+  it('hideIdleAfterMs が URL に載り、値が変わると張り直す。前の値の snapshot は捨てる', async () => {
+    const stub = stubFetch((url, init) => {
+      if (!url.includes('/topology/stream')) return undefined;
+      const hidden = url.includes('hideIdleAfterMs=3600000');
+      return sse(
+        [
+          {
+            event: 'snapshot',
+            data: snap(hidden ? '2026-10-04T01:00:00.000Z' : '2026-10-04T02:00:00.000Z'),
+          },
+        ],
+        {
+          keepOpen: true,
+          signal: init?.signal,
+        },
+      );
+    });
+    function Toggle() {
+      const [hide, setHide] = useState(true);
+      const live = useTopology(hide ? { hideIdleAfterMs: 3_600_000 } : {});
+      return (
+        <div>
+          <button onClick={() => setHide(!hide)}>toggle</button>
+          <div data-testid="status">{live.status}</div>
+          <div data-testid="observed">{live.snapshot?.observedAt ?? '-'}</div>
+        </div>
+      );
+    }
+    render(
+      <Providers>
+        <Toggle />
+      </Providers>,
+    );
+
+    await waitFor(() => expect(text('observed')).toBe('2026-10-04T01:00:00.000Z'));
+    expect(stub.calls.filter((url) => url.includes('/topology/stream'))).toEqual([
+      expect.stringMatching(/\/topology\/stream\?hideIdleAfterMs=3600000$/),
+    ]);
+
+    fireEvent.click(screen.getByText('toggle'));
+    // 押した直後の描画で前の値の地図を出さない
+    expect(text('observed')).toBe('-');
+    expect(text('status')).toBe('connecting');
+    await waitFor(() => expect(text('observed')).toBe('2026-10-04T02:00:00.000Z'));
+    expect(
+      stub.calls
+        .filter((url) => url.includes('/topology/stream'))
+        .map((url) => url.endsWith('/topology/stream')),
+    ).toEqual([false, true]);
   });
 
   it('アンマウントで中断する', async () => {

@@ -403,6 +403,10 @@ function liveRunnersOf(runners: TopologySnapshot['runners']): SceneRunner[] {
   return [...out.values()];
 }
 
+// 稼働状況の地図は、仕事なしになってこの時間たったマネージャーを既定で隠す（デーモンへ `hideIdleAfterMs` として渡す）。画面の文言もここから作る。
+export const TOPOLOGY_IDLE_HIDE_AFTER_HOURS = 1;
+export const TOPOLOGY_IDLE_HIDE_AFTER_MS = TOPOLOGY_IDLE_HIDE_AFTER_HOURS * 60 * 60 * 1000;
+
 export const IDLE_COLLAPSE_THRESHOLD = 3;
 export const IDLE_GROUP_ID = 'idle-group';
 

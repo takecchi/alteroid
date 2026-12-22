@@ -1150,6 +1150,15 @@ export const topologyResponseSchema = z.object({
   ),
   managers: z.array(topologyManagerSchema),
   managersOmitted: z.number().int().nonnegative().optional(),
+  // `hideIdleAfterMs` を渡した呼びで、1本でも落としたときだけ載る（予算より前に落とした本数）。0 なら欄ごと無い。
+  managersHidden: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      '`hideIdleAfterMs` を渡したときに、手が空いてその時間たったために `managers` から外した委譲の本数。予算で省いた分（`managersOmitted`）とは別。0 なら欄ごと無い。',
+    ),
   // `managers` が空でも「走っているマネージャーは居ない」とは限らない: 壊れた行は `managers` に数えられないため、第3の状態として別に言う。
   unreadable: z.array(unreadableJobSchema).optional(),
   // 1件でも在るときだけ載せる: 欄が無いことは「呼ばれていない」ではなく「観測していない」でありうる。

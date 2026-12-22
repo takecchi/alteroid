@@ -27,6 +27,11 @@ const journalStreamQuery = z.object({
   type: z.string().optional(),
 });
 
+// 渡さない呼びの応答を1バイトも変えない（`.optional()`。既定を付けない）。`z.coerce.number()` は空文字を 0 にするが、`min(1)` で 400 になる。
+const topologyQuery = z.object({
+  hideIdleAfterMs: z.coerce.number().int().min(1).optional(),
+});
+
 export function topologyRoutes(ctx: AppContext, deps: AppDeps) {
   const {
     stores,
@@ -165,12 +170,25 @@ export function topologyRoutes(ctx: AppContext, deps: AppDeps) {
             '`lastActivityAt`（作業者の道具実行）の時刻だけ。作業者は `managerId` × `agentType` で束ねる。' +
             '台帳の行が読めない（版ずれ・手編集）委譲が在るときだけ、`unreadable`（`GET /managers` の ' +
             '`unreadable` と同じ形。issue #2705）を載せる——`managers` が空でも「居ない」とは限らない。' +
-            '0件なら鍵ごと無い。',
+            '0件なら鍵ごと無い。' +
+            '`hideIdleAfterMs`（正の整数・ミリ秒）を渡すと、手が空いて（`done` / `stopped`）その時間たち、' +
+            '注意の印（失敗・未報告・未 push・背景処理・返事待ち・器の消失など）が無い委譲を、' +
+            '文字数の予算の計算より前に落とし、落とした本数を `managersHidden` で返す。' +
+            '渡さなければ応答は変わらない（`managersHidden` も無い）。',
           responses: {
             200: jsonResponse('稼働の地図。', topologyResponseSchema),
+            400: errorResponse(INVALID_QUERY_DESCRIPTION),
           },
         }),
-        async (c) => c.json(topologyResponseSchema.parse(await topology.snapshot())),
+        queryParams(topologyQuery),
+        async (c) => {
+          const { hideIdleAfterMs } = c.req.valid('query');
+          return c.json(
+            topologyResponseSchema.parse(
+              await topology.snapshot(hideIdleAfterMs === undefined ? {} : { hideIdleAfterMs }),
+            ),
+          );
+        },
       )
 
       .get(
@@ -182,16 +200,20 @@ export function topologyRoutes(ctx: AppContext, deps: AppDeps) {
             '`event: snapshot` に `GET /topology` と同じ形。開いたとき1回、以後は内容が変わった' +
             'ときだけ送る。**組めなかったときは、失敗が続く間の最初の1回だけ `event: unavailable`' +
             '（`data: {"error": "<種別だけ>"}`。本文は載せない）を送り、立ち直った最初の組み直しは' +
-            '内容が同じでも必ず `snapshot` で送る**（黙って止まったように見えない）。**コメント行（`:` で始まる行）の heartbeat が周期的に流れる。**',
+            '内容が同じでも必ず `snapshot` で送る**（黙って止まったように見えない）。**コメント行（`:` で始まる行）の heartbeat が周期的に流れる。**' +
+            '`hideIdleAfterMs` は `GET /topology` と同じ（手が空いてその時間たった委譲を落とす）。',
           responses: {
             200: {
               description: 'SSE ストリーム。',
               content: { 'text/event-stream': { schema: resolver(topologyResponseSchema) } },
             },
+            400: errorResponse(INVALID_QUERY_DESCRIPTION),
           },
         }),
-        (c) =>
-          streamSSE(c, async (stream) => {
+        queryParams(topologyQuery),
+        (c) => {
+          const { hideIdleAfterMs } = c.req.valid('query');
+          return streamSSE(c, async (stream) => {
             let wake: (() => void) | null = null;
             let closed = false;
             let dirty = false;
@@ -240,6 +262,7 @@ export function topologyRoutes(ctx: AppContext, deps: AppDeps) {
                     const snapshot = topologyResponseSchema.parse(
                       await topology.snapshot({
                         maxAgeMs: fromEvent ? topologyDebounceMs : 1000,
+                        ...(hideIdleAfterMs === undefined ? {} : { hideIdleAfterMs }),
                       }),
                     );
                     failing = false;
@@ -279,7 +302,8 @@ export function topologyRoutes(ctx: AppContext, deps: AppDeps) {
             } finally {
               unsubscribe();
             }
-          }),
+          });
+        },
       )
   );
 }

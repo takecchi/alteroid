@@ -28,6 +28,25 @@ describe('topologyStream', () => {
     ]);
   });
 
+  it('hideIdleAfterMs を渡すとクエリに載る。渡さなければ URL は変わらない', async () => {
+    const urls: string[] = [];
+    const client = createAlteroidClient({
+      baseUrl: 'http://127.0.0.1:1',
+      fetch: (request) => {
+        urls.push(request.url);
+        return Promise.resolve(new Response('', { status: 200 }));
+      },
+    });
+
+    for await (const _ of client.topologyStream({ hideIdleAfterMs: 3_600_000 })) void _;
+    for await (const _ of client.topologyStream({})) void _;
+
+    expect(urls).toEqual([
+      'http://127.0.0.1:1/topology/stream?hideIdleAfterMs=3600000',
+      'http://127.0.0.1:1/topology/stream',
+    ]);
+  });
+
   it('ok でない応答は投げる（黙って空のストリームにしない）', async () => {
     const client = createAlteroidClient({
       baseUrl: 'http://127.0.0.1:1',

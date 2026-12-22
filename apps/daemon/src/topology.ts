@@ -8,6 +8,7 @@ import {
   type RunnerRegistry,
   type UnreadableJob,
 } from '@alteroid/core';
+import { isEmptyCompleteUnpushedWorkObservation } from '@alteroid/core/unpushed-work-observation-format';
 import type { z } from 'zod';
 
 import type { topologyResponseSchema } from './openapi.js';
@@ -71,6 +72,44 @@ function isOnTopology(manager: ManagerSummary, nowMs: number): boolean {
   // 読めない時刻は「直近」と決めない: 古いものを居座らせないため。
   if (Number.isNaN(updated)) return false;
   return nowMs - updated <= TOPOLOGY_ENDED_WINDOW_MS;
+}
+
+// 画面の「仕事なし」の判定（`topology-scene.ts` の `managerStatus` → `idle`）を使わない: 画面が受け取るのは予算で切った後の抜粋で、注意の印の欄も載っていないため。予算より前に落とすには、台帳の行そのものから判定する必要がある。
+// 迷うものは偽（出す）へ倒す: 隠すのは「もう動いていない・何の印も無い」と言い切れる行だけ。
+export function isIdleLongOnTopology(
+  manager: ManagerSummary,
+  nowMs: number,
+  afterMs: number,
+): boolean {
+  if (manager.status !== 'done' && manager.status !== 'stopped') return false;
+  if (isStoppedByUsage(manager)) return false;
+  if (manager.awaitingBackground !== undefined || manager.waiting.length > 0) return false;
+  if (
+    manager.lastFailure !== undefined ||
+    manager.lastUnreported !== undefined ||
+    manager.lastSystemError !== undefined ||
+    manager.runnerLostSince !== undefined ||
+    manager.runnerVanished !== undefined ||
+    manager.sessionMissingSince !== undefined ||
+    manager.heldMessages !== undefined ||
+    manager.rescueStash !== undefined ||
+    manager.pendingPeerApprovals !== undefined ||
+    manager.silentTurn !== undefined
+  ) {
+    return false;
+  }
+  if ((manager.toolUseStallPending?.length ?? 0) > 0) return false;
+  if ((manager.classifierDenials?.length ?? 0) > 0) return false;
+  if ((manager.liveBackgroundTasks ?? 0) > 0 || (manager.detachedProcesses ?? 0) > 0) return false;
+  const observation = manager.lastUnpushedWorkObservation;
+  if (observation !== undefined && !isEmptyCompleteUnpushedWorkObservation(observation)) {
+    return false;
+  }
+  const since = Date.parse(
+    manager.status === 'done' ? (manager.doneSince ?? manager.updatedAt) : manager.updatedAt,
+  );
+  if (Number.isNaN(since)) return false;
+  return nowMs - since >= afterMs;
 }
 
 function mayShowRunningTool(manager: ManagerSummary): boolean {
@@ -171,6 +210,8 @@ export interface TopologyInputs {
   tokenLabels?: ReadonlyMap<string, string>;
   // クローンのセッションが使っている鍵の id。分からなければ欄を出さない（現役で埋めない）
   cloneTokenId?: string;
+  // 指したときだけ、仕事なしになってこの時間たった委譲を予算の計算より前に落とす（`managersHidden`）。無ければ応答は1文字も変わらない
+  hideIdleAfterMs?: number;
 }
 
 function topologyTokenOf(
@@ -197,14 +238,19 @@ export function buildTopologySnapshot(input: TopologyInputs): TopologySnapshot {
     ...topologyTokenOf(input.cloneTokenId, input.tokenLabels),
   };
 
-  const onMap = input.managers
-    .filter((manager) => isOnTopology(manager, input.nowMs))
-    .sort(
-      (a, b) =>
-        rank(a) - rank(b) ||
-        b.startedAt.localeCompare(a.startedAt) ||
-        a.managerId.localeCompare(b.managerId),
-    );
+  const listed = input.managers.filter((manager) => isOnTopology(manager, input.nowMs));
+  const { hideIdleAfterMs } = input;
+  // 予算より前に落とす: 隠す行が予算を食うと、隠してはいけない行が押し出されるため。
+  const onMap = (
+    hideIdleAfterMs === undefined
+      ? listed
+      : listed.filter((manager) => !isIdleLongOnTopology(manager, input.nowMs, hideIdleAfterMs))
+  ).sort(
+    (a, b) =>
+      rank(a) - rank(b) ||
+      b.startedAt.localeCompare(a.startedAt) ||
+      a.managerId.localeCompare(b.managerId),
+  );
 
   const managers: TopologyManager[] = [];
   let used = 0;
@@ -223,6 +269,7 @@ export function buildTopologySnapshot(input: TopologyInputs): TopologySnapshot {
     used += size;
   }
   const managersOmitted = onMap.length - managers.length;
+  const managersHidden = listed.length - onMap.length;
 
   const shown = new Set(managers.map((manager) => manager.managerId));
   const links = input.activity.links().filter((link) => {
@@ -262,6 +309,7 @@ export function buildTopologySnapshot(input: TopologyInputs): TopologySnapshot {
     })),
     managers,
     ...(managersOmitted > 0 ? { managersOmitted } : {}),
+    ...(managersHidden > 0 ? { managersHidden } : {}),
     // 1件でも在るときだけ載せる: 0件で空配列を作ると「読めない行は無い」と読めるため。
     ...(input.unreadable !== undefined && input.unreadable.length > 0
       ? { unreadable: [...input.unreadable] }
@@ -381,9 +429,13 @@ interface TopologyServiceDeps {
   now?: () => number;
 }
 
+const CACHE_KEEP_MS = 60_000;
+
 interface TopologySnapshotOptions {
   // 日誌の追記を受けた再計算と `GET /topology` は 0 のままにする: 直前の出来事を取りこぼさないため。
   maxAgeMs?: number;
+  // 仕事なしになってこの時間たった委譲を落とす（`TopologyInputs.hideIdleAfterMs`）。無ければ従来どおり
+  hideIdleAfterMs?: number;
 }
 
 export interface TopologyService {
@@ -392,9 +444,15 @@ export interface TopologyService {
 
 export function createTopologyService(deps: TopologyServiceDeps): TopologyService {
   const now = deps.now ?? Date.now;
-  let cached: { at: number; value: TopologySnapshot } | null = null;
+  // 絞りの値ごとに分ける: 引数なしの分と混ぜると、絞った地図が引数なしの呼びへ、またその逆が返る。
+  // 値は呼び手が決められるので、古い行は組むたびに捨てる（値を変え続ける呼びで増え続けない）。
+  const cached = new Map<number | 'all', { at: number; value: TopologySnapshot }>();
+  const inflight = new Map<number | 'all', { at: number; promise: Promise<TopologySnapshot> }>();
 
-  async function build(): Promise<TopologySnapshot> {
+  async function build(
+    key: number | 'all',
+    hideIdleAfterMs: number | undefined,
+  ): Promise<TopologySnapshot> {
     const nowMs = now();
     const { managers, unreadable } = await deps.clone.managers.listWithUnreadable();
     // 読めなくても地図は出す: ラベルは飾りで、無ければ id だけを出せば足りるため
@@ -413,24 +471,30 @@ export function createTopologyService(deps: TopologyServiceDeps): TopologyServic
       ...(deps.cloneModel === undefined ? {} : { cloneModel: deps.cloneModel }),
       ...(tokenLabels === undefined ? {} : { tokenLabels }),
       ...(cloneTokenId === undefined ? {} : { cloneTokenId }),
+      ...(hideIdleAfterMs === undefined ? {} : { hideIdleAfterMs }),
     });
-    cached = { at: nowMs, value };
+    for (const [other, entry] of cached) {
+      if (nowMs - entry.at > CACHE_KEEP_MS) cached.delete(other);
+    }
+    cached.set(key, { at: nowMs, value });
     return value;
   }
-
-  let inflight: { at: number; promise: Promise<TopologySnapshot> } | null = null;
 
   return {
     async snapshot(options) {
       const maxAgeMs = options?.maxAgeMs ?? 0;
+      const hideIdleAfterMs = options?.hideIdleAfterMs;
+      const key = hideIdleAfterMs ?? 'all';
       if (maxAgeMs > 0) {
-        if (cached !== null && now() - cached.at < maxAgeMs) return cached.value;
-        if (inflight !== null && now() - inflight.at < maxAgeMs) return inflight.promise;
+        const hit = cached.get(key);
+        if (hit !== undefined && now() - hit.at < maxAgeMs) return hit.value;
+        const running = inflight.get(key);
+        if (running !== undefined && now() - running.at < maxAgeMs) return running.promise;
       }
-      const promise = build();
-      inflight = { at: now(), promise };
+      const promise = build(key, hideIdleAfterMs);
+      inflight.set(key, { at: now(), promise });
       const clear = (): void => {
-        if (inflight?.promise === promise) inflight = null;
+        if (inflight.get(key)?.promise === promise) inflight.delete(key);
       };
       promise.then(clear, clear);
       return promise;

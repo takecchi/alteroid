@@ -26,6 +26,10 @@ export interface HomeOptions {
   schedule?: { entries: unknown[]; unreadable?: unknown[] } | 'fail';
   progress?: unknown | 'fail';
   topology?: { frames: { event: string; data: unknown; after?: PromiseLike<unknown> }[] };
+  /** 地図の購読の URL ごとに流すものを変える（絞りの引数で応答が変わる試験用）。`topology` より先に見る。 */
+  topologyFramesFor?: (
+    url: string,
+  ) => { event: string; data: unknown; after?: PromiseLike<unknown> }[];
   hold?: ('approvals' | 'managers' | 'progress' | 'reports' | 'schedule' | 'usage')[];
   /** `/status` の応答。省略は「繋がらない」（帯は何も出さない）。 */
   status?: unknown;
@@ -82,6 +86,9 @@ export function homeRoute(options: HomeOptions = {}): Route {
   const usageOption = options.usage ?? { rows: [], since: null, beforeLedger: false };
   return (url, init) => {
     if (url.includes('/topology/stream')) {
+      if (options.topologyFramesFor !== undefined) {
+        return sse(options.topologyFramesFor(url), { keepOpen: true, signal: init?.signal });
+      }
       return options.topology === undefined
         ? undefined
         : sse(options.topology.frames, { keepOpen: true, signal: init?.signal });

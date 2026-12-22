@@ -1,4 +1,9 @@
-import { parseSseJson, readSse } from '@alteroid/logic';
+import {
+  TOPOLOGY_IDLE_HIDE_AFTER_HOURS,
+  TOPOLOGY_IDLE_HIDE_AFTER_MS,
+  parseSseJson,
+  readSse,
+} from '@alteroid/logic';
 
 import { stderr, stdout } from './terminal-out.js';
 
@@ -182,6 +187,12 @@ export function renderTopology(view: TopologyView, now: number = Date.now()): st
     }
   }
 
+  if (view.managersHidden !== undefined) {
+    lines.push(
+      `      …ほか ${String(view.managersHidden)} 本を隠している（仕事なしになって ${String(TOPOLOGY_IDLE_HIDE_AFTER_HOURS)} 時間たったマネージャー。--hide-idle を外せば出る）`,
+    );
+  }
+
   if (view.unreadable !== undefined && view.unreadable.length > 0) {
     lines.push(
       '',
@@ -205,6 +216,8 @@ export function renderTopology(view: TopologyView, now: number = Date.now()): st
 interface TopologyOptions {
   json?: boolean;
   watch?: boolean;
+  // 付けたときだけ `hideIdleAfterMs` を付けて叩く。既定は今のまま（隠さない）
+  hideIdle?: boolean;
 }
 
 const CLEAR_SCREEN = '\u001b[2J\u001b[H';
@@ -218,13 +231,17 @@ export async function topologyCommand(options: TopologyOptions = {}): Promise<vo
     return;
   }
 
+  const hideIdleAfterMs = options.hideIdle === true ? TOPOLOGY_IDLE_HIDE_AFTER_MS : undefined;
+
   if (options.watch === true) {
-    await watchTopology(target, options.json === true);
+    await watchTopology(target, options.json === true, hideIdleAfterMs);
     return;
   }
 
   const client = createClient(target.baseUrl, target.headers);
-  const response = await client.topology.$get();
+  const response = await client.topology.$get({
+    query: hideIdleAfterMs === undefined ? {} : { hideIdleAfterMs: String(hideIdleAfterMs) },
+  });
   if (!response.ok) {
     throw new Error(
       await describeFailedResponse(
@@ -245,6 +262,7 @@ export async function topologyCommand(options: TopologyOptions = {}): Promise<vo
 async function watchTopology(
   target: Awaited<ReturnType<typeof resolveTarget>>,
   json: boolean,
+  hideIdleAfterMs: number | undefined,
 ): Promise<void> {
   const controller = new AbortController();
   const onSigint = (): void => controller.abort();
@@ -265,7 +283,9 @@ async function watchTopology(
   try {
     let response: Response;
     try {
-      response = await fetch(`${target.baseUrl}/topology/stream`, {
+      const query =
+        hideIdleAfterMs === undefined ? '' : `?hideIdleAfterMs=${String(hideIdleAfterMs)}`;
+      response = await fetch(`${target.baseUrl}/topology/stream${query}`, {
         method: 'GET',
         headers: { ...target.headers, 'content-type': 'application/json' },
         signal: controller.signal,
