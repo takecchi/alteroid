@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { storeTestBaseUrl } from '~/test-support';
@@ -229,6 +229,70 @@ describe('切れた・組めないとき、古いと断る', () => {
       await within(mapCard()).findByText(/サーバが稼働状況の図を組めていない（ECONNREFUSED）/),
     ).toBeTruthy();
     expect(within(mapCard()).queryByText('走っているマネージャーはいません')).toBeNull();
+  });
+});
+
+describe('仕事なしになって 1 時間たったマネージャーを隠す', () => {
+  const topologyUrls = (stub: { calls: string[] }) =>
+    stub.calls.filter((url) => url.includes('/topology/stream'));
+
+  const framesFor = (url: string) =>
+    url.includes('hideIdleAfterMs=3600000')
+      ? [snapshotOf({ managers: [manager()], managersHidden: 3 })]
+      : [
+          snapshotOf({
+            managers: [manager(), manager({ managerId: 'ffffffff00000000', status: 'done' })],
+          }),
+        ];
+
+  it('既定のリクエストに引数が付き、隠した本数を言う', async () => {
+    const stub = renderHome({ topologyFramesFor: framesFor });
+
+    expect(
+      await screen.findByText(
+        /ほか 3 本を隠しています（仕事なしになって 1 時間たったマネージャー）/,
+      ),
+    ).toBeTruthy();
+    expect(topologyUrls(stub)[0]).toMatch(/\/topology\/stream\?hideIdleAfterMs=3600000$/);
+  });
+
+  it('押すと引数なしで張り直して文言が変わり、もう一度押すと隠すへ戻る', async () => {
+    const stub = renderHome({ topologyFramesFor: framesFor });
+
+    fireEvent.click(await screen.findByRole('button', { name: '全部出す' }));
+    expect(
+      await screen.findByText(/仕事なしになって 1 時間たったマネージャーも出しています/),
+    ).toBeTruthy();
+    expect(screen.queryByText(/本を隠しています/)).toBeNull();
+    expect(
+      await within(mapCard()).findByRole('button', { name: /マネージャー ffffffff/ }),
+    ).toBeTruthy();
+    expect(topologyUrls(stub).at(-1)).toMatch(/\/topology\/stream$/);
+
+    fireEvent.click(screen.getByRole('button', { name: '隠す' }));
+    expect(await screen.findByText(/ほか 3 本を隠しています/)).toBeTruthy();
+    expect(screen.queryByText(/も出しています/)).toBeNull();
+    expect(topologyUrls(stub).at(-1)).toMatch(/hideIdleAfterMs=3600000$/);
+  });
+
+  it('隠したものが無ければ、隠していると言わない。予算の省略（managersOmitted）とは別の行', async () => {
+    renderHome({
+      topologyFramesFor: () => [snapshotOf({ managers: [manager()], managersOmitted: 4 })],
+    });
+
+    expect(await screen.findByText(/ほか 4 本のマネージャーは地図に載せていない/)).toBeTruthy();
+    expect(screen.queryByText(/本を隠しています/)).toBeNull();
+  });
+
+  it('隠した本数と予算の省略が両方あれば2行で言う', async () => {
+    renderHome({
+      topologyFramesFor: () => [
+        snapshotOf({ managers: [manager()], managersOmitted: 4, managersHidden: 2 }),
+      ],
+    });
+
+    expect(await screen.findByText(/ほか 4 本のマネージャーは地図に載せていない/)).toBeTruthy();
+    expect(screen.getByText(/ほか 2 本を隠しています/)).toBeTruthy();
   });
 });
 

@@ -65,12 +65,17 @@ export interface StreamOptions {
   signal?: AbortSignal;
 }
 
+export interface TopologyStreamOptions extends StreamOptions {
+  /** 手が空いてこの時間（ミリ秒）たった委譲を地図から落とす。無ければ全部（従来どおり）。 */
+  hideIdleAfterMs?: number;
+}
+
 export interface AlteroidClient {
   api: Client<paths>;
   chat(input: ChatInput, options?: StreamOptions): AsyncGenerator<ChatMessage>;
   chatStream(conversationId: string, options?: StreamOptions): AsyncGenerator<ChatStreamMessage>;
   journalStream(options?: StreamOptions): AsyncGenerator<JournalMessage>;
-  topologyStream(options?: StreamOptions): AsyncGenerator<TopologyMessage>;
+  topologyStream(options?: TopologyStreamOptions): AsyncGenerator<TopologyMessage>;
 }
 
 // `content-type: application/json` を消さない: `chat()` は素の `fetch` で送り、SSE は openapi-fetch を通らないため。
@@ -146,7 +151,15 @@ export function createAlteroidClient(options: AlteroidClientOptions): AlteroidCl
     },
 
     async *topologyStream(streamOptions) {
-      yield* getStream('/topology/stream', streamOptions) as AsyncGenerator<TopologyMessage>;
+      // 引数なしなら URL は従来どおり（クエリを付けない）
+      const query =
+        streamOptions?.hideIdleAfterMs === undefined
+          ? ''
+          : `?hideIdleAfterMs=${String(streamOptions.hideIdleAfterMs)}`;
+      yield* getStream(
+        `/topology/stream${query}`,
+        streamOptions,
+      ) as AsyncGenerator<TopologyMessage>;
     },
   };
 }
