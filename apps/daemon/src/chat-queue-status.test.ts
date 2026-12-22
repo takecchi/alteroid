@@ -179,7 +179,11 @@ describe('GET /chat/:conversationId/queue', () => {
     const { app } = setup();
     const response = await app.request('/chat/conv-idle/queue');
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ conversationId: 'conv-idle', pending: [], current: null });
+    expect(await response.json()).toEqual({
+      conversationId: 'conv-idle',
+      pending: [],
+      current: null,
+    });
   });
 
   it('他の会話の中身を返さない: B の発言が処理中・B と A が待ち行列にあるとき、A には種類と件数だけ', async () => {
@@ -209,10 +213,15 @@ describe('GET /chat/:conversationId/queue', () => {
     }
     const body = JSON.parse(text) as QueueBody;
     expect(body.conversationId).toBe('conv-a');
-    expect(body.pending).toEqual([{ clientMessageId: 'cm-a-1', state: 'queued', ahead: 2 }]);
+    // 人間の発言は待ち行列で timer より前へ入る（`Inbox#push` の insertAfterLast）ので、A の前に居るのは B の待ちの1件だけ。timer は A の後ろ
+    expect(body.pending).toEqual([{ clientMessageId: 'cm-a-1', state: 'queued', ahead: 1 }]);
     expect(body.current).toMatchObject({ kinds: ['human_message'], ownConversation: false });
     expect(Number.isNaN(Date.parse(body.current?.startedAt ?? ''))).toBe(false);
-    expect(Object.keys(body.current ?? {}).sort()).toEqual(['kinds', 'ownConversation', 'startedAt']);
+    expect(Object.keys(body.current ?? {}).sort()).toEqual([
+      'kinds',
+      'ownConversation',
+      'startedAt',
+    ]);
 
     // 持ち主の会話 B からは、自分の発言が running で、処理中は自分の会話
     const own = (await (await app.request('/chat/conv-b-secret/queue')).json()) as QueueBody;

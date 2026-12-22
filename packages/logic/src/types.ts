@@ -8,6 +8,8 @@ export type { ChatStreamEvent, JournalEntry, TopologySnapshot } from '@alteroid/
 
 export type JournalEntryType = JournalEntry['type'];
 
+export type ChatQueueStatus = Ok<paths['/chat/{conversationId}/queue']['get']>;
+
 export type ManagerSummary = Ok<paths['/managers']['get']>['managers'][number];
 export type ManagerStatus = ManagerSummary['status'];
 export type ManagerDenial = NonNullable<ManagerSummary['denials']>[number];

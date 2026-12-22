@@ -497,7 +497,9 @@ export function chatRoutes(ctx: AppContext) {
           '**他の会話については、種類と件数以外（会話 id・本文・`clientMessageId`・task の題）を返さない。**',
         responses: {
           200: jsonResponse('待ち状況。', chatQueueStatusResponseSchema),
-          404: errorResponse('この会話は削除されている（`code: conversation_deleted`。`/stream` と同じ）。'),
+          404: errorResponse(
+            'この会話は削除されている（`code: conversation_deleted`。`/stream` と同じ）。',
+          ),
         },
       }),
       async (c) => {

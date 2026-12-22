@@ -2366,6 +2366,9 @@ export async function buildOpenApiDocument(): Promise<unknown> {
     attach() {
       throw new Error('spec 生成専用のスタブ: 購読は無い');
     },
+    queueStatus() {
+      throw new Error('spec 生成専用のスタブ: 待ち行列は無い');
+    },
     interruptTurn() {
       throw new Error('spec 生成専用のスタブ: ターンは無い');
     },
