@@ -375,6 +375,8 @@ const KINDS_BY_ENCLOSING: Record<string, Record<string, string>> = {
     '#noteTokenRecycleHeldByBackground': 'decision',
     '#noteUnproductiveUsageBlockFold': 'decision',
     '#noteUsageNotice': 'gauge',
+    // クローンのセッションを開くときのモデルの決め方（設定が読めずに環境変数の既定で開いたとき）を残す
+    '#openSessionModel': 'decision',
     '#onPreCompact': 'failure,recovery',
     '#plugins': 'decision,failure',
     // 待ちの上限で背景処理を打ち切って畳んだ1行（#6929）
@@ -492,6 +494,8 @@ const KINDS_BY_ENCLOSING: Record<string, Record<string, string>> = {
   // 担当の `session` を受けて、plugin の読み込み・MCP の接続の失敗を日誌へ書く協力者（旧 `Pool#handleSession`）。同じ検査をここへ移した。
   'manager-session.ts': {
     handle: 'decision,failure',
+    // 指定したモデルと SDK が報告した実際の id の食い違い
+    '#noteReportedModel': 'failure',
   },
   // 担当の確認要求の「配り終えた id の記憶」の間引きの日誌（旧 `Pool#askedOf`）。同じ検査をここへ移した。公開メソッド `askedOf` は `#` の付かない名前の行
   'manager-waiting.ts': {

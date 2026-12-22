@@ -294,6 +294,7 @@ describe('Pool の constructor の配線: ArchiveReceiver と受け手 5 種', (
           "nowIso": "function",
           "persist": "function",
           "rememberPluginLoad": "function",
+          "runnerManagerModel": "function",
         },
         "ManagerToolUseReceiver": {
           "journal": "function",
@@ -921,6 +922,7 @@ describe('Pool の constructor の配線: ArchiveReceiver と受け手 5 種', (
           "nowIso": "nowIso/0",
           "persist": "persist/1",
           "rememberPluginLoad": "rememberPluginLoad/2",
+          "runnerManagerModel": "runnerManagerModel/1",
         },
         "ManagerToolUseReceiver": {
           "journal": "journal/1",
