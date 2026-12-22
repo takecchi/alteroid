@@ -2,6 +2,13 @@ import { z } from 'zod';
 
 import { reportedModelMismatch } from './model-match.js';
 import { MODEL_SETTINGS_APPLIES_FROM, type ModelSettingsRead } from './model-settings.js';
+import {
+  describeLayerModelStatus,
+  describeManagerModelStatus,
+  type LayerModelOrigin,
+  type LayerModelStatus,
+  type ManagerModelStatus,
+} from './model-status-format.js';
 
 /**
  * 委譲を起こした時点でデーモンが決めたモデルの指定と、SDK が報告した実際のモデル。委譲（job）の記録に残す。
@@ -37,24 +44,6 @@ export function placedModelsOf(placement: ModelPlacement | undefined): PlacedMod
 
 export const WORKER_REPORTED_NOTE =
   '作業者の実際のモデル id は SDK の init に載らない（使用量の modelUsage のキーは層を区別しないので推定しない）';
-
-export type LayerModelOrigin = 'setting' | 'runner';
-
-export interface LayerModelStatus {
-  /** 指定した値。設定が置いていればその値、無ければ runner が名乗った値、どちらも無ければ欄ごと無い。 */
-  requested?: string;
-  /** `setting`: デーモンの設定を runner へ渡した。`runner`: runner の環境変数（無ければ組み込みの既定）に任せた。 */
-  origin: LayerModelOrigin;
-  reported?: string;
-  /** `reported` が無い理由（取れない軸を空欄や 0 にしない）。 */
-  reportedNote?: string;
-  mismatch: boolean;
-}
-
-export interface ManagerModelStatus {
-  manager: LayerModelStatus;
-  worker: LayerModelStatus;
-}
 
 export const REPORTED_NOT_YET_NOTE = 'まだ観測していない（セッションの init を受けていない）';
 
@@ -100,24 +89,8 @@ export function managerModelStatusOf(input: {
   };
 }
 
-export function describeLayerModelStatus(label: string, status: LayerModelStatus): string {
-  const origin =
-    status.origin === 'setting' ? '設定' : 'runner の環境変数（無ければ組み込みの既定）';
-  const requested = status.requested ?? '不明（名乗りを受けていない）';
-  const actual =
-    status.reported === undefined
-      ? `実際: ${status.reportedNote ?? '不明'}`
-      : `実際: ${status.reported}`;
-  return `${label} 指定 ${requested}（${origin}）/ ${actual}${status.mismatch ? ' ⚠ 指定と食い違う' : ''}`;
-}
-
-/** 1行。何も置かれていない委譲の出力を変えないため、呼び手は `placement` が無い・何も報告が無いときは呼ばない。 */
-export function describeManagerModelStatus(status: ManagerModelStatus): string {
-  return [
-    describeLayerModelStatus('マネージャー', status.manager),
-    describeLayerModelStatus('作業者', status.worker),
-  ].join(' ／ ');
-}
+export { describeLayerModelStatus, describeManagerModelStatus };
+export type { LayerModelOrigin, LayerModelStatus, ManagerModelStatus };
 
 export type SettingsPlacement =
   | { kind: 'none' }

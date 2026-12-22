@@ -1337,6 +1337,45 @@ tokenCommand
     },
   );
 
+const modelCommand = program
+  .command('model')
+  .description(
+    'レイヤー（clone / manager / worker）ごとのモデルの指定を見る・変える（帯の名前でも、版まで含むモデル id でも）',
+  );
+
+modelCommand
+  .command('show')
+  .alias('list')
+  .description(
+    'レイヤーごとの指定・環境変数の既定・いま起こすと何で起きるか・最後に変えた人と時刻、peer の Codex（読み取り専用）、いつから効くか',
+  )
+  .option('--json', '整形せず JSON で（機械が読む）')
+  .addHelpText('after', HELP_EXAMPLES.model)
+  .action(async (options: { json?: boolean }) => {
+    await (await import('./model.js')).modelShowCommand(options);
+  });
+
+modelCommand
+  .command('set <layer> <model>')
+  .description(
+    'レイヤーのモデルを指定する。保存の前に本物の1ターンで確かめる（存在しない id は保存しない。' +
+      '枠が無い・試せないときは理由を出して止まり、--force で確かめずに保存できる）。再起動は要らない',
+  )
+  .option('--force', '枠が無い・試せなかったときも確かめずに保存する（存在しない id は --force でも保存しない）')
+  .option('--json', '整形せず JSON で（機械が読む）')
+  .addHelpText('after', HELP_EXAMPLES.model)
+  .action(async (layer: string, model: string, options: { force?: boolean; json?: boolean }) => {
+    await (await import('./model.js')).modelSetCommand(layer, model, options);
+  });
+
+modelCommand
+  .command('unset <layer>')
+  .description('レイヤーのモデルの指定を外し、環境変数の既定へ戻す')
+  .option('--json', '整形せず JSON で（機械が読む）')
+  .action(async (layer: string, options: { json?: boolean }) => {
+    await (await import('./model.js')).modelUnsetCommand(layer, options);
+  });
+
 const daemonCommand = program.command('daemon').description('常駐デーモンの操作');
 
 daemonCommand
