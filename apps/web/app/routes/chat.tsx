@@ -86,6 +86,7 @@ import {
   pendingOwnLines,
   claimedFailedGroups,
   heldApprovalIds,
+  isBlankReply,
   hasHumanWithClientMessageId,
   isSettledApproval,
   foldedSpans,
@@ -634,7 +635,7 @@ export function ChatPane({
     return [
       ...historyLines.filter((line) => line.approval === undefined || !held.has(line.approval.id)),
       ...pending,
-    ];
+    ].filter((line) => !isBlankReply(line));
   }, [historyLines, lines, shownId, failedTurns, foldedLines]);
 
   const allRef = useLatest(all);
@@ -1104,6 +1105,8 @@ export function ChatPane({
             setTransient(`${event.tool} を実行中…`);
             break;
           case 'text':
+            // 空のチャンクでは返信の行を起こさない: 起こすと本文の無い行が道具の呼び出しごとに積まれ、「〜を実行中…」の行まで消える。日誌も空の本文には区切りを置かない（`appendReply`）
+            if (event.text === '') break;
             startReply();
             append(event.text);
             break;

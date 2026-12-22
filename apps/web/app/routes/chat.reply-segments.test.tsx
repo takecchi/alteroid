@@ -170,6 +170,24 @@ describe('分かれた返信は、起きた順に別の行で出る（#3593）',
     end.open();
   });
 
+  it('道具の後ごとに空の text が届いても、「…」だけの行は積まれず、「〜を実行中…」の1行だけが出る', async () => {
+    const end = gate();
+    await sendAndStream(
+      [
+        text('返事です。'),
+        ...['ToolSearch', 'memory_append', 'schedule_update'].flatMap((name) => [
+          tool(name),
+          text(''),
+        ]),
+      ],
+      { last: end.promise },
+    );
+    await screen.findByText('schedule_update を実行中…');
+    expect(order().slice(-2)).toEqual(['返事です。', 'schedule_update を実行中…']);
+    expect(order().filter((item) => item === '' || item === '…')).toEqual([]);
+    end.open();
+  });
+
   const attachments = (name: string) => ({
     event: 'attachments',
     data: {

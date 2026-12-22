@@ -400,6 +400,19 @@ export function pendingOwnLines(
   return pending;
 }
 
+// 本文も添付も無いクローンの行は描かない: 見せる物が無く、描けば意味の分からない空の行が積まれるため。
+// 照合（pendingOwnLines）からは外さない: 引き取りの連結は空の行を含めて数えているので、描く直前で落とす
+export function isBlankReply(line: Line): boolean {
+  return (
+    line.role === 'clone' &&
+    line.text === '' &&
+    (line.attachments?.length ?? 0) === 0 &&
+    line.turnFailure === undefined &&
+    line.approval === undefined &&
+    line.withdrawn !== true
+  );
+}
+
 export function heldApprovalIds(pending: Line[]): Set<string> {
   const ids = new Set<string>();
   for (const line of pending) if (line.approval !== undefined) ids.add(line.approval.id);
