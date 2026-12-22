@@ -538,12 +538,12 @@ describe('解除ブロック（#releaseRequested が立っているとき）', (
         "segments": {
           "stale-release-flag": [
             "journal(human/inbound/conv) 一件目 @+1",
-            "journal(self/outbound) [計器] 利用上限に当たった。この文言で仕事 @+103",
-            "emit(usage_limited) @+107",
-            "journal(human/inbound/conv) 二件目 @+109",
-            "journal(human/outbound/conv) わかった @+121",
-            "emit(done) @+139",
-            "inbox.remove(evt-一件目) @+145",
+            "journal(self/outbound) [計器] 利用上限に当たった。この文言で仕事 @+105",
+            "emit(usage_limited) @+109",
+            "journal(human/inbound/conv) 二件目 @+111",
+            "journal(human/outbound/conv) わかった @+123",
+            "emit(done) @+141",
+            "inbox.remove(evt-一件目) @+147",
           ],
         },
         "sessions": 1,

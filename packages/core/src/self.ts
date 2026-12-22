@@ -212,7 +212,7 @@ export function describeCloneRuntime(facts: CloneRuntimeFacts): string {
     // 指定と実際が食い違うときだけ印を足す（一致のときの字面は変えない）
     `- ${CLONE_RUNTIME_ITEMS.sdkModel}: ${facts.sdkModel ?? unknownBecause(INIT_NOT_OBSERVED)}${
       facts.sdkModel !== null && reportedModelMismatch(facts.declaredModel, facts.sdkModel)
-        ? ` ⚠ 宣言したモデル（${facts.declaredModel}）と食い違う。指定が黙って別のモデルに置き換わった疑い`
+        ? ' ⚠ 上の指定と食い違う。指定が黙って別のモデルに置き換わった疑い'
         : ''
     }`,
     `- ${CLONE_RUNTIME_ITEMS.effort}: ${

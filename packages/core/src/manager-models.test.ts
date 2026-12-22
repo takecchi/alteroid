@@ -41,6 +41,28 @@ describe('managerModelsOf（#3921・#3947）', () => {
   });
 });
 
+describe('managerModelsOf: 設定で置いたモデルが付く委譲', () => {
+  const placement = { manager: 'claude-opus-5-5', reportedManager: 'claude-opus-5-6' };
+  it('指定（設定）・実際・食い違いを modelStatus に載せ、managerModel は置いた値にする', () => {
+    const models = managerModelsOf(POOL, { runnerId: 'r1', modelPlacement: placement });
+    expect(models.managerModel).toBe('claude-opus-5-5');
+    expect(models.workerModel).toBe('sonnet');
+    expect(models.modelStatus?.manager).toMatchObject({
+      requested: 'claude-opus-5-5',
+      origin: 'setting',
+      reported: 'claude-opus-5-6',
+      mismatch: true,
+    });
+    // 作業者の実際の id は取れないので、作らずに理由を出す
+    expect(models.modelStatus?.worker.reported).toBeUndefined();
+    expect(models.modelStatus?.worker.reportedNote).toBeDefined();
+    expect(describeManagerModels(models)).toContain('食い違う');
+  });
+  it('置いていない委譲は今までと同じ（modelStatus は付かない）', () => {
+    expect(managerModelsOf(POOL, { runnerId: 'r1' }).modelStatus).toBeUndefined();
+  });
+});
+
 describe('describeManagerModels', () => {
   it('取れない側は「不明」と書く', () => {
     expect(describeManagerModels({ managerModel: 'opus', workerModel: 'sonnet' })).toBe(

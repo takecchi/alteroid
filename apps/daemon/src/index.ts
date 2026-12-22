@@ -865,12 +865,10 @@ export async function main(): Promise<void> {
   // distill などクローンのセッションの中で走るものは、クローンの作業単位に含まれる
   // 最初のセッションが使うモデル（設定があれば設定）の系列で割り当てる。読めないときは環境変数の既定（クローン側も同じに倒す）
   const firstCloneModel = decideCloneModel(
-    await stores.modelSettings
-      .read()
-      .catch((error: unknown): ModelSettingsRead => ({
-        state: 'unreadable',
-        reason: reasonOf(error),
-      })),
+    await stores.modelSettings.read().catch((error: unknown): ModelSettingsRead => ({
+      state: 'unreadable',
+      reason: reasonOf(error),
+    })),
   ).model;
   const cloneFamily = modelFamilyOf(firstCloneModel);
   const cloneAssignmentHint =
