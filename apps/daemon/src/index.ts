@@ -50,6 +50,7 @@ import {
   tokenRotationEntry,
   probeTokenCandidate,
   runTokenTrial,
+  runModelTrial,
   installUncaughtNet,
   placedClonePermissionMode,
   placedEnvValue,
@@ -1397,6 +1398,23 @@ export async function main(): Promise<void> {
     codexAuth: codexAuthService,
     tokens: tokenPoolService,
     tokenTry: manualTokenTry,
+    // 現役の鍵で、指定のモデルの本物の1ターンを試す。鍵が無ければ試せなかった（`unverified`）と言う: 別の経路へ黙って倒さない
+    modelTrial: async (model) => {
+      const active = await stores.tokens.readActive().catch(() => null);
+      const row =
+        active?.tokenId === undefined
+          ? undefined
+          : (await stores.tokens.list()).find((token) => token.id === active.tokenId);
+      if (row?.value === undefined) {
+        return { kind: 'unverified', reason: '試しに使える現役の認証トークンがプールに無い' };
+      }
+      return runModelTrial(query, {
+        token: row.value,
+        cwd: paths.root,
+        model,
+        withheldEnvKeys: storage.withheldEnvKeys,
+      });
+    },
     tokenLoads: () => tokenLoadBook.snapshot(),
     clearSessionLog: storage.clearSessionLog,
     vacuumFull: storage.vacuumFull,

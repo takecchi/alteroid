@@ -1,4 +1,6 @@
 import {
+  MODEL_SETTING_LAYERS,
+  modelSettingSchema,
   accessTokenKindSchema,
   accessTokenOriginSchema,
   accountUsageStateSchema,
@@ -1565,6 +1567,64 @@ export const tokenTryNotTryableResponseSchema = z.object({
   error: z.string(),
   result: z.literal('not_tryable'),
   cause: z.enum(['disabled', 'invalidated', 'no_value']),
+});
+
+// 環境変数の既定。clone はデーモンが読む値（出所つき）、manager / worker は runner が名乗った値（runner ごとに違いうるので配列）。名乗りが無ければ値を作らず `note` に理由を書く
+const modelSettingEnvDefaultSchema = z.object({
+  envKey: z.string(),
+  model: z.string().optional(),
+  source: z.enum(['env', 'builtin']).optional(),
+  reported: z
+    .array(z.object({ runnerId: z.string(), label: z.string(), model: z.string() }))
+    .optional(),
+  note: z.string().optional(),
+});
+
+export const modelSettingsResponseSchema = z.object({
+  layers: z.array(
+    z.object({
+      layer: z.enum(MODEL_SETTING_LAYERS),
+      // null は「指定が無い（環境変数の既定）」。指定が読めないときは欄ごと無い（`settingsUnreadable`）: 無いと読ませて既定へ倒さない
+      setting: modelSettingSchema.nullable().optional(),
+      envDefault: modelSettingEnvDefaultSchema,
+    }),
+  ),
+  appliesFrom: z.string(),
+  settingsUnreadable: z.object({ reason: z.string() }).optional(),
+  // peer の Codex（読み取り専用。許可一覧は runner の環境変数で決まり、この API では変えない）
+  peers: z.object({
+    readOnly: z.literal(true),
+    runners: z.array(
+      z.object({ runnerId: z.string(), label: z.string(), managerPeers: runnerManagerPeersSchema }),
+    ),
+    note: z.string(),
+  }),
+});
+
+export const modelSettingsUpdateRequestSchema = z.object({
+  model: z.string(),
+  force: z.boolean().optional(),
+});
+
+export const modelSettingVerificationSchema = z.object({
+  result: z.enum(['ok', 'not_found', 'limited', 'unverified', 'unchanged']),
+  message: z.string(),
+  reason: z.string().optional(),
+  // SDK が報告した実際のモデル id（指定との食い違いは unverified になる）
+  reportedModel: z.string().optional(),
+});
+
+export const modelSettingsUpdateResponseSchema = modelSettingsResponseSchema.extend({
+  verification: modelSettingVerificationSchema,
+  warning: z.string().optional(),
+});
+
+// 保存していない（確認が通らなかった）
+export const modelSettingsRefusedResponseSchema = z.object({
+  error: z.string(),
+  verification: modelSettingVerificationSchema,
+  // `force: true` で保存できるか（not_found は強制でも保存しない）
+  forceable: z.boolean(),
 });
 
 // ここで zod の形にする: core の `dropped-record.ts` は stderr へ出す文字列とプレーンな TS の型しか持たず、zod スキーマが無いため。

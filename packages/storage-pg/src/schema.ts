@@ -606,6 +606,14 @@ export const conversationArchive = pgTable('conversation_archive', {
   archivedAt: timestamp('archived_at', { withTimezone: true, mode: 'date' }).notNull(),
 });
 
+// 層の名前をキーにした指定（`@alteroid/core` の `ModelSettingStore`）。層の名前に制約を掛けない: 後から層を足しても表は変わらない。
+export const modelSettings = pgTable('model_settings', {
+  layer: text('layer').primaryKey(),
+  model: text('model').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull(),
+  updatedBy: text('updated_by').notNull(),
+});
+
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
   dataType() {
     return 'bytea';

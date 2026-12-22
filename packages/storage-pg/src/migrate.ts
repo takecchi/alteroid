@@ -566,6 +566,13 @@ export const STATEMENTS = [
      through_at timestamptz not null,
      archived_at timestamptz not null
    )`,
+  // 層ごとのモデルの指定。層の名前は text のまま（制約を掛けない）: 蒸留や peer を後から足しても表を変えずに済ませるため。
+  `create table if not exists model_settings (
+     layer text primary key,
+     model text not null,
+     updated_at timestamptz not null,
+     updated_by text not null
+   )`,
 ] as const;
 
 /** 人間への返答（`humanReplies`）だけを持つ部分索引（#5089） */

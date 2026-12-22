@@ -96,6 +96,8 @@ type ExpectedAppSchema = {
   '/tokens/unreadable/remove': '$post';
   '/tokens/policy': '$put';
   '/tokens/:id/try': '$post';
+  '/model-settings': '$get';
+  '/model-settings/:layer': '$put' | '$delete';
   '/archive': '$get';
   '/archive/sessions': '$get';
   '/archive/:id': '$get' | '$delete';

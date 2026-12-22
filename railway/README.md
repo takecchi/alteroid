@@ -840,6 +840,7 @@ railway redeploy -s app --from-source -y
 - `integration_keys` — 外のサービスに渡した連携の鍵（sha256 だけを持つ。#3126）。消すと渡した鍵が全部効かなくなる
 - `mcp_servers` — MCP サーバの登録（#1484。人間が書いたもの。`POST /reset` も触らない）
 - `plugins`・`plugin_files` — オーナーが入れた plugin（#3835。取り元と sha を固定して入れたもの）
+- `model_settings` — レイヤーごとのモデル指定（#7008。人間が Web・CLI・API で書いたもの。環境変数の既定の上に重なる。消すと指定が環境変数の既定へ戻る）
 - `permission_grants` — 人間が承認した許可（#1491。記憶や日誌のリセットで黙って失われるべきでないとして、`POST /reset` も触らない）
 
 迷う表は残す側に倒してある。残した表の中身を消したいときは、`drop schema public cascade`（全部）か、その表だけを名前で `truncate` する。

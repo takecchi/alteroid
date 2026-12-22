@@ -16,6 +16,7 @@ import { FsConversationReadStore } from './conversation-reads.js';
 import { FsJobStore } from './jobs.js';
 import { FsJournalStore } from './journal.js';
 import { FsMcpServerStore } from './mcp-servers.js';
+import { FsModelSettingStore } from './model-settings.js';
 import { FsPluginStore } from './plugins.js';
 import { FsPersonaStore, MEMORY_INDEX_FILENAME, initialMemoryIndexJson } from './persona.js';
 import { FsPermissionGrantStore } from './permission-grants.js';
@@ -42,6 +43,7 @@ export { FsConversationArchiveStore } from './conversation-archives.js';
 export { FsJobStore } from './jobs.js';
 export { FsJournalStore } from './journal.js';
 export { FsMcpServerStore } from './mcp-servers.js';
+export { FsModelSettingStore } from './model-settings.js';
 export { FsPluginStore } from './plugins.js';
 export { FsPersonaStore } from './persona.js';
 export { FsPermissionGrantStore } from './permission-grants.js';
@@ -81,6 +83,7 @@ export function createFsStores(
     plugins: new FsPluginStore(paths.plugins),
     conversationReads: new FsConversationReadStore(paths.jobs),
     conversationArchives: new FsConversationArchiveStore(paths.jobs),
+    modelSettings: new FsModelSettingStore(paths.jobs),
     codexAuth: new FsCodexChatgptAuthStore(paths.codexAuth),
     tokens: new FsTokenPoolStore(paths.tokens),
     usage: new FsUsageStore(paths.usage),

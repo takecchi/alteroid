@@ -125,7 +125,7 @@ async function* singleTrialPrompt(): AsyncGenerator<SDKUserMessage> {
   };
 }
 
-interface RunTokenTrialOptions {
+export interface RunTokenTrialOptions {
   cwd: string;
   token: string;
   model: string;
