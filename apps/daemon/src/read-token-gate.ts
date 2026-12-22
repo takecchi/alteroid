@@ -12,6 +12,8 @@ export const READ_TOKEN_ALLOWED_ROUTES = [
   { method: 'GET', path: '/journal/retention' },
   { method: 'GET', path: '/usage' },
   { method: 'GET', path: '/self/prompt' },
+  // 読むだけを通す（書き込みの PUT / DELETE は載せない）: モデルの id は秘密ではなく、外から様子を見る側が「いま何で走っているか」を読めるほうが筋が通るため（#7008）
+  { method: 'GET', path: '/model-settings' },
 ] as const;
 
 type ReadTokenRouteVerdict = { allowed: true; route: string } | { allowed: false };

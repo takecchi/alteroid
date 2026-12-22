@@ -11,6 +11,7 @@ import type {
 } from './conversation-archive.js';
 import type { EventReceiptStore } from './event-receipt.js';
 import type { IntegrationKeyStore } from './integration-key.js';
+import type { ModelSetting, ModelSettingsRead } from './model-settings.js';
 import type {
   ConversationBaselineResult,
   ConversationOutboundIndex,
@@ -705,6 +706,20 @@ export interface ConversationArchiveStore {
   ): Promise<ConversationArchiveRecord>;
   /** 会話の記録を消す。記録が無くても（NUL を含む鍵でも）成功する。記録が読めないときは何も書き換えない（どれも既にアーカイブ済みではない）。 */
   unarchive(conversationId: string): Promise<void>;
+}
+
+/**
+ * 層ごとのモデルの指定（`model-settings.ts`）。層の名前をキーにした写像で、全員で1組。
+ * 鍵は文字列で受ける（蒸留や peer を後から足してもストアは変わらない。3つに絞るのは API の側）。環境変数は「指定が無いときの既定」で、ここには入れない。
+ * NUL: 層の名前・モデル・誰が、のどれかに NUL があれば `NulNotAllowedError` で断る（3実装とも）。
+ */
+export interface ModelSettingStore {
+  /** すべての指定。読めなければ `unreadable`（「指定が無い」と混ぜない: 黙って既定へ倒れたと見分けがつかなくなる）。 */
+  read(): Promise<ModelSettingsRead>;
+  /** 層の指定を置き換える（upsert）。`updatedAt` はストアが決める。指定が読めない状態なら、この層の指定で書き直す。 */
+  set(layer: string, input: { model: string; updatedBy: string }): Promise<ModelSetting>;
+  /** 層の指定を外す。指定が無くても成功する。読めない状態のときは何も書き換えない（壊れた中身を調べる手がかりを消さない）。 */
+  remove(layer: string): Promise<void>;
 }
 
 /**
@@ -2242,6 +2257,12 @@ export interface Stores {
    * **省略可能にしないこと**（`conversationReads` と同じ理由）。ここが任意だと、片方の器でだけアーカイブがデーモンの作り直しで消えるという能力差が生まれる。
    */
   conversationArchives: ConversationArchiveStore;
+  /**
+   * 層ごとのモデルの指定（全員で1組）。
+   *
+   * **省略可能にしないこと**（`conversationArchives` と同じ理由）。ここが任意だと、片方の器でだけ「Web・CLI から切り替えたモデルがデーモンの作り直しで消える」という能力差が生まれる（north_star 禁止1）。
+   */
+  modelSettings: ModelSettingStore;
   /**
    * 認証トークンのプール。
    *

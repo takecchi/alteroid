@@ -36,6 +36,7 @@ import {
 } from './journal-query.js';
 import { compareIsoInstant, earliestIsoInstant } from './iso-instant.js';
 import type { ConversationArchiveRecord } from './conversation-archive.js';
+import type { ModelSetting } from './model-settings.js';
 import type { ConversationReadPosition } from './conversation-read.js';
 import type { CodexChatgptAuthRecord, CodexChatgptAuthStore } from './codex-chatgpt-auth.js';
 import type {
@@ -124,6 +125,7 @@ import type {
   InboxStore,
   JobStore,
   McpServerStore,
+  ModelSettingStore,
   PluginStore,
   ConversationArchiveStore,
   ConversationReadStore,
@@ -1409,6 +1411,33 @@ export function createMemoryStores(): Stores {
     },
   };
 
+  const modelSettingRecords = new Map<string, ModelSetting>();
+  const modelSettings: ModelSettingStore = {
+    async read() {
+      return {
+        state: 'ok',
+        settings: Object.fromEntries(
+          [...modelSettingRecords].map(([layer, record]) => [layer, { ...record }]),
+        ),
+      };
+    },
+    async set(layer, input) {
+      assertNoNul('model_setting.layer', layer);
+      assertNoNul('model_setting.model', input.model);
+      assertNoNul('model_setting.updated_by', input.updatedBy);
+      const record: ModelSetting = {
+        model: input.model,
+        updatedAt: new Date().toISOString(),
+        updatedBy: input.updatedBy,
+      };
+      modelSettingRecords.set(layer, record);
+      return { ...record };
+    },
+    async remove(layer) {
+      modelSettingRecords.delete(layer);
+    },
+  };
+
   const mcpServers: McpServerStore = {
     async read() {
       return storedMcpServers === null
@@ -1800,6 +1829,7 @@ export function createMemoryStores(): Stores {
     plugins,
     conversationReads,
     conversationArchives,
+    modelSettings,
     codexAuth,
     tokens,
     usage,
