@@ -24,6 +24,7 @@ export {
 } from './permission-rule.js';
 export { describeRevisionStatus } from './revision-format.js';
 export { describeManagerPeers, type ManagerPeersView } from './manager-peers-format.js';
+export { describeManagerModelStatus, type ManagerModelStatus } from './model-status-format.js';
 export { memoryFreshnessMarker } from './memory-freshness-format.js';
 export {
   describeDroppedTraceEmpty,
