@@ -152,6 +152,8 @@ export interface Line {
   role: 'human' | 'clone' | 'system';
   text: string;
   transient?: boolean;
+  // 「順番を待っている…」の行だけ立てる: この行を描くときだけ待ち状況（`ChatQueueStatusLine`）を下に出す
+  waiting?: boolean;
   // 省略できない形にする: 足し忘れた行が「持ち主なし」として黙って混ざらず、ビルドで落ちるため
   of: string | undefined;
   // 編集の入口を出すかはこの欄の有無だけで決める: role === 'human' だけで判定すると、サーバにまだ無い楽観行にも出る
