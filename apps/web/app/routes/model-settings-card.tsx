@@ -252,7 +252,7 @@ function LayerRow({ layer, unreadable }: { layer: ModelSettingsLayer; unreadable
           className="min-w-0 flex-1 font-mono text-xs"
           value={draft}
           aria-label={`${label}のモデル`}
-          placeholder="例: opus / claude-opus-5-5（帯の名前でも版つきの id でも）"
+          placeholder="帯の名前（opus など）でも、版まで含むモデル id でも"
           onChange={(event) => setDraft(event.target.value)}
         />
         <Button size="sm" type="submit" loading={busy} disabled={trimmed === ''}>
@@ -342,7 +342,7 @@ export function ModelSettingsCard() {
     <Card>
       <CardHeader
         title="モデル"
-        subtitle="層ごとに使うモデル。帯の名前（opus）でも、版まで含む id（claude-opus-5-5）でも指定できる"
+        subtitle="層ごとに使うモデル。帯の名前（opus など）でも、版まで含むモデル id でも指定できる"
       />
       <ErrorNote error={error} className="m-4" />
       {isLoading ? (
