@@ -1,12 +1,12 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
+import { Virtualizer } from 'virtua';
 
 import {
   ChatComposer,
   ChatHeader,
   ChatMessage,
   ChatMessageEditor,
-  ChatMessageList,
   ChatTurnFailure,
   ChatWithdrawnMessage,
   ConversationDeletedNotice,
@@ -16,6 +16,7 @@ import {
   ErrorNote,
   Spinner,
   useIsMobile,
+  useMeasuredHeight,
   EMPTY_QUESTIONS_DRAFT,
 } from '@alteroid/ui';
 import {
@@ -66,6 +67,7 @@ import { errorText } from '~/lib/error-text';
 import { LeaveGuardScope } from '~/lib/leave-guard';
 import { useFollowScroll } from '~/lib/use-follow-scroll';
 import { useLatest } from '~/lib/use-latest';
+import { usePrependShift } from '~/lib/use-prepend-shift';
 import { useApprovalDraftState } from '~/lib/use-approval-draft-state';
 
 import {
@@ -108,6 +110,7 @@ export {
 } from './chat-lines';
 import { ConversationList } from './chat-conversation-list';
 import { ChatQueueStatusLine } from './chat-queue-status';
+import { TranscriptList, TranscriptRow } from './chat-transcript';
 import {
   DRAFT_SAVE_DELAY_MS,
   useChatAttachmentHolding,
@@ -744,11 +747,21 @@ export function ChatPane({
     }
   }, [retries, shownId, deletedConversationIds]);
 
-  const { bottomRef, scrollContainerRef, handleScroll, justSentOwnLineRef } = useFollowScroll({
-    length: all.length,
-    lines,
-    shownId,
-  });
+  const { scrollContainerRef, virtualizerRef, handleScroll, handleResize, justSentOwnLineRef } =
+    useFollowScroll({
+      length: all.length,
+      lines,
+      shownId,
+    });
+  const prepended = usePrependShift(all);
+  // 編集中の行は画面の外へ出しても外さない: 外すと編集欄が作り直され、入力中の焦点と IME の変換が切れるため（書きかけの文は state に在るので消えない）
+  const keepMounted = useMemo(() => {
+    if (editingKey === undefined) return undefined;
+    const index = all.findIndex((line) => line.key === editingKey);
+    return index < 0 ? undefined : [index];
+  }, [all, editingKey]);
+  // 一覧より上に置く注記（遡りの注記・読めなかった旨など）の高さ: virtua は scrollRef の箱の先頭から一覧までの距離を自分では測らないため
+  const [transcriptHeadRef, transcriptHeadHeight] = useMeasuredHeight();
 
   // shownIdRef の更新と abort() を1つの効果の同期実行の中に置く: owns() と stopped() が同時に切り替わる（片方だけ壊しても、もう片方が writable() を締める）。
   // stream.id が shownId と同じなら止めない: open で採番した id へ同期したときに止めると、続く text / done が出ないまま会話が終わったように見える
@@ -2130,6 +2143,16 @@ export function ChatPane({
     return `${formatDateTime(startedAt)}${open ? ' 以降' : ' に開始'} · 発言 ${counted} 件${open ? '以上' : ''}`;
   })();
 
+  // 読み込み中の表示は見せるものが何も無いときだけ: 手元に流れてきた分があるのにスピナーへ差し替えると、受信中の本文が一度消えてから戻る
+  const loadingHistory =
+    history.isLoading && shownId !== undefined && ownedBy(lines, shownId).length === 0;
+  // 本文を差し替えるのは読めた data が無いときだけ（下の注記と同じ条件）
+  const showTranscript =
+    !conversationMissing &&
+    !(history.error !== undefined && history.data === undefined) &&
+    !loadingHistory &&
+    all.length > 0;
+
   return (
     <div className="flex min-w-0 flex-1 flex-col">
       <ChatHeader
@@ -2157,284 +2180,295 @@ export function ChatPane({
       </div>
 
       {/* relative を外さない: 本文の sr-only（画像の読み込み中・脚注の見出し。absolute）が画面全体を基準にして抜け、上へ戻って読んでいるとページ全体が縦に伸びるため */}
+      {/* 下の余白は pb-1 だけ: 仮想化した行がそれぞれ下に pb-3 を持ち、足して以前の py-4 と同じ 16px になるため */}
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
-        className="relative min-h-0 flex-1 overflow-y-auto py-4 pl-[calc(1rem+var(--safe-left))] pr-[calc(1rem+var(--safe-right))] md:pl-[calc(1.5rem+var(--safe-left))] md:pr-[calc(1.5rem+var(--safe-right))]"
+        className="relative min-h-0 flex-1 overflow-y-auto pb-1 pl-[calc(1rem+var(--safe-left))] pr-[calc(1rem+var(--safe-right))] md:pl-[calc(1.5rem+var(--safe-left))] md:pr-[calc(1.5rem+var(--safe-right))]"
       >
-        <LeftoverDrafts leftovers={leftovers} onDiscard={discardLeftover} />
-        {history.data?.reachedStart === false && (
-          <p className="mb-3 text-[11px] text-muted-foreground">
-            {`この会話の人間との往復を ${history.data.scanned} 件遡ったが、先頭には届いていない。これより古いやりとりが残っている可能性がある。`}
-          </p>
-        )}
-        {/* 本文を差し替えるのは読めた data が無いときだけ: SWR は再検証が失敗しても前回の data を残したまま error を立てるので、error だけで分けると、一過性の失敗1回で読めていた履歴まで消える */}
-        {conversationMissing ? (
-          <Card className="m-3">
-            <div className="p-4" data-conversation-missing>
-              <p role="status" className="text-sm">
-                この会話は見つからない。消されたか、URL が違っているかもしれない。
-              </p>
-              <Link to="/chat" className="mt-2 inline-block text-xs underline underline-offset-2">
-                新しい会話を始める
-              </Link>
-            </div>
-          </Card>
-        ) : history.error !== undefined && history.data === undefined ? (
-          <ErrorNote error={history.error} className="m-3" />
-        ) : (
-          <>
-            {history.error !== undefined && <ErrorNote error={history.error} className="mb-3" />}
-            {/* 専用の ErrorNote で区別する: 承認待ちが読めていないと、本文は読めていても確認の質問・回答・取り下げだけが黙って0件に見える。本文は読めているので、下の Spinner/Empty/ul とは排他にしない */}
-            {conversationApprovals.error !== undefined && (
-              <ErrorNote error={conversationApprovals.error} className="mb-3" />
-            )}
-            <UnreadableApprovalNote
-              unreadable={
-                Array.isArray(conversationApprovals.data?.unreadable)
-                  ? conversationApprovals.data.unreadable
-                  : []
-              }
-              className="mb-3"
-              hint="クローンはこの会話の確認の答えを待っているかもしれない。承認の画面で確かめられる。"
-            />
-            {/* 読み込み中の表示は見せるものが何も無いときだけ: 手元に流れてきた分があるのにスピナーへ差し替えると、受信中の本文が一度消えてから戻る */}
-            {history.isLoading && shownId !== undefined && ownedBy(lines, shownId).length === 0 ? (
-              <Spinner label="履歴を読み込み中" />
-            ) : all.length === 0 ? (
-              <Card>
-                <Empty>
-                  目的や価値観を伝えると、クローンはそれを記憶に蒸留して次の判断に使う。
-                </Empty>
-              </Card>
-            ) : (
-              <ChatMessageList>
-                {all.map((line, index) => {
-                  if (line.approval !== undefined) {
-                    const approvalId = line.approval.id;
-                    const { question, questions } = line.approval;
-                    return (
-                      <li
-                        key={line.key}
-                        data-approval-card={approvalId}
-                        data-approval-state={approvalStateOf(line.approval)}
-                      >
-                        <ApprovalAnswerCard
-                          approval={line.approval}
-                          /* 作り直されたカードにも送信中を伝える: bulkBusy は送信を止め、ボタンを押せなくする口（まとめ送信と同じ扱い） */
-                          bulkBusy={sendingApprovalIds.has(approvalId)}
-                          onSendingChange={(sending) => setApprovalSending(approvalId, sending)}
-                          showSettledAt
-                          draft={approvalDrafts.texts[approvalId] ?? ''}
-                          onDraftChange={(text) => approvalDraftState.setText(approvalId, text)}
-                          questionsDraft={
-                            approvalDrafts.questions[approvalId] ?? EMPTY_QUESTIONS_DRAFT
-                          }
-                          onQuestionsDraftChange={(next) =>
-                            approvalDraftState.setQuestions(approvalId, next)
-                          }
-                          onAnswered={(sent) => {
-                            focusIntentRef.current = { kind: 'approval', approvalId };
-                            approvalDraftState.settle(approvalId, { question, questions }, sent);
-                            void conversationApprovals.mutate();
-                          }}
-                          hideFailureWhenSettled
-                          onFailed={(caught) => {
-                            if (caught instanceof ApiError && caught.status === 409) {
-                              // 書いた答えを残りの下書きへ移す: 取り直しで決着済みと分かると、控えに無い下書きは掃除で落ち、答えが黙って消えるため（承認の画面と同じ）
-                              approvalDraftState.noteConflict(approvalId, { question, questions });
-                              void conversationApprovals.mutate();
-                            }
-                          }}
-                          trailing={
-                            <Link
-                              to={approvalDetailPath(line.approval.id)}
-                              className="mt-3 inline-block text-[11px] text-primary hover:underline"
-                            >
-                              承認の画面で開く →
-                            </Link>
-                          }
-                        />
-                      </li>
-                    );
-                  }
-                  if (line.withdrawn === true) {
-                    return <ChatWithdrawnMessage key={line.key} text={line.text} />;
-                  }
-                  if (line.turnFailure !== undefined) {
-                    const previous = index > 0 ? all[index - 1] : undefined;
-                    const retryLine =
-                      line.turnFailure === 'failed' &&
-                      index === all.length - 1 &&
-                      !sending &&
-                      previous?.role === 'human' &&
-                      previous.withdrawn !== true &&
-                      (previous.text.trim() !== '' || (previous.attachments?.length ?? 0) > 0)
-                        ? previous
-                        : undefined;
-                    return (
-                      <ChatTurnFailure
-                        key={line.key}
-                        kind={line.turnFailure}
-                        failureKind={line.turnFailureKind ?? 'other'}
-                        action={turnFailureAction}
-                        text={line.text}
-                        onRetry={
-                          retryLine === undefined
-                            ? undefined
-                            : // 元の発言の添付も付ける: 付けないと、返信は添付を読まずに返る
-                              () =>
-                                void send(retryLine.text, {
-                                  draft: 'keep',
-                                  attachments: carriedAttachments(retryLine.attachments ?? []),
-                                })
+        {/* flow-root にする: 最後の注記の mb-3 が箱の外へ抜けると、測った高さが一覧の実際の位置より 12px 短くなるため。上の余白も箱の中の要素で取る（ResizeObserver の高さは padding を含まない） */}
+        <div ref={transcriptHeadRef} className="flow-root">
+          <div aria-hidden className="h-4" />
+          <LeftoverDrafts leftovers={leftovers} onDiscard={discardLeftover} />
+          {history.data?.reachedStart === false && (
+            <p className="mb-3 text-[11px] text-muted-foreground">
+              {`この会話の人間との往復を ${history.data.scanned} 件遡ったが、先頭には届いていない。これより古いやりとりが残っている可能性がある。`}
+            </p>
+          )}
+          {/* 本文を差し替えるのは読めた data が無いときだけ: SWR は再検証が失敗しても前回の data を残したまま error を立てるので、error だけで分けると、一過性の失敗1回で読めていた履歴まで消える */}
+          {conversationMissing ? (
+            <Card className="m-3">
+              <div className="p-4" data-conversation-missing>
+                <p role="status" className="text-sm">
+                  この会話は見つからない。消されたか、URL が違っているかもしれない。
+                </p>
+                <Link to="/chat" className="mt-2 inline-block text-xs underline underline-offset-2">
+                  新しい会話を始める
+                </Link>
+              </div>
+            </Card>
+          ) : history.error !== undefined && history.data === undefined ? (
+            <ErrorNote error={history.error} className="m-3" />
+          ) : (
+            <>
+              {history.error !== undefined && <ErrorNote error={history.error} className="mb-3" />}
+              {/* 専用の ErrorNote で区別する: 承認待ちが読めていないと、本文は読めていても確認の質問・回答・取り下げだけが黙って0件に見える。本文は読めているので、下の Spinner/Empty/ul とは排他にしない */}
+              {conversationApprovals.error !== undefined && (
+                <ErrorNote error={conversationApprovals.error} className="mb-3" />
+              )}
+              <UnreadableApprovalNote
+                unreadable={
+                  Array.isArray(conversationApprovals.data?.unreadable)
+                    ? conversationApprovals.data.unreadable
+                    : []
+                }
+                className="mb-3"
+                hint="クローンはこの会話の確認の答えを待っているかもしれない。承認の画面で確かめられる。"
+              />
+              {loadingHistory ? (
+                <Spinner label="履歴を読み込み中" />
+              ) : all.length === 0 ? (
+                <Card>
+                  <Empty>
+                    目的や価値観を伝えると、クローンはそれを記憶に蒸留して次の判断に使う。
+                  </Empty>
+                </Card>
+              ) : null}
+            </>
+          )}
+        </div>
+        {showTranscript && (
+          <Virtualizer
+            // 会話ごとに作り直す: virtua は測った高さを行の番号で覚えていて、別の会話の行の高さを持ち越すため
+            key={shownId ?? ''}
+            ref={virtualizerRef}
+            scrollRef={scrollContainerRef}
+            startMargin={transcriptHeadHeight}
+            shift={prepended}
+            keepMounted={keepMounted}
+            onResize={handleResize}
+            as={TranscriptList}
+            item={TranscriptRow}
+            data={all}
+          >
+            {(line: Line, index: number) => {
+              if (line.approval !== undefined) {
+                const approvalId = line.approval.id;
+                const { question, questions } = line.approval;
+                return (
+                  <div
+                    key={line.key}
+                    data-approval-card={approvalId}
+                    data-approval-state={approvalStateOf(line.approval)}
+                  >
+                    <ApprovalAnswerCard
+                      approval={line.approval}
+                      /* 作り直されたカードにも送信中を伝える: bulkBusy は送信を止め、ボタンを押せなくする口（まとめ送信と同じ扱い） */
+                      bulkBusy={sendingApprovalIds.has(approvalId)}
+                      onSendingChange={(sending) => setApprovalSending(approvalId, sending)}
+                      showSettledAt
+                      draft={approvalDrafts.texts[approvalId] ?? ''}
+                      onDraftChange={(text) => approvalDraftState.setText(approvalId, text)}
+                      questionsDraft={approvalDrafts.questions[approvalId] ?? EMPTY_QUESTIONS_DRAFT}
+                      onQuestionsDraftChange={(next) =>
+                        approvalDraftState.setQuestions(approvalId, next)
+                      }
+                      onAnswered={(sent) => {
+                        focusIntentRef.current = { kind: 'approval', approvalId };
+                        approvalDraftState.settle(approvalId, { question, questions }, sent);
+                        void conversationApprovals.mutate();
+                      }}
+                      hideFailureWhenSettled
+                      onFailed={(caught) => {
+                        if (caught instanceof ApiError && caught.status === 409) {
+                          // 書いた答えを残りの下書きへ移す: 取り直しで決着済みと分かると、控えに無い下書きは掃除で落ち、答えが黙って消えるため（承認の画面と同じ）
+                          approvalDraftState.noteConflict(approvalId, { question, questions });
+                          void conversationApprovals.mutate();
                         }
-                      />
-                    );
-                  }
-                  const isEditable = line.role === 'human' && line.journalId !== undefined;
-                  const isEditing = editingKey === line.key;
-                  const journalId = line.journalId;
-                  const versions =
-                    journalId === undefined ? undefined : editVersions.get(journalId);
-                  const versionIndex =
-                    versions === undefined || journalId === undefined
-                      ? undefined
-                      : (viewingVersionIndex[journalId] ?? versions.length - 1);
-                  const viewing =
-                    versions !== undefined && versionIndex !== undefined
-                      ? versions[versionIndex]
-                      : undefined;
-                  const displayedText = viewing?.text ?? line.text;
-                  // 版を見ているときは添付も版のものを出す（`??` で最新の版の添付へ落とさない: 添付の無い版は「無い」が正しい）
-                  const displayedAttachments =
-                    viewing === undefined ? line.attachments : viewing.attachments;
+                      }}
+                      trailing={
+                        <Link
+                          to={approvalDetailPath(line.approval.id)}
+                          className="mt-3 inline-block text-[11px] text-primary hover:underline"
+                        >
+                          承認の画面で開く →
+                        </Link>
+                      }
+                    />
+                  </div>
+                );
+              }
+              if (line.withdrawn === true) {
+                return <ChatWithdrawnMessage key={line.key} text={line.text} />;
+              }
+              if (line.turnFailure !== undefined) {
+                const previous = index > 0 ? all[index - 1] : undefined;
+                const retryLine =
+                  line.turnFailure === 'failed' &&
+                  index === all.length - 1 &&
+                  !sending &&
+                  previous?.role === 'human' &&
+                  previous.withdrawn !== true &&
+                  (previous.text.trim() !== '' || (previous.attachments?.length ?? 0) > 0)
+                    ? previous
+                    : undefined;
+                return (
+                  <ChatTurnFailure
+                    key={line.key}
+                    kind={line.turnFailure}
+                    failureKind={line.turnFailureKind ?? 'other'}
+                    action={turnFailureAction}
+                    text={line.text}
+                    onRetry={
+                      retryLine === undefined
+                        ? undefined
+                        : // 元の発言の添付も付ける: 付けないと、返信は添付を読まずに返る
+                          () =>
+                            void send(retryLine.text, {
+                              draft: 'keep',
+                              attachments: carriedAttachments(retryLine.attachments ?? []),
+                            })
+                    }
+                  />
+                );
+              }
+              const isEditable = line.role === 'human' && line.journalId !== undefined;
+              const isEditing = editingKey === line.key;
+              const journalId = line.journalId;
+              const versions = journalId === undefined ? undefined : editVersions.get(journalId);
+              const versionIndex =
+                versions === undefined || journalId === undefined
+                  ? undefined
+                  : (viewingVersionIndex[journalId] ?? versions.length - 1);
+              const viewing =
+                versions !== undefined && versionIndex !== undefined
+                  ? versions[versionIndex]
+                  : undefined;
+              const displayedText = viewing?.text ?? line.text;
+              // 版を見ているときは添付も版のものを出す（`??` で最新の版の添付へ落とさない: 添付の無い版は「無い」が正しい）
+              const displayedAttachments =
+                viewing === undefined ? line.attachments : viewing.attachments;
 
-                  const message = (
-                    <ChatMessage
-                      key={line.key}
-                      role={line.role}
-                      text={displayedText}
-                      transient={line.transient}
-                      editKey={line.key}
-                      onEdit={
-                        isEditable
-                          ? () => {
-                              setEditingKey(line.key);
-                              editOriginals.current.set(line.key, line);
-                              setEditDrafts((previous) =>
-                                previous.has(line.key)
-                                  ? previous
-                                  : new Map(previous).set(line.key, {
-                                      text: line.text,
-                                      attachments: [...(line.attachments ?? [])],
-                                      added: [],
-                                      lost: [],
-                                    }),
-                              );
-                            }
-                          : undefined
-                      }
-                      hasDraft={hasEditDraft(editDrafts.get(line.key), line)}
-                      attachments={
-                        displayedAttachments === undefined ? undefined : (
-                          <Suspense fallback={null}>
-                            <MessageAttachments attachments={displayedAttachments} />
-                          </Suspense>
-                        )
-                      }
-                      versions={
-                        versions !== undefined &&
-                        versionIndex !== undefined &&
-                        journalId !== undefined
-                          ? {
-                              index: versionIndex,
-                              total: versions.length,
-                              onPrevious: () =>
-                                setViewingVersionIndex((current) => ({
-                                  ...current,
-                                  [journalId]: versionIndex - 1,
-                                })),
-                              onNext: () =>
-                                setViewingVersionIndex((current) => ({
-                                  ...current,
-                                  [journalId]: versionIndex + 1,
-                                })),
-                              hidden: viewing?.hiddenFollowUps,
-                            }
-                          : undefined
-                      }
-                    >
-                      {isEditing ? (
-                        <ChatMessageEditor
-                          value={editDraft}
-                          onChange={(text) =>
-                            updateEditDraft(line.key, (current) => ({ ...current, text }))
-                          }
-                          attachments={[
-                            ...editAttachments.map((attachment) => ({
-                              id: attachment.id,
-                              name: attachment.name,
-                              sizeLabel: formatBytes(attachment.size),
-                            })),
-                            ...(editDrafts.get(line.key)?.added ?? []).map((item) => ({
-                              id: item.key,
-                              name: sizedOf(item).name,
-                              sizeLabel: formatBytes(sizedOf(item).size),
-                            })),
-                          ]}
-                          onRemoveAttachment={(id) =>
-                            updateEditDraft(line.key, (current) => ({
+              const message = (
+                <ChatMessage
+                  key={line.key}
+                  role={line.role}
+                  text={displayedText}
+                  transient={line.transient}
+                  editKey={line.key}
+                  onEdit={
+                    isEditable
+                      ? () => {
+                          setEditingKey(line.key);
+                          editOriginals.current.set(line.key, line);
+                          setEditDrafts((previous) =>
+                            previous.has(line.key)
+                              ? previous
+                              : new Map(previous).set(line.key, {
+                                  text: line.text,
+                                  attachments: [...(line.attachments ?? [])],
+                                  added: [],
+                                  lost: [],
+                                }),
+                          );
+                        }
+                      : undefined
+                  }
+                  hasDraft={hasEditDraft(editDrafts.get(line.key), line)}
+                  attachments={
+                    displayedAttachments === undefined ? undefined : (
+                      <Suspense fallback={null}>
+                        <MessageAttachments attachments={displayedAttachments} />
+                      </Suspense>
+                    )
+                  }
+                  versions={
+                    versions !== undefined && versionIndex !== undefined && journalId !== undefined
+                      ? {
+                          index: versionIndex,
+                          total: versions.length,
+                          onPrevious: () =>
+                            setViewingVersionIndex((current) => ({
                               ...current,
-                              attachments: current.attachments.filter(
-                                (attachment) => attachment.id !== id,
-                              ),
-                              added: current.added.filter((item) => item.key !== id),
-                            }))
-                          }
-                          onAttach={(files) => attachToEdit(line.key, files)}
-                          uploading={visibleUploading}
-                          notice={
-                            [
-                              editAttachNotice,
-                              (editDrafts.get(line.key)?.lost.length ?? 0) > 0
-                                ? `再読み込みで、足していたファイルが外れた（${editDrafts.get(line.key)?.lost.join('、')}）。必要なら足し直す`
-                                : undefined,
-                            ]
-                              .filter((part) => part !== undefined)
-                              .join('\n') || undefined
-                          }
-                          onConfirm={() => void confirmEdit(line)}
-                          onCancel={() => {
-                            const current = editDrafts.get(line.key);
-                            const settled =
-                              current === undefined ? undefined : { ...current, lost: [] };
-                            if (!hasEditDraft(settled, line)) {
-                              dropEditDraft(line.key);
-                            } else if (settled !== undefined && current?.lost.length) {
-                              updateEditDraft(line.key, () => settled);
-                            }
-                            setEditAttachNotice(undefined);
-                            focusIntentRef.current = { kind: 'edit', lineKey: line.key };
-                            setEditingKey(undefined);
-                          }}
-                        />
-                      ) : undefined}
-                    </ChatMessage>
-                  );
-                  if (line.waiting !== true) return message;
-                  return (
-                    <Fragment key={line.key}>
-                      {message}
-                      <ChatQueueStatusLine conversationId={line.of} />
-                    </Fragment>
-                  );
-                })}
-              </ChatMessageList>
-            )}
-          </>
+                              [journalId]: versionIndex - 1,
+                            })),
+                          onNext: () =>
+                            setViewingVersionIndex((current) => ({
+                              ...current,
+                              [journalId]: versionIndex + 1,
+                            })),
+                          hidden: viewing?.hiddenFollowUps,
+                        }
+                      : undefined
+                  }
+                >
+                  {isEditing ? (
+                    <ChatMessageEditor
+                      value={editDraft}
+                      onChange={(text) =>
+                        updateEditDraft(line.key, (current) => ({ ...current, text }))
+                      }
+                      attachments={[
+                        ...editAttachments.map((attachment) => ({
+                          id: attachment.id,
+                          name: attachment.name,
+                          sizeLabel: formatBytes(attachment.size),
+                        })),
+                        ...(editDrafts.get(line.key)?.added ?? []).map((item) => ({
+                          id: item.key,
+                          name: sizedOf(item).name,
+                          sizeLabel: formatBytes(sizedOf(item).size),
+                        })),
+                      ]}
+                      onRemoveAttachment={(id) =>
+                        updateEditDraft(line.key, (current) => ({
+                          ...current,
+                          attachments: current.attachments.filter(
+                            (attachment) => attachment.id !== id,
+                          ),
+                          added: current.added.filter((item) => item.key !== id),
+                        }))
+                      }
+                      onAttach={(files) => attachToEdit(line.key, files)}
+                      uploading={visibleUploading}
+                      notice={
+                        [
+                          editAttachNotice,
+                          (editDrafts.get(line.key)?.lost.length ?? 0) > 0
+                            ? `再読み込みで、足していたファイルが外れた（${editDrafts.get(line.key)?.lost.join('、')}）。必要なら足し直す`
+                            : undefined,
+                        ]
+                          .filter((part) => part !== undefined)
+                          .join('\n') || undefined
+                      }
+                      onConfirm={() => void confirmEdit(line)}
+                      onCancel={() => {
+                        const current = editDrafts.get(line.key);
+                        const settled =
+                          current === undefined ? undefined : { ...current, lost: [] };
+                        if (!hasEditDraft(settled, line)) {
+                          dropEditDraft(line.key);
+                        } else if (settled !== undefined && current?.lost.length) {
+                          updateEditDraft(line.key, () => settled);
+                        }
+                        setEditAttachNotice(undefined);
+                        focusIntentRef.current = { kind: 'edit', lineKey: line.key };
+                        setEditingKey(undefined);
+                      }}
+                    />
+                  ) : undefined}
+                </ChatMessage>
+              );
+              if (line.waiting !== true) return message;
+              return (
+                <Fragment key={line.key}>
+                  {message}
+                  <ChatQueueStatusLine conversationId={line.of} />
+                </Fragment>
+              );
+            }}
+          </Virtualizer>
         )}
-        <div ref={bottomRef} />
       </div>
 
       <ChatComposer

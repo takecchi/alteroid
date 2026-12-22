@@ -496,7 +496,8 @@ describe('画面に戻ったとき、処理中の会話の途中経過に戻る'
 
     await router.navigate(`/chat/${ID}`);
     // 口の数は文字とは別に待つ: 戻った直後の「A の途中」は retainedBy の行からも出て、文字が見えても3本目の口が張られた合図にならないため
-    expect(await within(transcript()).findByText('A の途中')).toBeTruthy();
+    // 一覧は待つたびに引き直す: 一覧（virtua の外枠）は会話ごとに作り直されるので、戻る途中で引いた B の一覧の中を探し続けると見つからないため
+    await waitFor(() => expect(within(transcript()).getByText('A の途中')).toBeTruthy());
     await waitFor(() => expect(streamCalls()).toBe(3));
     more.open();
     expect(await within(transcript()).findByText('A の途中と続き')).toBeTruthy();

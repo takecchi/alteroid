@@ -1,5 +1,5 @@
 import { Pencil } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Children, type ReactNode } from 'react';
 
 import { useDisplayText } from '@/lib/display-text';
 import { cn } from '@/lib/utils';
@@ -9,10 +9,14 @@ import { Markdown } from '../../markdown';
 
 export type ChatRole = 'human' | 'clone' | 'system';
 
+// 行の外枠の <li> はこの一覧（と、会話の画面では仮想化の行の枠）が持ち、ChatMessage などの行の部品は持たない:
+// virtua は行ごとの外枠へ位置の style と ref を付けるので、行の部品が <li> を持つと <li> が入れ子になるため
 export function ChatMessageList({ children }: { children: ReactNode }) {
   return (
     <ul aria-label="やりとり" className="flex flex-col gap-3">
-      {children}
+      {Children.map(children, (child) => (
+        <li>{child}</li>
+      ))}
     </ul>
   );
 }
@@ -54,7 +58,9 @@ export function ChatMessage({
   const attachmentOnly = role === 'human' && text === '' && attachments !== undefined && !editing;
 
   return (
-    <li className={cn('group flex flex-col gap-1', role === 'human' ? 'items-end' : 'items-start')}>
+    <div
+      className={cn('group flex flex-col gap-1', role === 'human' ? 'items-end' : 'items-start')}
+    >
       {!attachmentOnly && (
         <div
           className={cn(
@@ -178,6 +184,6 @@ export function ChatMessage({
           )}
         </div>
       )}
-    </li>
+    </div>
   );
 }

@@ -13,6 +13,10 @@ import { json, Providers, stubFetch as baseStubFetch, storeTestBaseUrl } from '~
 
 import Journal from './journal';
 
+// この試験だけは本物の virtua に戻す（setup が全試験で偽物へ差し替えている）: ここの試験は「jsdom では行が出ない」前提で
+// 「画面には出ない（歯は journal-window.test.ts 側）」を確かめており、全行を並べる偽物にすると前提ごと変わるため
+vi.unmock('virtua');
+
 // 日誌の画面の上の保持期間の帯が `GET /journal/retention` を1本読む。この画面の試験は日誌の一覧だけを見たいので、
 // 帯の読みには決まった応答を返し、「日誌の一覧を呼んだ回数」には数えない（`isJournalList`）。帯そのものは journal.retention-band.test.tsx が測る
 const RETENTION_READOUT = {

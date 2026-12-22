@@ -254,9 +254,11 @@ describe('ChatMessage: 範囲選択と編集欄の大きさ（実寸は jsdom �
   });
 
   it('クローンの本文にも選択を潰す指定は無い', () => {
-    render(<ChatMessage role="clone" text="応答" />);
-    const li = screen.getByText('応答').closest('li')!;
-    for (const el of [li, ...Array.from(li.querySelectorAll('*'))]) {
+    // 行の部品の根から下を全部見る（根は <li> ではない: 行の外枠の <li> は一覧・仮想化の側が持つ）
+    const { container } = render(<ChatMessage role="clone" text="応答" />);
+    const row = container.firstElementChild!;
+    expect(row.contains(screen.getByText('応答'))).toBe(true);
+    for (const el of [row, ...Array.from(row.querySelectorAll('*'))]) {
       expect(classes(el)).not.toContain('select-none');
     }
   });
