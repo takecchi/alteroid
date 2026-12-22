@@ -57,7 +57,9 @@ export function ChatMessage({
   const viewingOld = versions !== undefined && versions.index < versions.total - 1;
   // クローンの本文が空なら、添付の有無を問わず本文の欄を出さない: 「…」だけを置いても、読み手には何の表示か分からないため（途中経過は「〜を実行中…」の1行が持つ）
   const withoutBody =
-    text === '' && !editing && (role === 'clone' || (role === 'human' && attachments !== undefined));
+    text === '' &&
+    !editing &&
+    (role === 'clone' || (role === 'human' && attachments !== undefined));
 
   return (
     <div
