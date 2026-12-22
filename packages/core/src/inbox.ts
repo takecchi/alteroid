@@ -23,6 +23,17 @@ export class Inbox {
     return this.#queue.filter(predicate);
   }
 
+  // 添字は待ち行列の先頭からの位置（= その合図より先に配られる合図の数）。`findPending` の戻り値の並びを変えないよう別に持つ
+  findPendingIndexed(
+    predicate: (event: InboxEvent) => boolean,
+  ): { event: InboxEvent; index: number }[] {
+    const found: { event: InboxEvent; index: number }[] = [];
+    this.#queue.forEach((event, index) => {
+      if (predicate(event)) found.push({ event, index });
+    });
+    return found;
+  }
+
   // 条件を満たさないものに当たったらそこで止める（走査して拾い集めない）: 飛び越えると、間に挟まった別の起点より後から届いた発言を先に読むことになるため
   drainWhile(predicate: (event: InboxEvent) => boolean): InboxEvent[] {
     const taken: InboxEvent[] = [];
