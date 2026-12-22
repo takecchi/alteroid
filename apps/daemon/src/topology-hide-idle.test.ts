@@ -211,11 +211,11 @@ describe('buildTopologySnapshot の hideIdleAfterMs', () => {
     expect(without).not.toHaveProperty('managersHidden');
     expect(without.managers.map((m) => m.managerId)).toEqual([
       'run',
-      'recent',
       'failed-mark',
       'hide-1',
       'hide-2',
       'hide-3',
+      'recent',
     ]);
     const nothingToHide = buildTopologySnapshot(
       inputs({ managers: fixture(), hideIdleAfterMs: 100 * HOUR }),

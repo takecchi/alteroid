@@ -87,6 +87,10 @@ export function useTopology(options?: UseTopologyOptions): TopologyLive {
   }, [client, baseUrl, hideIdleAfterMs]);
 
   if (state.hideIdleAfterMs !== hideIdleAfterMs) return { status: 'connecting' };
-  const { hideIdleAfterMs: _key, ...live } = state;
-  return live;
+  return {
+    status: state.status,
+    ...(state.snapshot === undefined ? {} : { snapshot: state.snapshot }),
+    ...(state.receivedAt === undefined ? {} : { receivedAt: state.receivedAt }),
+    ...(state.unavailable === undefined ? {} : { unavailable: state.unavailable }),
+  };
 }
