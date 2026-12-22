@@ -122,6 +122,13 @@ describe('reportedModelMismatch', () => {
   it('版が違えば食い違い', () => {
     expect(reportedModelMismatch('claude-opus-5-5', 'claude-opus-5-6')).toBe(true);
   });
+
+  it('完全な id の前方一致は一致にしない（日付の接尾辞だけを許す）', () => {
+    expect(reportedModelMismatch('claude-opus-5-5', 'claude-opus-5')).toBe(true);
+    expect(reportedModelMismatch('claude-opus-5', 'claude-opus-5-5')).toBe(true);
+    expect(reportedModelMismatch('claude-opus-5-5', 'claude-opus-5-5-preview')).toBe(true);
+    expect(reportedModelMismatch('claude-opus-5-5-20260101', 'claude-opus-5-5')).toBe(false);
+  });
 });
 
 describe('classifyModelTrial', () => {

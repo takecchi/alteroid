@@ -74,15 +74,24 @@ function isFullModelId(model: string): boolean {
   return !(modelFamilySchema.options as readonly string[]).includes(base);
 }
 
+// 前方一致にしない: `claude-opus-5-5` を頼んで `claude-opus-5` が答えても一致に見え、版の取り違えを見逃すため
+const DATE_SUFFIX = /^-\d{8}$/;
+
+function sameOrDated(longer: string, base: string): boolean {
+  return (
+    longer === base || (longer.startsWith(base) && DATE_SUFFIX.test(longer.slice(base.length)))
+  );
+}
+
 /**
- * 指定した id が、SDK の報告した実際のモデルと食い違っていないか。日付の接尾辞（`claude-opus-5-5-20260101`）は食い違いに数えない。
+ * 指定した id が、SDK の報告した実際のモデルと食い違っていないか。日付の接尾辞（`claude-opus-5-5-20260101`）と `[1m]` だけは食い違いに数えない。
  * 食い違うのは、指定が黙って別のモデルに置き換わった疑い。
  */
 export function reportedModelMismatch(requested: string, reported: string): boolean {
   if (!isFullModelId(requested)) return false;
   const want = withoutSuffix(requested).toLowerCase();
   const got = withoutSuffix(reported).toLowerCase();
-  return !(got.startsWith(want) || want.startsWith(got));
+  return !(sameOrDated(got, want) || sameOrDated(want, got));
 }
 
 export function classifyModelTrial(input: {
