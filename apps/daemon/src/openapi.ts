@@ -610,6 +610,39 @@ export const scheduleCreateResponseSchema = z.object({
 
 export const clientMessageLookupResponseSchema = z.object({ conversationId: z.string() });
 
+// 他の会話の id・本文・clientMessageId・task の題を載せる欄を作らない: この応答は種類（`kinds`）と件数（`ahead`）しか他の会話について言わない。
+export const chatQueueStatusResponseSchema = z.object({
+  conversationId: z.string(),
+  pending: z
+    .array(
+      z.object({
+        clientMessageId: z.string(),
+        state: z.enum(['running', 'starting', 'held', 'queued']),
+        ahead: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe(
+            '`state` が `queued` のときだけ。受信箱の待ち行列で、この発言より前に並んでいる合図の数（他の会話・内部の合図を含む）。0 なら次の番。',
+          ),
+      }),
+    )
+    .describe('`GET /chat/:conversationId/stream` の `open.pending` と同じ集合・同じ並び。'),
+  current: z
+    .object({
+      kinds: z
+        .array(z.enum(INBOX_EVENT_TYPE_ORDER))
+        .describe('いま処理している束の合図の種類（初出順・重複なし）。'),
+      ownConversation: z.boolean().describe('束にこの会話の合図（発言・回答）が含まれるか。'),
+      startedAt: z
+        .string()
+        .describe('受信箱から取り出した時刻（ISO 8601）。モデルへ渡った時刻ではない。'),
+    })
+    .nullable()
+    .describe('いまクローンが処理している物。無ければ `null`。'),
+});
+
 // `conversationId` と `clientMessageId` は2つとも省くか、2つとも渡す（片方だけは 400）。
 export const cloneInterruptRequestSchema = z.object({
   conversationId: z.string().min(1).optional(),
@@ -2423,6 +2456,9 @@ export async function buildOpenApiDocument(): Promise<unknown> {
     },
     attach() {
       throw new Error('spec 生成専用のスタブ: 購読は無い');
+    },
+    queueStatus() {
+      throw new Error('spec 生成専用のスタブ: 待ち行列は無い');
     },
     interruptTurn() {
       throw new Error('spec 生成専用のスタブ: ターンは無い');

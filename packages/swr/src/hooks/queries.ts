@@ -132,6 +132,7 @@ export const KEY = {
   conversation: (id: string, includeSuperseded = false) =>
     ({ type: 'conversation', id, includeSuperseded }) as const,
   approvalTrace: (id: string) => ({ type: 'approvalTrace', id }) as const,
+  chatQueue: (conversationId: string) => ({ type: 'chatQueue', conversationId }) as const,
   runners: { type: 'runners' } as const,
   tokens: { type: 'tokens' } as const,
   access: { type: 'access' } as const,
@@ -321,6 +322,19 @@ export function useApprovalsAnsweredOn(date: string | null) {
   const api = useApi();
   return useSWR(date === null ? null : KEY.approvalsAnsweredOn(date), ({ answeredOn }) =>
     api.api.GET('/approvals', { params: { query: { answeredOn } } }).then(unwrap),
+  );
+}
+
+// 順番待ちの表示が使う待ち状況。5秒おきに引き直す（デーモン側はメモリだけを読む）。`null` の間は引かない: 会話 id が無いまま叩かない
+export function useChatQueue(conversationId: string | null) {
+  const api = useApi();
+  return useSWR(
+    conversationId === null ? null : KEY.chatQueue(conversationId),
+    ({ conversationId }) =>
+      api.api
+        .GET('/chat/{conversationId}/queue', { params: { path: { conversationId } } })
+        .then(unwrap),
+    { refreshInterval: 5000 },
   );
 }
 

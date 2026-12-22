@@ -31,7 +31,10 @@ export const SINGLE_CHUNK_MAX_BYTES = 262_144;
 // ヘッダーのボタン・一覧の切り替えと解除・新しい発言での取り直し）を戻して 1,354,682 B になり 3,002 B 超えた。直前の実測からの増分 +4,643 B は、
 // フォークで #7 を入れたときの増分（約 4.6 KB）と同じ大きさ。機能は削らず +4 KiB（1_351_680 → 1_355_776）。+3 KiB では残り 70 B。
 // 実測 1,354,682 B、残り 1,094 B。
-export const TOTAL_MAX_BYTES = 1_355_776;
+// 2026-12-22、#7010（順番待ちの状況を会話の画面と CLI に出す）で 1,356,659 B になり 883 B 超えた。増えたのは chat-main のチャンクの
+// 待ち状況の行（ChatQueueStatusLine）と、@alteroid/logic の整形（種類の呼び名の表・経過時間の書き方）、useChatQueue。画面に出す機能そのもの。
+// 機能は削らず +2 KiB（1_355_776 → 1_357_824）。+1 KiB では 141 B 足りない。実測 1,356,659 B、残り 1,165 B。
+export const TOTAL_MAX_BYTES = 1_357_824;
 
 export function judgeBundleSize(files) {
   const sorted = [...files].sort((a, b) => b.bytes - a.bytes);
