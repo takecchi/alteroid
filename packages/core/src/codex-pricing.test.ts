@@ -134,6 +134,29 @@ describe('computeCodexCostUSD', () => {
     expect(long).toBeCloseTo((400_000 * 4 + 100_000 * 5 + 500_000 * 0.2) / 1_000_000 + 15, 10);
   });
 
+  it('gpt-6.3-astra（Codex 0.178.0 以降の既定）は単価表に在り、短い側・長い側とも Standard の単価で計算する', () => {
+    const short = computeCodexCostUSD(
+      'gpt-6.3-astra',
+      usage({
+        inputTokens: 200_000,
+        cachedInputTokens: 100_000,
+        cacheWriteInputTokens: 40_000,
+        outputTokens: 1_000_000,
+      }),
+    );
+    expect(short).toBeCloseTo((60_000 * 8 + 40_000 * 10 + 100_000 * 0.4) / 1_000_000 + 40, 10);
+    const long = computeCodexCostUSD(
+      'gpt-6.3-astra',
+      usage({
+        inputTokens: 1_000_000,
+        cachedInputTokens: 500_000,
+        cacheWriteInputTokens: 100_000,
+        outputTokens: 1_000_000,
+      }),
+    );
+    expect(long).toBeCloseTo((400_000 * 16 + 100_000 * 20 + 500_000 * 0.8) / 1_000_000 + 60, 10);
+  });
+
   it('gpt-5.6-sol は販促後の通常価格（Standard）で、短い側・長い側とも計算する', () => {
     const short = computeCodexCostUSD(
       'gpt-5.6-sol',

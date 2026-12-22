@@ -12,8 +12,15 @@ interface CodexModelPricing extends CodexRates {
 // 1リクエストの入力がこれを超えると、そのリクエスト全体が長い側の単価になる
 export const CODEX_LONG_CONTEXT_THRESHOLD_TOKENS = 272_000;
 
-// 出典: https://developers.openai.com/api/docs/pricing の Standard（2026-12-04 に確認）。cacheWrite は 30 分の書き込み単価
+// 出典: https://developers.openai.com/api/docs/pricing の Standard（2026-12-04 に確認。gpt-6.3-astra は 2026-12-22 に確認）。cacheWrite は 30 分の書き込み単価
 export const CODEX_PRICING: Readonly<Record<string, CodexModelPricing>> = {
+  'gpt-6.3-astra': {
+    input: 8,
+    cachedInput: 0.4,
+    cacheWrite: 10,
+    output: 40,
+    long: { input: 16, cachedInput: 0.8, cacheWrite: 20, output: 60 },
+  },
   'gpt-6-astra': {
     input: 10,
     cachedInput: 1,
