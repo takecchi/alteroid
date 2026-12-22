@@ -134,6 +134,7 @@ export const KEY = {
   approvalTrace: (id: string) => ({ type: 'approvalTrace', id }) as const,
   chatQueue: (conversationId: string) => ({ type: 'chatQueue', conversationId }) as const,
   runners: { type: 'runners' } as const,
+  modelSettings: { type: 'modelSettings' } as const,
   tokens: { type: 'tokens' } as const,
   access: { type: 'access' } as const,
   credentials: { type: 'credentials' } as const,
@@ -632,6 +633,11 @@ export function useApprovalTrace(id: string | null) {
 export function useRunners() {
   const api = useApi();
   return useSWR(KEY.runners, () => api.api.GET('/runners').then(unwrap));
+}
+
+export function useModelSettings() {
+  const api = useApi();
+  return useSWR(KEY.modelSettings, () => api.api.GET('/model-settings').then(unwrap));
 }
 
 export function useTokens() {

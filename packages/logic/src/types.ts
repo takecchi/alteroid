@@ -138,6 +138,19 @@ export type PluginInstallResult = Ok<paths['/plugins']['post']>;
 export type PluginRemoveResult = Ok<paths['/plugins/{name}']['delete']>;
 export type PluginScope = PluginRow['scope'];
 
+export type ModelSettingsState = Ok<paths['/model-settings']['get']>;
+export type ModelSettingsLayer = ModelSettingsState['layers'][number];
+export type ModelLayerName = ModelSettingsLayer['layer'];
+export type ModelSetting = NonNullable<ModelSettingsLayer['setting']>;
+export type ModelSettingsPeers = ModelSettingsState['peers'];
+export type ModelSettingSaved = Ok<paths['/model-settings/{layer}']['put']>;
+export type ModelVerification = ModelSettingSaved['verification'];
+export type ModelSettingRefused =
+  paths['/model-settings/{layer}']['put']['responses'][422]['content']['application/json'];
+
+export type ManagerModelStatus = NonNullable<ManagerSummary['modelStatus']>;
+export type LayerModelStatus = ManagerModelStatus['manager'];
+
 export type DroppedState = Ok<paths['/dropped']['get']>;
 
 type ArchiveListState = Ok<paths['/archive']['get']>;

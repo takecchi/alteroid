@@ -25,6 +25,9 @@ import type {
   MemoryDocument,
   McpServersState,
   McpServersUpdateResult,
+  ModelSettingRefused,
+  ModelSettingSaved,
+  ModelSettingsState,
   PluginInstallResult,
   PluginPreview,
   PluginPreviewRequest,
@@ -1212,6 +1215,51 @@ export function useVacateRunner() {
     async (runnerId: string) => {
       const result = await api.api.POST('/runners/vacate', { body: { runnerId } }).then(unwrap);
       await mutate(KEY.runners);
+      return result;
+    },
+    [api, mutate],
+  );
+}
+
+// 422（確認が通らず保存していない）は例外にせず値で返す: 失敗の表示に流さず、確認の結果と「確かめずに保存する」の出し直しを画面が出すため
+// 層・値の検査をここでしない: 3層以外・空の値は API が 400 で返し、文言は共有の `unwrap` がそのまま見せる
+// 成功時も引き直す: 応答は保存後の一覧と同じ形だが、他の画面・CLI からの変更と合わせて読み直すため
+export function useSetModelSetting() {
+  const api = useApi();
+  const { mutate } = useSWRConfig();
+  return useCallback(
+    async (
+      layer: string,
+      model: string,
+      force?: boolean,
+    ): Promise<
+      | { saved: ModelSettingSaved; refused?: undefined }
+      | { refused: ModelSettingRefused; saved?: undefined }
+    > => {
+      const result = await api.api.PUT('/model-settings/{layer}', {
+        params: { path: { layer } },
+        body: { model, ...(force === true ? { force: true } : {}) },
+      });
+      if (result.response.status === 422 && result.error !== undefined) {
+        return { refused: result.error as ModelSettingRefused };
+      }
+      const saved = unwrap(result);
+      await mutate(KEY.modelSettings);
+      return { saved };
+    },
+    [api, mutate],
+  );
+}
+
+export function useResetModelSetting() {
+  const api = useApi();
+  const { mutate } = useSWRConfig();
+  return useCallback(
+    async (layer: string): Promise<ModelSettingsState> => {
+      const result = await api.api
+        .DELETE('/model-settings/{layer}', { params: { path: { layer } } })
+        .then(unwrap);
+      await mutate(KEY.modelSettings);
       return result;
     },
     [api, mutate],
