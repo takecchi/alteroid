@@ -11,14 +11,14 @@ export async function verifyModelSettingStoreContract(store: ModelSettingStore):
   if (initial.state !== 'ok') fail(`空の器の read() が ok でない: ${initial.state}`);
   if (Object.keys(initial.settings).length !== 0) fail('空の器に指定が在る');
 
-  const saved = await store.set('clone', { model: 'claude-opus-5-5', updatedBy: 'operator' });
-  if (saved.model !== 'claude-opus-5-5' || saved.updatedBy !== 'operator') {
+  const saved = await store.set('clone', { model: 'vendor-model-a-1', updatedBy: 'operator' });
+  if (saved.model !== 'vendor-model-a-1' || saved.updatedBy !== 'operator') {
     fail(`set() の返り値が渡した値と違う: ${JSON.stringify(saved)}`);
   }
   if (Number.isNaN(Date.parse(saved.updatedAt))) fail('updatedAt が時刻として読めない');
 
   const reread = await store.read();
-  if (reread.state !== 'ok' || reread.settings['clone']?.model !== 'claude-opus-5-5') {
+  if (reread.state !== 'ok' || reread.settings['clone']?.model !== 'vendor-model-a-1') {
     fail(`指定を読み戻せない: ${JSON.stringify(reread)}`);
   }
   if (reread.settings['clone']?.updatedAt !== saved.updatedAt)
@@ -61,9 +61,9 @@ export async function verifyModelSettingStoreContract(store: ModelSettingStore):
   await store.remove('never-set');
 
   // 外した層をもう1度指定できる
-  await store.set('clone', { model: 'claude-opus-5-6', updatedBy: 'operator' });
+  await store.set('clone', { model: 'vendor-model-a-2', updatedBy: 'operator' });
   const restored = await store.read();
-  if (restored.state !== 'ok' || restored.settings['clone']?.model !== 'claude-opus-5-6') {
+  if (restored.state !== 'ok' || restored.settings['clone']?.model !== 'vendor-model-a-2') {
     fail(`外した層をもう1度指定できない: ${JSON.stringify(restored)}`);
   }
 

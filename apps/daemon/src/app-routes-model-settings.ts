@@ -192,7 +192,7 @@ export function modelSettingsRoutes(deps: AppDeps) {
         tags: ['model-settings'],
         summary: '層のモデルを指定する',
         description:
-          '帯の名前（`opus`）でも、版まで含む id（`claude-opus-5-5`、`[1m]` 付き）でも指定できる。' +
+          '帯の名前（`opus`）でも、版まで含む完全なモデル id（`[1m]` 付きも可）でも指定できる。' +
           '既知の名前の一覧では絞らない。保存の前に、そのモデルで本物の1ターンを試す: ' +
           '`ok` なら保存、`not_found`（存在しない・使えない）は 422 で保存しない（`force` でも保存しない）、' +
           '`limited`（枠が無い）と `unverified`（試せなかった）は `force: true` が無ければ 422 で保存せず、' +
