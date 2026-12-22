@@ -152,6 +152,8 @@ import {
 import { readNumberEnv, unreadableEnvRecordNote } from './env-value-not-used.js';
 import type {
   AnswerApprovalVia,
+  ChatQueuePending,
+  ChatQueueStatus,
   ClonePluginLoadObservation,
   CloneHost,
   InterruptOutcome,
@@ -218,6 +220,7 @@ import type {
   ChatStreamEvent,
   ContextUsageObservation,
   InboxEvent,
+  InboxEventType,
   JournalEntry,
   JournalEntryInput,
   PendingApproval,
@@ -964,6 +967,8 @@ class Clone implements CloneHost {
   #inFlight: {
     readonly events: readonly InboxEvent[];
     started: boolean;
+    /** 受信箱から取り出した時刻（ISO）。まとめ読みで束を組み直しても最初の値を引き継ぐ。モデルへ渡った時刻ではない（`queueStatus` の `startedAt`）。 */
+    readonly since: string;
     /** 束の本文に中身が出なかった合図の id（`turn_input` の `signals[].rendered: false`）。束の本文を組む関数が返した値を、`#runExternalBatch` などが置く。 */
     unrenderedIds?: ReadonlySet<string>;
   } | null = null;
@@ -1633,7 +1638,15 @@ class Clone implements CloneHost {
    * 呼び手が指す手がかりが無いので載せない。
    */
   #pendingMessages(conversationId: string): PendingMessage[] {
-    const result: PendingMessage[] = [];
+    return this.#pendingWithAhead(conversationId).map(({ clientMessageId, state }) => ({
+      clientMessageId,
+      state,
+    }));
+  }
+
+  /** `#pendingMessages` と同じ集合・同じ並びに、`queued` の分だけ待ち行列の位置（`ahead`）を足す。 */
+  #pendingWithAhead(conversationId: string): ChatQueuePending[] {
+    const result: ChatQueuePending[] = [];
     const add = (events: readonly InboxEvent[], state: PendingMessageState): void => {
       for (const event of events) {
         if (event.type !== 'human_message' || event.conversationId !== conversationId) continue;
@@ -1648,8 +1661,30 @@ class Clone implements CloneHost {
     }
     const any = (): boolean => true;
     add(this.#delivery.findDeferred(any), 'held');
-    add(this.#delivery.inbox.findPending(any), 'queued');
+    for (const { event, index } of this.#delivery.inbox.findPendingIndexed(any)) {
+      if (event.type !== 'human_message' || event.conversationId !== conversationId) continue;
+      if (event.clientMessageId === undefined) continue;
+      result.push({ clientMessageId: event.clientMessageId, state: 'queued', ahead: index });
+    }
     return result;
+  }
+
+  /**
+   * その会話の待ち状況。`attach` / `#pendingMessages` と同じ見方で、メモリだけを読み `await` を挟まない。
+   * 他の会話の発言・task については、`current.kinds`（種類）と `ahead`（件数）にしか現れない。
+   */
+  queueStatus(conversationId: string): ChatQueueStatus {
+    const pending = this.#pendingWithAhead(conversationId);
+    const flight = this.#inFlight;
+    if (flight === null) return { pending, current: null };
+    const kinds: InboxEventType[] = [];
+    for (const event of flight.events) {
+      if (!kinds.includes(event.type)) kinds.push(event.type);
+    }
+    const ownConversation = flight.events.some(
+      (event) => this.#conversationOf(event) === conversationId,
+    );
+    return { pending, current: { kinds, ownConversation, startedAt: flight.since } };
   }
 
   /**
@@ -1954,7 +1989,7 @@ class Clone implements CloneHost {
 
     // 名前を付ける: 戻っていた担当の知らせの畳み（下の `for … of RECOVERED_FOLD_KINDS`）が、畳んだら次の合図へ進む（`continue pump`）ため
     pump: for await (const event of this.#delivery.inbox) {
-      this.#inFlight = { events: [event], started: false };
+      this.#inFlight = { events: [event], started: false, since: new Date().toISOString() };
       // 印は必ず消費する（判定の結果にかかわらず）: 残すと、後で配り直された同じ合図が暇なときの新着に見えるため
       const arrivedWhileIdle = this.#delivery.inbox.consumeBypass(event);
       // 枠の解除は `post()` からでなくここでだけ行う: ここだけが直前の合図の後始末（`#settleInboxEvent`）の終わりを言える地点で、
@@ -2018,7 +2053,11 @@ class Clone implements CloneHost {
       }
 
       const { batch, run } = this.#chooseBatch(event);
-      this.#inFlight = { events: batch, started: false };
+      this.#inFlight = {
+        events: batch,
+        started: false,
+        since: this.#inFlight?.since ?? new Date().toISOString(),
+      };
       // 取り出してターンに渡す束の畳み込みの索引は、ここで落とす: 残すと、読まれている最中の代表に同じ本文の後続が畳まれ、二度目の発生がクローンへ届かないため。
       // まだ受信箱にある代表への畳み込み（#954）は変えない（落とすのは取り出された束だけ）。この下の `await` より前に置く: 間に届いた同文を新しい代表として積むため
       for (const taken of batch) this.#dropPendingCollapse(taken);

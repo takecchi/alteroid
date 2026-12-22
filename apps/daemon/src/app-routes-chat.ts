@@ -23,6 +23,7 @@ import type { AuthVariables } from './auth.js';
 import { checkAndBindAttachments, type AttachmentBatchResult } from './attachment-batch.js';
 import { clientMessageFingerprint } from './client-message-fingerprint.js';
 import {
+  chatQueueStatusResponseSchema,
   cloneInterruptRequestSchema,
   cloneInterruptResponseSchema,
   cloneSessionReopenRequestSchema,
@@ -477,6 +478,38 @@ export function chatRoutes(ctx: AppContext) {
             },
           );
         });
+      },
+    )
+
+    .get(
+      '/chat/:conversationId/queue',
+      describeRoute({
+        tags: ['chat'],
+        summary: 'その会話の待ち状況（順番待ちの位置と、いま処理している物の種類）',
+        description:
+          '`GET /chat/:conversationId/stream` の `open` が持つ `pending` に、待ち行列の位置と、クローンがいま処理している物の種類・始まった時刻を足した写し。' +
+          '**読むのはデーモンのメモリだけ**（受信箱の待ち行列と処理中の束。ストアは引かない）なので、数秒おきに引いてよい。' +
+          '`pending` は `/stream` の `open.pending` と同じ集合・同じ並び（`clientMessageId` を持つこの会話の発言）。' +
+          '`state: queued` の要素にだけ `ahead` が付き、受信箱の待ち行列でその発言より前に並んでいる合図の数を表す' +
+          '（他の会話・定期の仕事・担当の報告など内部の合図も数える。0 なら次の番）。' +
+          '`current` はクローンがいま処理している束で、無ければ `null`。`kinds` は合図の種類（`human_message` など。初出順・重複なし）、' +
+          '`ownConversation` は束にこの会話の合図が含まれるか、`startedAt` は**受信箱から取り出した時刻**であって、モデルへ渡った時刻ではない。' +
+          '**他の会話については、種類と件数以外（会話 id・本文・`clientMessageId`・task の題）を返さない。**',
+        responses: {
+          200: jsonResponse('待ち状況。', chatQueueStatusResponseSchema),
+          404: errorResponse('この会話は削除されている（`code: conversation_deleted`。`/stream` と同じ）。'),
+        },
+      }),
+      async (c) => {
+        const conversationId = c.req.param('conversationId');
+        if (await isConversationDeleted(stores.journal, conversationId)) {
+          return c.json(
+            { error: 'この会話は削除されている' as const, code: 'conversation_deleted' as const },
+            404,
+          );
+        }
+        const { pending, current } = clone.queueStatus(conversationId);
+        return c.json({ conversationId, pending, current }, 200);
       },
     )
 
