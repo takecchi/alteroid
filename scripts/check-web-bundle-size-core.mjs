@@ -34,7 +34,12 @@ export const SINGLE_CHUNK_MAX_BYTES = 262_144;
 // 2026-12-22、#7010（順番待ちの状況を会話の画面と CLI に出す）で 1,356,659 B になり 883 B 超えた。増えたのは chat-main のチャンクの
 // 待ち状況の行（ChatQueueStatusLine）と、@alteroid/logic の整形（種類の呼び名の表・経過時間の書き方）、useChatQueue。画面に出す機能そのもの。
 // 機能は削らず +2 KiB（1_355_776 → 1_357_824）。+1 KiB では 141 B 足りない。実測 1,356,659 B、残り 1,165 B。
-export const TOTAL_MAX_BYTES = 1_357_824;
+// 2026-12-22、層ごとのモデル設定の Web 画面（#7008 の3本目）で 1,367,549 B になり 9,725 B 超えた。main（#7012 の後）との
+// チャンクごとの比較で増分は +10,890 B、新しい依存・新しいチャンクは無い。内訳は settings +8,163 B（設定画面の「モデル」の節:
+// 層ごとの指定・確認の結果・確かめずに保存・読めないときの注記・peer の一覧）、managers +1,739 B と manager-detail-main +308 B
+// （マネージャーの指定と実際のモデル・食い違いの札）、mutations +541 B と queries +137 B（読み書きの hook）。画面に出す機能そのもの。
+// 機能は削らず +11 KiB（1_357_824 → 1_369_088）。+10 KiB では残り 515 B で次の小さな変更で赤になる。実測 1,367,549 B、残り 1,539 B。
+export const TOTAL_MAX_BYTES = 1_369_088;
 
 export function judgeBundleSize(files) {
   const sorted = [...files].sort((a, b) => b.bytes - a.bytes);

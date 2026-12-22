@@ -11,6 +11,7 @@ import { Fragment, useState } from 'react';
 import { ConnectionCard } from '~/components/connection';
 import { DangerDialog } from '~/components/danger-dialog';
 import { useDangerDialog } from '~/lib/use-danger-dialog';
+import { ModelSettingsCard } from './model-settings-card';
 import {
   Page,
   Badge,
@@ -55,6 +56,7 @@ export default function Settings() {
         <ConnectionCard />
         <Account />
         <Runners />
+        <ModelSettingsCard />
         <ShutdownDaemon />
         <ReopenCloneSession />
         <ResetWorkspace />

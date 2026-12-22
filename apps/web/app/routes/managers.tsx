@@ -15,6 +15,7 @@ import {
 import { MANAGERS_PAGE, useManagers, useManagersWindow } from '@alteroid/swr';
 import { denialActorTag, describeDenialFollowUp } from '@alteroid/core/denial-format';
 import { formatRelative, redactBody, STATUS_SEARCH_PARAM } from '@alteroid/logic';
+import { ManagerModelStatusLine } from './manager-model-status';
 import { terminalFailureNote } from '~/lib/manager-failure-note';
 import { LoadError } from '~/components/load-error';
 import { OlderButton } from '~/components/older-button';
@@ -376,6 +377,7 @@ function ManagersList({
                 <div className="mt-0.5 flex min-w-0">
                   <AgentModelTag model={manager.managerModel} />
                 </div>
+                <ManagerModelStatusLine manager={manager} />
                 {manager.waiting.length > 0 && (
                   <p className="mt-1 text-[11px] text-warn">
                     {manager.waiting.length} 件の確認待ち:{' '}
