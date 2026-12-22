@@ -357,6 +357,7 @@ describe('CodexManagerDriver: 起動・認証・thread', () => {
     const start = h.server.paramsOf('thread/start')[0]!;
     expect(start['sandbox']).toBe('danger-full-access');
     expect(start['approvalPolicy']).toBe('on-request');
+    expect(start['approvalsReviewer']).toBe('user');
     expect(start['cwd']).toBe('/work');
     expect(start['developerInstructions']).toBe('あなたはマネージャー');
     expect('model' in start).toBe(false);
@@ -401,6 +402,7 @@ describe('CodexManagerDriver: 起動・認証・thread', () => {
     const resume = h.server.paramsOf('thread/resume')[0]!;
     expect(resume['threadId']).toBe('thr-old');
     expect(resume['sandbox']).toBe('danger-full-access');
+    expect(resume['approvalsReviewer']).toBe('user');
     expect(h.events[0]).toMatchObject({ type: 'session_started', sessionId: 'thr-old' });
   });
 
@@ -552,6 +554,7 @@ describe('CodexManagerDriver: MCP サーバ', () => {
         JSON.stringify({
           cwd: '/work',
           approvalPolicy: 'on-request',
+          approvalsReviewer: 'user',
           sandbox: 'danger-full-access',
           developerInstructions: 'あなたはマネージャー',
         }),
