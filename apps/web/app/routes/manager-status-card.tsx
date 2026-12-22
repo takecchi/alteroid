@@ -4,6 +4,7 @@ import { AgentModelTag, Badge, Card, CardHeader, KeyValueList } from '@alteroid/
 import { formatDateTime, formatRelative, usageHref } from '@alteroid/logic';
 import type { ManagerSummary } from '@alteroid/logic';
 
+import { LayerModelStatusView, ModelPlacementNote } from './manager-model-status';
 import { DisconnectedNote, FailureNote, LostNote, denialTotal } from './manager-detail-notes';
 // 注記は書き写さず一覧から借りる: 文言の核はクローン・CLI と逐語で揃える約束なので、写すと片方だけ直る。
 import {
@@ -70,6 +71,27 @@ export function ManagerStatusCard({ manager, id }: { manager: ManagerSummary; id
             : []),
           { label: 'モデル', value: <AgentModelTag model={manager.managerModel} /> },
           { label: '作業者', value: <AgentModelTag model={manager.workerModel} /> },
+          // 指定と実際を並べる: 食い違いを札で見せ、取れない側は値を作らず理由を出す
+          ...(manager.modelStatus === undefined
+            ? []
+            : [
+                {
+                  label: 'モデルの指定と実際',
+                  value: (
+                    <div className="flex flex-col gap-2">
+                      <LayerModelStatusView
+                        status={manager.modelStatus.manager}
+                        layerLabel="マネージャー"
+                      />
+                      <LayerModelStatusView
+                        status={manager.modelStatus.worker}
+                        layerLabel="作業者"
+                      />
+                      <ModelPlacementNote placement={manager.modelPlacement} />
+                    </div>
+                  ),
+                },
+              ]),
           ...(manager.sessionId !== undefined && manager.sessionId !== null
             ? [{ label: 'セッション', value: manager.sessionId, mono: true }]
             : []),
