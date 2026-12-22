@@ -18,6 +18,8 @@ alteroid は推論の基盤を自作していません。クローン（デー�
 | マネージャー | `opus`     | `ALTEROID_MANAGER_MODEL`       | `packages/core/src/runner.ts:201` |
 | 作業者       | `sonnet`   | `ALTEROID_WORKER_MODEL`        | `packages/core/src/runner.ts:204` |
 
+- **デーモンの設定（`GET/PUT/DELETE /model-settings`、Web の設定画面、CLI）で層ごとにモデルを指定すると、この環境変数より優先されます。** 帯の名前でも版まで含むモデル id（例 `claude-opus-5-5`）でも指定でき、設定が無いときだけ下の環境変数の値（無ければ既定の別名）になります。再起動は要らず、効くのは次に起こすセッション・次の委譲からです（走っているものは差し替えません）。指定の時点で本物の1ターンで確かめ、使えないモデルは保存しません。
+- 設定を使うには runner が能力 `model-placement` を名乗る新しい版である必要があります。設定があるのに名乗らない runner には、環境変数のモデルへ黙って落とさず、起こすのを失敗として返します。
 - `ALTEROID_*_MODEL` の値を alteroid は検証しません（`packages/core/src/model-tier.ts` の `resolveModelTier`）。`qwen3-coder` のような別名でない名前もそのまま SDK へ渡ります。
 - 別名を使い続ける場合の行き先は、Claude Code の `ANTHROPIC_DEFAULT_OPUS_MODEL` / `ANTHROPIC_DEFAULT_SONNET_MODEL` / `ANTHROPIC_DEFAULT_HAIKU_MODEL` で変わります（[公式: Model configuration](https://code.claude.com/docs/en/model-config)）。`ANTHROPIC_DEFAULT_HAIKU_MODEL` は、セッション名づけのような背景処理のモデルにも効きます。
 - **層とモデル帯の対応を変えるのは人間の承認事項です**（[AGENTS.md](../../AGENTS.md)「踏みやすい地雷」）。`ALTEROID_*_MODEL` に置いた値は起動時の表示と `self_status` に出ます。`ANTHROPIC_DEFAULT_*_MODEL` / `ANTHROPIC_MODEL` で行き先を変えた場合も、起動時の表示（`alteroidd:` / `alteroid-runner:` の行）と `self_status` の「SDK の接続先とモデルの別名」の節に、値と出所（器・袋・プロファイルなど）が出ます。ただし `ALTEROID_*_MODEL` と違って承認の置き場ではないので、**出るだけで、承認を通ったことにはなりません**（[#4261](https://github.com/takecchi/alteroid/issues/4261)）。

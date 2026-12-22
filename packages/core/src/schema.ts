@@ -13,6 +13,7 @@ import {
 } from './exit-cause.js';
 import type { JournalDiagnosticsEntryLike } from './journal-diagnostics-format.js';
 import type { JournalRetentionEntryLike } from './journal-retention-format.js';
+import { modelPlacementSchema } from './model-placement.js';
 import { stripNul } from './nul-guard.js';
 import type { SystemErrorFactsLike } from './system-error-format.js';
 import { systemErrorFactsSchema, type SystemErrorFacts } from './system-error.js';
@@ -1542,6 +1543,8 @@ export const jobSchema = z.object({
   sessionInstanceId: z.string().optional(),
   // 配り方 balanced で割り当てた鍵（#6633）。id だけを持つ（値は台帳に書かない）。引き取り・resume で同じ鍵へ戻すために永続する
   tokenAssignment: z.object({ tokenId: z.string().min(1) }).optional(),
+  // 起こした時点のモデルの指定（設定が置いていた分だけ）と SDK が報告した実際の id。resume は起こした時点の値を送る
+  modelPlacement: modelPlacementSchema.optional(),
   // `.strict()` にしない: 撤去した `managerProvider` が旧い行に残りうるが、`z.object` は未知の欄を黙って捨てるので読み込みは落ちないため
   // 退避済みトランスクリプト以外の生ログへの入口をここに持たない: runner のローカルパスを台帳に書くと、runner が入れ替わった瞬間に嘘になるため
   archiveIds: z.array(z.string()).optional(),

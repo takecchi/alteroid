@@ -32,6 +32,7 @@ export function fakeManagerPool(overrides: Partial<ManagerPool> = {}): ManagerPo
     runnerReportedModels: () => undefined,
     reportedModelFamilies: () => [],
     reportedModels: () => [],
+    modelsInUse: () => Promise.resolve([]),
     runnerReportedAnthropicRoute: () => undefined,
     autoFoldOnPlacementPressure: () => undefined,
     autoFoldUnderPressure: () => Promise.resolve(),

@@ -1110,6 +1110,32 @@ describe('クローン', () => {
     await s.clone.stop();
   });
 
+  it('設定（stores.modelSettings）は環境変数に勝ち、開いているセッションの蒸留は途中で設定を変えても変わらない', async () => {
+    const stores = createMemoryStores();
+    await stores.modelSettings.set('clone', { model: 'claude-opus-5-5', updatedBy: 'test' });
+    const s = setup(undefined, stores, {}, { [CLONE_MODEL_ENV_KEY]: 'sonnet' });
+
+    s.clone.post(humanMessage('やあ'));
+    await waitForDone(s.events);
+    const main = s.calls[0] as FakeCall;
+    expect(main.options.model).toBe('claude-opus-5-5');
+
+    // 開いている途中で設定を変える: このセッションの蒸留は開いたときのモデルのまま
+    await stores.modelSettings.set('clone', { model: 'haiku', updatedBy: 'test' });
+    const dir = await makeTempDir('alteroid-clone-model-setting-');
+    const transcriptPath = join(dir, 'transcript.jsonl');
+    await writeFile(transcriptPath, '要約に潰される直前の生ログ', 'utf8');
+    const hook = main.options.hooks?.PreCompact?.[0]?.hooks?.[0];
+    if (hook === undefined) throw new Error('PreCompact フックが登録されていない');
+    await hook({ session_id: 'sess-fake', transcript_path: transcriptPath } as never, undefined, {
+      signal: new AbortController().signal,
+    } as never);
+    const side = s.calls.at(-1) as FakeCall;
+    expect(side.options.model).toBe('claude-opus-5-5');
+
+    await s.clone.stop();
+  });
+
   it('記憶をシステムプロンプトに載せる。人間が書き換えれば次の会話に反映される（受け入れ基準3）', async () => {
     const stores = createMemoryStores();
     await stores.persona.write('values', '# 人間が手で書いた方針\n\n方針の中身\n');
