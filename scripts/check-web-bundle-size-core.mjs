@@ -39,7 +39,11 @@ export const SINGLE_CHUNK_MAX_BYTES = 262_144;
 // 層ごとの指定・確認の結果・確かめずに保存・読めないときの注記・peer の一覧）、managers +1,739 B と manager-detail-main +308 B
 // （マネージャーの指定と実際のモデル・食い違いの札）、mutations +541 B と queries +137 B（読み書きの hook）。画面に出す機能そのもの。
 // 機能は削らず +11 KiB（1_357_824 → 1_369_088）。+10 KiB では残り 515 B で次の小さな変更で赤になる。実測 1,367,549 B、残り 1,539 B。
-export const TOTAL_MAX_BYTES = 1_369_088;
+// 2026-12-23、会話の画面の発言の一覧を virtua で仮想化（依頼者の決定。発言が数百〜千件で開く・入力が重い）で +1,080 B（gzip -9 で +625 B）、
+// main（a5de98bb）の 1,368,661 B から 1,369,741 B になり 653 B 超えた。virtua の本体は日誌の画面で既に入っていて、journal のチャンク
+// から共有の lib チャンクへ移っただけ（lib +7,995 B / journal -7,922 B）。増えたのは chat-main +941 B（Virtualizer の組み込み・追従・
+// 先頭への追加の判定）と manifest +52 B・markdown +14 B（memo）。必要な分だけ +1 KiB（1_369_088 → 1_370_112）。実測 1,369,741 B、残り 371 B。
+export const TOTAL_MAX_BYTES = 1_370_112;
 
 export function judgeBundleSize(files) {
   const sorted = [...files].sort((a, b) => b.bytes - a.bytes);

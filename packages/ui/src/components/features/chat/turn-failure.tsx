@@ -76,7 +76,7 @@ export function ChatTurnFailure({
   const shown = body(text);
   const copy = TURN_FAILURE_COPY[failureKind];
   return (
-    <li
+    <div
       data-turn-failure={kind}
       className="flex min-w-0 flex-col items-start gap-2 border-l-4 border-destructive bg-destructive/5 py-2 pl-3 pr-2 text-sm"
     >
@@ -104,6 +104,6 @@ export function ChatTurnFailure({
           もう一度送る
         </Button>
       )}
-    </li>
+    </div>
   );
 }

@@ -7,11 +7,11 @@ export const WITHDRAWN_MESSAGE_LABEL = '（取り下げた発言）';
 export function ChatWithdrawnMessage({ text }: { text: string }) {
   const { body } = useDisplayText();
   return (
-    <li data-withdrawn-message className="min-w-0 text-xs text-muted-foreground">
+    <div data-withdrawn-message className="min-w-0 text-xs text-muted-foreground">
       <details>
         <summary className="cursor-pointer py-1">{WITHDRAWN_MESSAGE_LABEL}</summary>
         <p className="whitespace-pre-wrap break-words pl-3 opacity-70">{body(text)}</p>
       </details>
-    </li>
+    </div>
   );
 }

@@ -8,7 +8,7 @@ import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { newlineToBreak } from 'mdast-util-newline-to-break';
 import { gfm } from 'micromark-extension-gfm';
-import { type ComponentProps, type ReactNode, useEffect, useId, useState } from 'react';
+import { type ComponentProps, type ReactNode, memo, useEffect, useId, useState } from 'react';
 
 import { useDisplayText } from '@/lib/display-text';
 
@@ -255,8 +255,9 @@ export const markdownComponents: Components = {
 /**
  * 脚注の id を描画ごとに一意にする: 1画面に複数描くと固定の id が重複し、2つ目以降の参照が1つ目の脚注を指すため。
  * `useId()` の値は英数字・`_`・`-` 以外を落とす: CSS セレクタ（`#id`）でエスケープせずに引ける形にするため。
+ * `memo` で包む: 会話の画面は入力欄の1打鍵ごとに描き直され、本文が同じでも毎回 parse し直していたため。props は文字列・数・真偽だけなので浅い比較で足りる
  */
-export function Markdown({
+export const Markdown = memo(function Markdown({
   children,
   idPrefix,
   headingOffset,
@@ -281,4 +282,4 @@ export function Markdown({
       })}
     </div>
   );
-}
+});

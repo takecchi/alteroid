@@ -88,8 +88,11 @@ describe('履歴の読み直し: 取り下げた発言（#3990）', () => {
     renderChat(`/chat/${CONVERSATION_ID}`);
 
     await screen.findByText('届いた発言');
+    // 印は行の外枠（<li>）ではなく、その中の行の部品が持つ: 外枠は仮想化（virtua）の行の枠で、行の部品は <li> を持たないため
     const items = within(transcript()).getAllByRole('listitem');
-    const withdrawn = items.filter((item) => item.hasAttribute('data-withdrawn-message'));
+    const withdrawn = items.filter(
+      (item) => item.querySelector(':scope > [data-withdrawn-message]') !== null,
+    );
     expect(withdrawn).toHaveLength(1);
     expect(withdrawn[0]?.textContent).toContain('（取り下げた発言）');
     expect(withdrawn[0]?.querySelector('details')?.open).toBe(false);
