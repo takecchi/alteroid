@@ -2,7 +2,14 @@
 // 本物を jsdom で動かさない: jsdom はレイアウトを持たず、virtua は表示域の高さが測れるまで1行も描かないので、発言の文言で画面を引く試験が全部空振りするため。
 // 寸法を捏造して本物を動かす形にもしない: 本物は offsetParent が null の要素を測らず、捏造した寸法の上で動く virtua の判断は実物の判断ではないため（`test-support.tsx` の ResizeObserver の注記と同じ理由）。
 // ⟹ この偽物は「全行をそのまま並べる」と「画面が virtua へ何を頼んだかを残す」だけを持つ。実寸での振る舞い（本当に最下部へ着くか・位置が飛ばないか）は jsdom では測れない
-import { Children, isValidElement, useEffect, useImperativeHandle, type ReactNode, type Ref } from 'react';
+import {
+  Children,
+  isValidElement,
+  useEffect,
+  useImperativeHandle,
+  type ReactNode,
+  type Ref,
+} from 'react';
 import type {
   CustomContainerComponent,
   CustomItemComponent,
@@ -92,7 +99,10 @@ export function Virtualizer<T>({
         return scrollRef?.current?.clientHeight ?? 0;
       },
       findItemIndex: (offset) =>
-        Math.min(Math.max(Math.floor(offset / UNMEASURED_ITEM_SIZE), 0), Math.max(nodes.length - 1, 0)),
+        Math.min(
+          Math.max(Math.floor(offset / UNMEASURED_ITEM_SIZE), 0),
+          Math.max(nodes.length - 1, 0),
+        ),
       getItemOffset: (index) => index * UNMEASURED_ITEM_SIZE,
       getItemSize: () => UNMEASURED_ITEM_SIZE,
       scrollToIndex: (index, opts) => {
