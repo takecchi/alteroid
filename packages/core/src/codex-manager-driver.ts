@@ -72,6 +72,7 @@ import {
 import {
   CODEX_RPC_ERROR_CODES,
   type CodexApprovalPolicy,
+  type CodexApprovalsReviewer,
   type CodexSandboxMode,
   type CodexThreadItem,
   type CodexTurn,
@@ -100,6 +101,10 @@ import type { UsageTotals } from './usage.js';
 
 // Codex のサンドボックスを使わない: 器の中で動かない（bwrap が NG）ため、境界はコンテナと別 UID に任せる
 const CODEX_SANDBOX: CodexSandboxMode = 'danger-full-access';
+
+// 承認の行き先を既定に任せず明示する: 0.179.0 のスキーマの説明は「対象の OpenAI セッションの既定は auto_review」で、
+// release notes（0.176.0 #66480）の「既定は手動」と食い違うため。auto_review だと承認が alteroid の requestApproval に届かない
+const CODEX_APPROVALS_REVIEWER: CodexApprovalsReviewer = 'user';
 
 // ChatGPT ログインのときは付けない: ephemeral は auth.json を読まず、既存の ChatGPT ログインが見えなくなるため
 export const CODEX_EPHEMERAL_AUTH_OVERRIDE = 'cli_auth_credentials_store="ephemeral"';
@@ -427,6 +432,7 @@ class CodexManagerSession implements AgentManagerSession {
       cwd: spec.cwd,
       approvalPolicy:
         spec.strictApprovals === true ? 'untrusted' : codexApprovalPolicyFor(spec.permissionMode),
+      approvalsReviewer: CODEX_APPROVALS_REVIEWER,
       sandbox: CODEX_SANDBOX,
       developerInstructions: spec.systemPromptAppend,
       ...(spec.modelPlaced === true ? { model: spec.model } : {}),

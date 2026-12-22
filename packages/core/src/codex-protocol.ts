@@ -1,4 +1,4 @@
-export const CODEX_PROTOCOL_VERSION = '0.166.0';
+export const CODEX_PROTOCOL_VERSION = '0.179.0';
 
 // "jsonrpc":"2.0" を付けない: app-server の JSONRPCMessage に jsonrpc の欄が無いため
 export type CodexRequestId = string | number;
@@ -20,6 +20,10 @@ type FieldMap<T> = {
 
 const CODEX_APPROVAL_POLICIES = ['untrusted', 'on-request', 'never'] as const;
 export type CodexApprovalPolicy = (typeof CODEX_APPROVAL_POLICIES)[number];
+
+// 'user' だけを持つ: 'auto_review' / 'guardian_subagent' を送ると、承認を alteroid ではなく Codex のサブエージェントが決めるため
+const CODEX_APPROVALS_REVIEWERS = ['user'] as const;
+export type CodexApprovalsReviewer = (typeof CODEX_APPROVALS_REVIEWERS)[number];
 
 const CODEX_SANDBOX_MODES = ['read-only', 'workspace-write', 'danger-full-access'] as const;
 export type CodexSandboxMode = (typeof CODEX_SANDBOX_MODES)[number];
@@ -149,6 +153,7 @@ interface CodexThreadStartParams {
   cwd?: string | null;
   model?: string | null;
   approvalPolicy?: CodexApprovalPolicy | null;
+  approvalsReviewer?: CodexApprovalsReviewer | null;
   sandbox?: CodexSandboxMode | null;
   baseInstructions?: string | null;
   developerInstructions?: string | null;
@@ -168,6 +173,7 @@ interface CodexThreadResumeParams {
   cwd?: string | null;
   model?: string | null;
   approvalPolicy?: CodexApprovalPolicy | null;
+  approvalsReviewer?: CodexApprovalsReviewer | null;
   sandbox?: CodexSandboxMode | null;
   baseInstructions?: string | null;
   developerInstructions?: string | null;
@@ -689,6 +695,7 @@ export const CODEX_SCHEMA_USES: readonly CodexSchemaUse[] = [
     cwd: 'optional',
     model: 'optional',
     approvalPolicy: 'optional',
+    approvalsReviewer: 'optional',
     sandbox: 'optional',
     baseInstructions: 'optional',
     developerInstructions: 'optional',
@@ -706,6 +713,7 @@ export const CODEX_SCHEMA_USES: readonly CodexSchemaUse[] = [
     cwd: 'optional',
     model: 'optional',
     approvalPolicy: 'optional',
+    approvalsReviewer: 'optional',
     sandbox: 'optional',
     baseInstructions: 'optional',
     developerInstructions: 'optional',
@@ -1023,6 +1031,7 @@ interface CodexSchemaEnum {
 
 export const CODEX_SCHEMA_ENUMS: readonly CodexSchemaEnum[] = [
   { def: 'v2/AskForApproval', values: CODEX_APPROVAL_POLICIES },
+  { def: 'v2/ApprovalsReviewer', values: CODEX_APPROVALS_REVIEWERS },
   { def: 'v2/SandboxMode', values: CODEX_SANDBOX_MODES },
   { def: 'v2/TurnStatus', values: CODEX_TURN_STATUSES },
   { def: 'CommandExecutionApprovalDecision', values: CODEX_COMMAND_APPROVAL_DECISIONS },
