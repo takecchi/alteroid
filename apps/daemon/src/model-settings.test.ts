@@ -388,11 +388,15 @@ describe('資格', () => {
     return ((await issued.json()) as { value: string }).value;
   }
 
-  it('read のアクセストークンでは読めも書けもしない（既定拒否の許可表に足していない）', async () => {
+  it('read のアクセストークンは読めるが書けない（許可表には GET だけを載せた）', async () => {
     const app = buildApp();
     const value = await readToken(app);
+    const readable = await app.request('/model-settings', { headers: bearer(value) });
+    expect(readable.status).toBe(200);
+    expect(
+      ((await readable.json()) as { layers: { layer: string }[] }).layers.map((one) => one.layer),
+    ).toEqual(['clone', 'manager', 'worker']);
     await captureStderr(async () => {
-      expect((await app.request('/model-settings', { headers: bearer(value) })).status).toBe(403);
       expect((await put(app, 'clone', { model: 'opus' }, bearer(value) as never)).status).toBe(403);
       expect(
         (
