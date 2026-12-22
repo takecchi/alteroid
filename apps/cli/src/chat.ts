@@ -37,6 +37,7 @@ import {
 import {
   ARCHIVE_REMOVED_BYTES_UNIT_NOTE,
   JOURNAL_SEARCH_UNCOVERED_LIST,
+  describeManagerModelStatus,
 } from '@alteroid/core/cli-light';
 import {
   CGROUP_EVENTS_UNKNOWN_NOTE,
@@ -3173,6 +3174,11 @@ export function renderManagerList(
           '成果が既に外へ出ていることがある（PR・コミット・送信済みのメール・登録済みの予定・投稿先など）。' +
           '起こし直す前にそこを確かめること',
       );
+    }
+    // 指定（出所つき）・SDK が報告した実際の id・食い違いの印。字面は `manager_list` と同じ生成元から取る。
+    // 起こした時点の記録か報告が在る委譲だけに載る欄なので、無い回は行を出さない（既存の出力を変えない）。
+    if (manager.modelStatus !== undefined) {
+      lines.push(`      モデル: ${describeManagerModelStatus(manager.modelStatus)}`);
     }
     const unobserved = describeUnobservedOutcome(manager);
     if (unobserved !== null) lines.push(`      ${unobserved}`);
