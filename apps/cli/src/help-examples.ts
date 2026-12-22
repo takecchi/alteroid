@@ -20,10 +20,10 @@ export const HELP_EXAMPLES = {
   ),
   model: examples(
     'alteroid model show                                # 層ごとの指定・既定・いま起こすと何で起きるか',
-    'alteroid model set manager claude-opus-5-5         # 版まで名指しする（保存の前に本物の1ターンで確かめる）',
-    'alteroid model set worker sonnet                   # 帯の名前でもよい',
-    'alteroid model set clone claude-opus-5-5 --force   # 枠が無い・試せないときに、確かめずに保存する',
-    'alteroid model unset manager                       # 指定を外して環境変数の既定へ戻す',
+    'alteroid model set manager <版つきのモデル id>          # 版まで名指しする（保存の前に本物の1ターンで確かめる）',
+    'alteroid model set worker sonnet                        # 帯の名前でもよい',
+    'alteroid model set clone <版つきのモデル id> --force    # 枠が無い・試せないときに、確かめずに保存する',
+    'alteroid model unset manager                            # 指定を外して環境変数の既定へ戻す',
   ),
   journalRetention: examples(
     'alteroid journal retention          # 保持期間の設定と、区分ごとの最後の走行の結果',

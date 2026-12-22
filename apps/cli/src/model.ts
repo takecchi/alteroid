@@ -102,7 +102,9 @@ export function renderModelSettings(view: ModelSettingsView): string {
   lines.push('peer の Codex（読み取り専用）');
   const rows = view.peers.runners.flatMap((runner) => {
     const peers = describeManagerPeers(runner.managerPeers);
-    return peers === undefined ? [] : [`  runner ${runner.label === '' ? runner.runnerId : runner.label}: ${peers}`];
+    return peers === undefined
+      ? []
+      : [`  runner ${runner.label === '' ? runner.runnerId : runner.label}: ${peers}`];
   });
   if (rows.length === 0) lines.push('  名乗っている peer は無い');
   lines.push(...rows, `  ${view.peers.note}`, '');
