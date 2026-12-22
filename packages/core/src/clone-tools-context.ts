@@ -76,6 +76,11 @@ export interface ToolContext {
   tokenLoads?: () => readonly { tokenId: string; state: AccountUsageState }[];
   runtime?: () => CloneRuntimeFacts;
   runnerModels?: () => Promise<readonly string[]>;
+  /**
+   * マネージャー・作業者のモデルの設定（デーモンが持つ設定。人間だけが変える）の行と、効き始めの1行。読むだけの口で、書く口は
+   * クローンの道具に足さない（クローンが自分のモデルを書き換える道具を作らない）。
+   */
+  modelSettingLines?: () => Promise<readonly string[]>;
   /** 接続中の runner が名乗った SDK の接続先とモデルの別名の行。 */
   runnerAnthropicRoutes?: () => Promise<readonly string[]>;
   // optional にも既定値にもしない: 省略時の既定は guardFullReplace を素通りさせるか、日誌の cause を偽るため

@@ -139,6 +139,7 @@ export function summaryOf(record: ManagerRecord, facts: SummaryFacts): ManagerSu
       ? {}
       : { lastUnpushedWorkObservation: job.lastUnpushedWorkObservation }),
     ...(job.lastRescue === undefined ? {} : { lastRescue: job.lastRescue }),
+    ...(job.modelPlacement === undefined ? {} : { modelPlacement: job.modelPlacement }),
     ...(job.rescueStash === undefined || job.rescueStash.length === 0
       ? {}
       : {

@@ -4,6 +4,7 @@ import { ANTHROPIC_ROUTE_NONE_LINE } from './anthropic-route-env.js';
 import { summarizeContextCategories } from './context-usage.js';
 import { excerptLine } from './excerpt.js';
 import { CANON_DOCUMENTS, CANON_REVISION, type CanonDocument } from './generated/canon.js';
+import { reportedModelMismatch } from './model-match.js';
 import type { HeuristicChars } from './quantity.js';
 import {
   describeBuildAge,
@@ -51,6 +52,18 @@ export interface CloneRuntimeFacts {
   // 「既定と違うか」にしない: 置いた値がたまたま既定と同じ（`ALTEROID_CLONE_MODEL=opus`）でも真にするため
   modelOverridden: boolean;
   modelEnvKey: string;
+  /**
+   * 宣言したモデルの出所。`setting` はデーモンの設定（Web・CLI・API）、`env` は `modelEnvKey` の環境変数、`default` は組み込みの既定。
+   * 省略は「出所を渡していない」で、`modelOverridden` の言い方に倒す（既存の呼び手の出力を変えない）。
+   */
+  modelSource?: 'setting' | 'env' | 'default';
+  /** 設定を読めず、環境変数の既定でセッションを開いたときの理由（黙らない）。 */
+  modelSettingsUnreadable?: string;
+  /**
+   * マネージャー・作業者のモデルの設定の行（`ModelSettingStore` を読んだもの）と、いつから効くかの1行。
+   * 実行時に引く値なので、システムプロンプトには載せない。空・未指定なら節を出さない。
+   */
+  modelSettingLines?: readonly string[];
   sdkModel: string | null;
   effort: string | null;
   requestedEffort: string | null;
@@ -78,6 +91,8 @@ export interface CloneRuntimeFacts {
   runnerAnthropicRoutes?: readonly string[];
 }
 
+const MODEL_SETTINGS_HEADING =
+  '## モデルの指定（デーモンの設定。人間が Web・CLI・API から変える。クローンは読むだけ）';
 const RUNNER_MODELS_HEADING = '## 接続中の runner が名乗ったモデル（マネージャー・作業者）';
 export const ANTHROPIC_ROUTE_HEADING =
   '## SDK の接続先とモデルの別名（環境変数。クローン自身の層）';
@@ -182,11 +197,24 @@ export function describeCloneRuntime(facts: CloneRuntimeFacts): string {
     REVISION_NOTE,
     // 「既定と同じ値か」で言わない: `ALTEROID_CLONE_MODEL=opus` を明示的に置いた場合に「既定のまま」と嘘になるため
     `- ${CLONE_RUNTIME_ITEMS.declaredModel}: ${facts.declaredModel}（` +
-      (facts.modelOverridden
-        ? `人間が \`${facts.modelEnvKey}\` に置いた値`
-        : `既定。\`${facts.modelEnvKey}\` は置かれていない`) +
+      (facts.modelSource === 'setting'
+        ? '人間がデーモンの設定（Web・CLI・API）に置いた値。環境変数より優先する'
+        : facts.modelOverridden
+          ? `人間が \`${facts.modelEnvKey}\` に置いた値`
+          : `既定。\`${facts.modelEnvKey}\` は置かれていない`) +
       '）',
-    `- ${CLONE_RUNTIME_ITEMS.sdkModel}: ${facts.sdkModel ?? unknownBecause(INIT_NOT_OBSERVED)}`,
+    // 設定が読めなかった回は黙らない: 環境変数の既定で開いたことが、設定が効いていないことの唯一の手がかりになるため
+    ...(facts.modelSettingsUnreadable === undefined
+      ? []
+      : [
+          `  ⚠ モデルの設定を読めなかったので、環境変数の既定（${facts.declaredModel}）でセッションを開いた（理由: ${facts.modelSettingsUnreadable}）`,
+        ]),
+    // 指定と実際が食い違うときだけ印を足す（一致のときの字面は変えない）
+    `- ${CLONE_RUNTIME_ITEMS.sdkModel}: ${facts.sdkModel ?? unknownBecause(INIT_NOT_OBSERVED)}${
+      facts.sdkModel !== null && reportedModelMismatch(facts.declaredModel, facts.sdkModel)
+        ? ' ⚠ 上の指定と食い違う。指定が黙って別のモデルに置き換わった疑い'
+        : ''
+    }`,
     `- ${CLONE_RUNTIME_ITEMS.effort}: ${
       facts.effort ??
       unknownBecause('このセッションで最初の道具呼び出しか、モデルが effort に対応していない')
@@ -205,6 +233,9 @@ export function describeCloneRuntime(facts: CloneRuntimeFacts): string {
     `- ${CLONE_RUNTIME_ITEMS.lastTurnUsedTokens}: ${lastTurnContextUsage.used}`,
     `- ${CLONE_RUNTIME_ITEMS.lastTurnUnusedTokens}: ${lastTurnContextUsage.unused}`,
     // **項目ではない**（行頭を `- ` にしない。`tools.test.ts` の項目名の歯が拾わない形）。
+    ...(facts.modelSettingLines === undefined || facts.modelSettingLines.length === 0
+      ? []
+      : ['', MODEL_SETTINGS_HEADING, '', ...facts.modelSettingLines.map((line) => `  ${line}`)]),
     ...(facts.runnerModels === undefined || facts.runnerModels.length === 0
       ? []
       : ['', RUNNER_MODELS_HEADING, '', ...facts.runnerModels.map((line) => `  ${line}`)]),

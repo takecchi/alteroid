@@ -65,6 +65,7 @@ import {
   type CloneHost,
   type JournalEntry,
   type ManagerPool,
+  modelPlacementSchema,
 } from '@alteroid/core';
 import type { GenerateSpecOptions } from 'hono-openapi';
 import { z } from 'zod';
@@ -756,6 +757,19 @@ const managerDenialSchema = z.object({
   // `reasonType` / `reason` / `message` / `inputHead` は意図して宣言しない: `.parse()` が落とし、人間向けの HTTP・CLI・Web へ露出を広げないため（クローン向けの `manager_list` / `manager_report` にだけ出す）。
 });
 
+// 指定（設定か runner の環境変数）と SDK が報告した実際の id、食い違い。作業者の実際の id は取れない（`reportedNote` に理由）
+const layerModelStatusSchema = z.object({
+  requested: z.string().optional(),
+  origin: z.enum(['setting', 'runner']),
+  reported: z.string().optional(),
+  reportedNote: z.string().optional(),
+  mismatch: z.boolean(),
+});
+const managerModelStatusSchema = z.object({
+  manager: layerModelStatusSchema,
+  worker: layerModelStatusSchema,
+});
+
 export const managerSummarySchema = z.object({
   managerId: z.string(),
   status: jobStatusSchema,
@@ -872,6 +886,9 @@ export const managerSummarySchema = z.object({
   // 既定の帯（`opus`）で埋めない: 欄が無いことは「不明」のため。
   managerModel: z.string().optional(),
   workerModel: z.string().optional(),
+  // 設定を置いて起こした委譲だけ載る: 指定した値と置いた時刻（再開はこの値で起こす）
+  modelPlacement: modelPlacementSchema.optional(),
+  modelStatus: managerModelStatusSchema.optional(),
 });
 
 export const managersListResponseSchema = z.object({
@@ -1081,6 +1098,7 @@ const topologyManagerSchema = z.object({
   usageStoppedAt: jobSchema.shape.usageStoppedAt,
   managerModel: z.string().optional(),
   workerModel: z.string().optional(),
+  modelStatus: managerModelStatusSchema.optional(),
   request: z.string(),
   // セッションを起こしたときの鍵（`ManagerSummary.tokenId`）。欄が無いのは「分からない」
   token: topologyTokenSchema.optional(),
@@ -1589,10 +1607,20 @@ const modelSettingEnvDefaultSchema = z.object({
   note: z.string().optional(),
 });
 
+// いま新しく起こしたら何で起きるか（効き始めは `appliesFrom`）。clone は設定 > 環境変数 > 組み込み。manager / worker は設定が無ければ runner の環境変数（値はデーモンに無い）なので `model` は省き、`note` に書く
+const modelSettingEffectiveSchema = z.object({
+  model: z.string().optional(),
+  source: z.enum(['setting', 'env', 'builtin', 'runner_env']),
+  // clone だけ: いま開いているセッションが使っているモデル（設定を置いた直後は effective と違いうる）
+  openSessionModel: z.string().optional(),
+  note: z.string().optional(),
+});
+
 export const modelSettingsResponseSchema = z.object({
   layers: z.array(
     z.object({
       layer: z.enum(MODEL_SETTING_LAYERS),
+      effective: modelSettingEffectiveSchema,
       // null は「指定が無い（環境変数の既定）」。指定が読めないときは欄ごと無い（`settingsUnreadable`）: 無いと読ませて既定へ倒さない
       setting: modelSettingSchema.nullable().optional(),
       envDefault: modelSettingEnvDefaultSchema,
@@ -2305,6 +2333,9 @@ export async function buildOpenApiDocument(): Promise<unknown> {
     },
     get() {
       throw new Error('spec 生成専用のスタブ: マネージャーは1件も読まない');
+    },
+    modelsInUse() {
+      throw new Error('spec 生成専用のスタブ: 使われているモデルは読まない');
     },
     denials() {
       throw new Error('spec 生成専用のスタブ: 拒否は数えていない');

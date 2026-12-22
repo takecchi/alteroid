@@ -34,6 +34,7 @@ export interface ArchiveAndEventReceiversDeps {
   noteRunnerSessionSince: SessionPorts['noteRunnerSessionSince'];
   observeUnpushedWorkOnce: ToolUsePorts['observeUnpushedWorkOnce'];
   rememberPluginLoad: SessionPorts['rememberPluginLoad'];
+  runnerManagerModel?: SessionPorts['runnerManagerModel'];
 }
 
 export interface ArchiveAndEventReceivers {
@@ -68,6 +69,9 @@ export function createArchiveAndEventReceivers(
     persist: deps.persist,
     noteRunnerSessionSince: deps.noteRunnerSessionSince,
     rememberPluginLoad: deps.rememberPluginLoad,
+    ...(deps.runnerManagerModel === undefined
+      ? {}
+      : { runnerManagerModel: deps.runnerManagerModel }),
   });
   const toolUse = new ManagerToolUseReceiver({
     nowIso: deps.nowIso,

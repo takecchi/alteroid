@@ -10,6 +10,7 @@ import { excerptLine } from './excerpt.js';
 import { exitCauseSchema } from './exit-cause.js';
 import { isPidsUnderPressure } from './manager-auto-fold.js';
 import type { McpServers } from './mcp-servers.js';
+import { placedModelsSchema } from './model-placement.js';
 import type { RunnerPlugin as RunnerPluginPush } from './plugins.js';
 import { type RunnerRevisionReport } from './revision.js';
 import {
@@ -202,6 +203,11 @@ export const runnerStartCommandSchema = z.object({
    * 任意: 古い runner は未知の欄として捨てて host の鍵で走る。どの鍵で起きたかは `tokenFingerprint` で照合できる。
    */
   agentToken: z.object({ value: z.string().min(1) }).optional(),
+  /**
+   * このセッションが使うモデル（デーモンが持つ設定。層ごとに在る分だけ）。在れば runner の環境変数より優先し、無い層は今までどおり runner の環境変数。
+   * 版のずれ: 古い runner は未知の欄として捨てて環境変数で走るので、デーモンは `RUNNER_CAPABILITY_MODEL_PLACEMENT` を名乗らない runner へは、設定が在るとき起こさない（黙って落とさない）。
+   */
+  models: placedModelsSchema.optional(),
   /*
    * `provider` 欄は無い（マネージャー層は常に Claude で動く）。旧いデーモンが送ってきても、
    * `z.object` は未知の欄を黙って捨てる。
@@ -254,6 +260,8 @@ export const runnerResumeCommandSchema = z.object({
    * 任意: 古い runner は未知の欄として捨てて host の鍵で走る。どの鍵で起きたかは `tokenFingerprint` で照合できる。
    */
   agentToken: z.object({ value: z.string().min(1) }).optional(),
+  /** 起こした時点の値をそのまま送る（途中で設定を変えても、再開の委譲は変わらない）。意味は `runnerStartCommandSchema.models`。 */
+  models: placedModelsSchema.optional(),
   /** `message` が無ければ使わない。`manager_send` が resume から入り直す回に、添付を黙って落とさないために要る。 */
   attachments: z.array(runnerAttachmentSchema).optional(),
 });
@@ -714,7 +722,14 @@ export const RUNNER_CAPABILITY_RESCUE_RESTORE = 'rescue-restore';
  */
 export const RUNNER_CAPABILITY_TRANSCRIPT_TAIL = 'transcript-tail';
 
+/**
+ * 起動命令・再開命令の `models`（デーモンの設定が決めたモデル）を受け取って使う器。名乗らない器は欄を捨てて環境変数のモデルで走るので、
+ * デーモンは設定が在るときそこへ起こさない（環境変数へ黙って落とさない）。
+ */
+export const RUNNER_CAPABILITY_MODEL_PLACEMENT = 'model-placement';
+
 export const RUNNER_CAPABILITIES: readonly string[] = [
+  RUNNER_CAPABILITY_MODEL_PLACEMENT,
   RUNNER_CAPABILITY_AWAITING_BACKGROUND_SIGNAL,
   RUNNER_CAPABILITY_MANAGER_ATTACHMENTS,
   RUNNER_CAPABILITY_MANAGER_ATTACHMENTS_STAGE,
@@ -921,6 +936,8 @@ export const runnerEventSchema = z.discriminatedUnion('type', [
     pluginLoad: agentPluginLoadSchema.optional(),
     /** init が知らせた MCP サーバの接続の状態（名前と状態だけ。設定・鍵は載せない）。省略は「観測していない」で、空の一覧とは違う。 */
     mcpServers: z.array(z.object({ name: z.string(), status: z.string() })).optional(),
+    /** init が報告した実際のモデル id（マネージャーのもの）。省略は「観測していない」。 */
+    reportedModel: z.string().min(1).optional(),
   }),
   z.object({ type: z.literal('project_key'), managerId: z.string(), projectKey: z.string() }),
   z.object({

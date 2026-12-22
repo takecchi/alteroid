@@ -58,6 +58,8 @@ import {
   reasonOf,
   redactErrorText,
   resolveCloneModel,
+  decideCloneModel,
+  type ModelSettingsRead,
   staleObservedRecoveryForBlockedKey,
   WITHHELD_ENV_KEYS,
   writeStderrSync,
@@ -808,12 +810,14 @@ export async function main(): Promise<void> {
   // 器の環境変数（`CLAUDE_CODE_OAUTH_TOKEN`）へフォールバックしない: トークンプールは DB 駆動のみで、通る行が無い状態を環境変数で埋め合わせる経路を残さないため。
   // 鍵を借りている系列: クローンと、名乗った runner の manager・作業者。クローンは後で作るので、作った後に差し込む
   let managerFamiliesInUse: () => ModelFamily[] = () => [];
-  let managerModelsInUse: () => string[] = () => [];
+  let managerModelsInUse: () => Promise<string[]> = () => Promise.resolve([]);
+  // 設定で替わりうるので、起動時の固定値ではなく「いま開いているクローンのセッションのモデル」を読む。クローンを作った後に差し込む
+  let liveCloneModel: () => string = () => cloneModel;
   const tokenRotator = createTokenRotator({
     stores,
     writeLock: tokenPoolWriteLock,
     familiesInUse: () => {
-      const clonesFamily = modelFamilyOf(cloneModel);
+      const clonesFamily = modelFamilyOf(liveCloneModel());
       return [
         ...new Set([
           ...(clonesFamily === undefined ? [] : [clonesFamily]),
@@ -859,7 +863,14 @@ export async function main(): Promise<void> {
   // クローンを作る前に割り当てる: `createClone` は構築の中で最初のターンを回し始めるため（撒き直しを先にするのと同じ理由）
   // 借りる側のモデルを添える: Fable だけ冷えた鍵をクローン（fable）へ配らないため。系列が分からなければ載せない（保守側）。
   // distill などクローンのセッションの中で走るものは、クローンの作業単位に含まれる
-  const cloneFamily = modelFamilyOf(cloneModel);
+  // 最初のセッションが使うモデル（設定があれば設定）の系列で割り当てる。読めないときは環境変数の既定（クローン側も同じに倒す）
+  const firstCloneModel = decideCloneModel(
+    await stores.modelSettings.read().catch((error: unknown): ModelSettingsRead => ({
+      state: 'unreadable',
+      reason: reasonOf(error),
+    })),
+  ).model;
+  const cloneFamily = modelFamilyOf(firstCloneModel);
   const cloneAssignmentHint =
     cloneFamily === undefined ? {} : { models: { tiers: [[cloneFamily]] } };
   await tokenAssignments
@@ -956,7 +967,8 @@ export async function main(): Promise<void> {
   });
 
   managerFamiliesInUse = () => clone.managers.reportedModelFamilies();
-  managerModelsInUse = () => clone.managers.reportedModels();
+  managerModelsInUse = () => clone.managers.modelsInUse();
+  liveCloneModel = () => clone.currentModel ?? cloneModel;
 
   // 写しを読み直してから見る: 非同期で読むため、空のまま見ると正本に置かれた接続先を見落とす。
   await credentialService.fingerprints().catch(() => undefined);
@@ -1240,15 +1252,18 @@ export async function main(): Promise<void> {
   // 自動の試しと手動の試しで同じ口を使う（偽陽性の性質も同じ）。
   const tokenTrialPort: TokenTrialPort = {
     // 試したモデルを記録の口へ渡す: 系列だけの上限なら、その系列の冷却だけを書き・消すため
-    model: cloneModel,
-    // clone のモデルが先頭、続いて runner が名乗った manager・作業者のモデル。名乗りが無ければ clone のモデルだけ
-    modelsInUse: () => foldModelsByFamily([cloneModel, ...managerModelsInUse()]),
+    get model() {
+      return liveCloneModel();
+    },
+    // いま開いている clone のモデルが先頭、続いて設定・走行中の委譲が指定した manager・作業者のモデル（無ければ runner が名乗ったもの）
+    modelsInUse: async () =>
+      foldModelsByFamily([liveCloneModel(), ...(await managerModelsInUse())]),
     trial: (token, trialOptions) =>
       runTokenTrial(query, {
         token: token.value,
         cwd: paths.root,
         // 層と同じモデルを渡す: 枠がモデル別のことがあり、層とモデルが違うと試しが通っても層は通らない偽陽性になるため。
-        model: trialOptions?.model ?? cloneModel,
+        model: trialOptions?.model ?? liveCloneModel(),
         withheldEnvKeys: storage.withheldEnvKeys,
       }),
   };

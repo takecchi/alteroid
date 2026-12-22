@@ -410,6 +410,7 @@ describe('managerSummarySchema と ManagerSummary のキーの一致（再発防
       runnerLostSince: true,
       runnerVanished: true,
       silentTurn: true,
+      modelPlacement: true,
       runnerListedAt: true,
       sessionMissingSince: true,
       sessionMissingKind: true,

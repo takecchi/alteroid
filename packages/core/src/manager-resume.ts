@@ -16,6 +16,7 @@ import {
 } from './lease.js';
 import type { LeaseRefusalKind, ManagerRecord, ResumeOutcome } from './manager.js';
 import { describeLeaseRefusalProlonged, describeLeaseRefusalResolved } from './manager-notices.js';
+import { placedModelsOf, type PlacedModels } from './model-placement.js';
 import { judgeClaimAgainst } from './runner-roster.js';
 import {
   listRunnerManagers,
@@ -54,6 +55,8 @@ interface ManagerResumeDeps {
     prior: string | undefined,
     container: string | undefined,
   ) => Promise<{ value: string } | undefined>;
+  /** 起こした時点のモデルを受け取れる runner かを確かめ、受け取れなければ投げる（`Pool#assertModelPlacement`）。 */
+  assertModelPlacement: (runner: RunnerClient, placed: PlacedModels) => Promise<void>;
   rememberTokenIdentity: (managerId: string) => void;
   noteRunnerSessionSince: (record: ManagerRecord) => void;
   sighting: (runnerId: string) => LeaseSighting;
@@ -108,6 +111,7 @@ export class ManagerResume {
   readonly #journalExchange: ManagerResumeDeps['journalExchange'];
   readonly #postReport: ManagerResumeDeps['postReport'];
   readonly #assignToken: ManagerResumeDeps['assignToken'];
+  readonly #assertModelPlacement: ManagerResumeDeps['assertModelPlacement'];
   readonly #rememberTokenIdentity: ManagerResumeDeps['rememberTokenIdentity'];
   readonly #noteRunnerSessionSince: ManagerResumeDeps['noteRunnerSessionSince'];
   readonly #sighting: ManagerResumeDeps['sighting'];
@@ -126,6 +130,7 @@ export class ManagerResume {
     this.#journalExchange = deps.journalExchange;
     this.#postReport = deps.postReport;
     this.#assignToken = deps.assignToken;
+    this.#assertModelPlacement = deps.assertModelPlacement;
     this.#rememberTokenIdentity = deps.rememberTokenIdentity;
     this.#noteRunnerSessionSince = deps.noteRunnerSessionSince;
     this.#sighting = deps.sighting;
@@ -486,6 +491,16 @@ export class ManagerResume {
     // 応答より前に立てる: 新しいセッションの出来事は resume の応答より先に届きうる（`manager-report-before-resume-response.test.ts`）。
     this.#restored.begin(record.job.id, runner.runnerId);
     // 前の鍵が通るかぎり替えない（作業の途中で鍵を替えない）。生きたセッションへ合流する回は runner がこの欄を見ない（鍵は起動時に凍る）
+    // 起こした時点のモデルを渡せない runner（版が古い）へは再開しない: 環境変数のモデルで黙って再開しないため。鍵の割り当ての前に断る（副作用を残さない）
+    const placedModels = placedModelsOf(record.job.modelPlacement);
+    if (placedModels !== undefined) {
+      try {
+        await this.#assertModelPlacement(runner, placedModels);
+      } catch (error) {
+        this.#restored.end(record.job.id);
+        throw error;
+      }
+    }
     const assigned = await this.#assignToken(
       record,
       record.job.tokenAssignment?.tokenId,
@@ -498,6 +513,8 @@ export class ManagerResume {
         managerId: record.job.id,
         sessionId,
         ...(assigned === undefined ? {} : { agentToken: { value: assigned.value } }),
+        // 設定を読み直さず、起こした時点の値を送る: 途中で設定を変えても、再開の委譲は変わらない。設定が無かった委譲は欄ごと省き、runner の環境変数のまま
+        ...(placedModels === undefined ? {} : { models: placedModels }),
         cwd: requestedCwd,
         request: request ?? record.job.summary,
         ...(message === undefined ? {} : { message }),

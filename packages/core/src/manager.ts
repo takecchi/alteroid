@@ -11,6 +11,13 @@ import {
 import type { AutoFold } from './auto-fold.js';
 import { DAEMON_RUNNER_REGISTRY_SOURCE } from './daemon-self-notice.js';
 import type { DenialRenotifier } from './denial-renotify.js';
+import type { ModelSettingsRead } from './model-settings.js';
+import {
+  placementFromSettings,
+  placementRefusedMessage,
+  type ModelPlacement,
+  type PlacedModels,
+} from './model-placement.js';
 import { foldModelsByFamily, modelFamilyOf, type ModelFamily } from './token-model-scope.js';
 import {
   journalEntryShape,
@@ -87,6 +94,7 @@ import {
   isRetryableRunnerError,
   listRunnerManagers,
   RUNNER_CAPABILITY_MANAGER_OUTBOX,
+  RUNNER_CAPABILITY_MODEL_PLACEMENT,
   RUNNER_CAPABILITY_MANAGER_PEERS,
   RunnerHttpError,
 } from './runner-protocol.js';
@@ -354,6 +362,11 @@ export interface ManagerSummary {
    * （どちらもそのとき動きを観測した直後で、立ちようがない）。判定は `silentTurnOf`。起こし直さない・止めない・受信箱へ知らせない。
    */
   silentTurn?: ManagerSilentTurn;
+  /**
+   * 起こした時点でデーモンの設定が置いたモデルの指定と、SDK が報告したマネージャーの実際の id（台帳の `job.modelPlacement` の写し）。
+   * どちらも無い委譲は欄ごと消える。指定が無い層は runner が名乗った値を `managerModelsOf` が補う（既定の帯では埋めない）。
+   */
+  modelPlacement?: ModelPlacement;
   /**
    * 「居る」と言える事実（台帳に `runnerId`、名簿に entry で `lost` でない、`#runnerSessions()`
    * の一覧に載っている）が揃ったときだけ立てる。推測で立てない。ここで runner を叩かない
@@ -1009,6 +1022,8 @@ export interface ManagerPool {
   reportedModelFamilies(): ModelFamily[];
   /** 名乗った runner の manager・作業者のモデル（系列ごとに先に名乗られた1つ。系列が分からない文字列も残す）。鍵の試しが使われている系列を試すために使う。 */
   reportedModels(): string[];
+  /** 設定が置かれている層は設定の値、走行中の委譲は起動時に置いた値を使った、系列ごとの代表のモデル。鍵の試しが「いま使われている系列」を試すために使う。 */
+  modelsInUse(): Promise<string[]>;
   /** 表示用。`undefined` は不明で、`[]` の「何も置かれていない」とは別。 */
   runnerReportedAnthropicRoute(runnerId: string): readonly string[] | undefined;
   /**
@@ -2006,6 +2021,7 @@ class Pool implements ManagerPool {
         this.#postReport(managerId, text);
       },
       assignToken: (record, prior, container) => this.#assignToken(record, prior, container),
+      assertModelPlacement: (runner, placed) => this.#assertModelPlacement(runner, placed),
       rememberTokenIdentity: (managerId) => {
         this.#rememberTokenIdentity(managerId);
       },
@@ -2228,6 +2244,7 @@ class Pool implements ManagerPool {
       rememberPluginLoad: (runnerId, observation) => {
         this.#pluginLoad.set(runnerId, observation);
       },
+      runnerManagerModel: (runnerId) => this.#runnerModels.get(runnerId)?.manager,
     });
     this.#archiveReceiver = r.archiveReceiver;
     this.#denial = r.denial;
@@ -2351,6 +2368,9 @@ class Pool implements ManagerPool {
     }
 
     const { record, lease } = this.#newStartRecord(input, runner, managerId, cwd, now, at);
+    // 設定の読みと能力の確認は台帳に跡を残す前に済ませる: 断るなら、起こさず台帳にも残さない
+    const placed = await this.#modelsToPlace(runner, managerId);
+    if (placed !== undefined) record.job.modelPlacement = { ...placed, placedAt: at };
     const assigned = await this.#assignToken(record, undefined, runner.runnerId);
     this.#records.set(managerId, record);
     this.#rememberTokenIdentity(managerId);
@@ -2363,6 +2383,7 @@ class Pool implements ManagerPool {
         cwd,
         lease: { fence: lease.fence, ttlMs: lease.ttlMs },
         ...(assigned === undefined ? {} : { agentToken: { value: assigned.value } }),
+        ...(placed === undefined ? {} : { models: placed }),
         ...(startAttachments.length === 0 ? {} : { attachments: startAttachments }),
       });
     } catch (error) {
@@ -3769,6 +3790,39 @@ class Pool implements ManagerPool {
     const models: string[] = [];
     for (const reported of this.#runnerModels.values()) {
       for (const model of [reported.manager, reported.worker]) {
+        if (model !== undefined) models.push(model);
+      }
+    }
+    return foldModelsByFamily(models);
+  }
+
+  /**
+   * いま使われている（これから起こすものを含む）マネージャー・作業者のモデル。鍵の試しが系列ごとに試す相手を決める材料。
+   * `reportedModels()` との違い: 設定が置かれている層は runner の名乗りではなく設定の値（これから起こす委譲が実際に使う）、
+   * 走行中の委譲が起こした時点の指定（設定を外した後も、その委譲はその値で走っている）も含める。
+   * 設定が読めないときは設定を足さない（読めない値を作らない）。
+   */
+  async modelsInUse(): Promise<string[]> {
+    let read: ModelSettingsRead;
+    try {
+      read = await this.#stores.modelSettings.read();
+    } catch {
+      read = { state: 'unreadable', reason: '読めなかった' };
+    }
+    const settings = placementFromSettings(read);
+    const set = settings.kind === 'placed' ? settings.placed : {};
+    const models: string[] = [];
+    for (const reported of this.#runnerModels.values()) {
+      for (const model of [set.manager ?? reported.manager, set.worker ?? reported.worker]) {
+        if (model !== undefined) models.push(model);
+      }
+    }
+    for (const model of [set.manager, set.worker]) {
+      if (model !== undefined) models.push(model);
+    }
+    for (const record of this.#records.values()) {
+      if (record.job.status !== 'running' && record.job.status !== 'waiting_human') continue;
+      for (const model of [record.job.modelPlacement?.manager, record.job.modelPlacement?.worker]) {
         if (model !== undefined) models.push(model);
       }
     }
@@ -6054,6 +6108,40 @@ class Pool implements ManagerPool {
   }
 
   /**
+   * 新しい委譲に載せるモデル（デーモンの設定。マネージャー・作業者の層）。設定が無ければ `undefined`（runner の環境変数のまま）。
+   * 設定が置かれているのに runner が `model-placement` を名乗っていなければ投げる: 古い runner は欄を捨てて環境変数のモデルで走るので、黙って別のモデルへ落ちるため。
+   * 設定が読めないときは起こすのを止めず環境変数で起こすが、日誌に残す（黙らない）。
+   */
+  async #modelsToPlace(runner: RunnerClient, managerId: string): Promise<PlacedModels | undefined> {
+    let read: ModelSettingsRead;
+    try {
+      read = await this.#stores.modelSettings.read();
+    } catch (error) {
+      read = { state: 'unreadable', reason: reasonOf(error) };
+    }
+    const placement = placementFromSettings(read);
+    if (placement.kind === 'none') return undefined;
+    if (placement.kind === 'unreadable') {
+      await this.#journal({
+        type: 'decision',
+        decision: `[${managerId}] モデルの設定が読めなかったので、runner の環境変数のモデルで起こした`,
+        grounds: `読めなかった理由: ${placement.reason}。設定が置かれていても、読めない間は反映されない`,
+      });
+      return undefined;
+    }
+    await this.#assertModelPlacement(runner, placement.placed);
+    return placement.placed;
+  }
+
+  async #assertModelPlacement(runner: RunnerClient, placed: PlacedModels): Promise<void> {
+    const capable =
+      this.runnerHasCapability(runner.runnerId, RUNNER_CAPABILITY_MODEL_PLACEMENT) ||
+      ((await this.#awaitHello(runner.runnerId)) &&
+        this.runnerHasCapability(runner.runnerId, RUNNER_CAPABILITY_MODEL_PLACEMENT));
+    if (!capable) throw new Error(placementRefusedMessage(runner.runnerId, placed));
+  }
+
+  /**
    * 委譲に鍵を割り当て、job に id だけを残す（値は残さない）。割り当てられなければ job の欄を外す。
    * 投げても起こすことは止めない: 割り当ては「どの鍵で走るか」の選択で、失敗したら従来どおり現役で走れば仕事は止まらないため。
    */
@@ -6069,9 +6157,10 @@ class Pool implements ManagerPool {
     try {
       // manager のモデルでも作業者のモデルでも使える鍵を先に、無ければ manager のモデルで使える鍵を配る（manager は止めない）。
       // runner が名乗っていない・系列が分からないときは載せない
+      // 設定が置いた値を先に見る（版つき id でも `modelFamilyOf` が系列を読む）。無い層は runner の名乗り
       const reported = container === undefined ? undefined : this.runnerReportedModels(container);
-      const managerFamily = modelFamilyOf(reported?.manager);
-      const workerFamily = modelFamilyOf(reported?.worker);
+      const managerFamily = modelFamilyOf(record.job.modelPlacement?.manager ?? reported?.manager);
+      const workerFamily = modelFamilyOf(record.job.modelPlacement?.worker ?? reported?.worker);
       const tiers =
         managerFamily === undefined
           ? undefined
@@ -6112,7 +6201,11 @@ class Pool implements ManagerPool {
   // runner が hello で名乗った値だけを返す（`managerModelsOf` と同じ。既定の帯では埋めない: 動いていないモデルを名乗ることになるため）。
   // 像に無い担当・名乗りの無い runner は undefined: 系列が決まらず、鍵まるごとの記録に倒れる（安全側）
   #reportedModelOf(managerId: string, layer: 'manager' | 'worker'): string | undefined {
-    const runnerId = this.#records.get(managerId)?.job.runnerId;
+    const record = this.#records.get(managerId);
+    // 起こした時点で設定が置いた値を先に見る（系列の見分けが、実際に載せた値とずれないように）
+    const placed = record?.job.modelPlacement?.[layer];
+    if (placed !== undefined) return placed;
+    const runnerId = record?.job.runnerId;
     if (runnerId === undefined) return undefined;
     return this.#runnerModels.get(runnerId)?.[layer];
   }
