@@ -1,5 +1,23 @@
 export * from './schema.js';
 export * from './store.js';
+export {
+  MODEL_SETTING_LAYERS,
+  MODEL_SETTING_MAX_LENGTH,
+  MODEL_SETTINGS_APPLIES_FROM,
+  isModelSettingLayer,
+  modelSettingSchema,
+  parseModelSettingValue,
+  type ModelSetting,
+  type ModelSettingLayer,
+  type ModelSettingsRead,
+  type ParsedModelSetting,
+} from './model-settings.js';
+export {
+  classifyModelTrial,
+  reportedModelMismatch,
+  runModelTrial,
+  type ModelTrialResult,
+} from './model-trial.js';
 /** HTTP の要求ごとの時間（#5089）。DB の数え方はストアのプールが、窓の集計と日誌の行はデーモンが使う。 */
 export { RequestTiming, currentRequestTiming, runWithRequestTiming } from './request-timing.js';
 export {

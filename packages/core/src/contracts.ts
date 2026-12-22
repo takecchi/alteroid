@@ -3,6 +3,7 @@
 /** 3実装（インメモリ / `storage-fs` / `storage-pg`）それぞれの歯が契約を呼ぶ: 1つで測って3つとも測ったことにしない。 */
 export { verifyConversationReadStoreContract } from './conversation-read-contract.js';
 export { verifyConversationArchiveStoreContract } from './conversation-archive-contract.js';
+export { verifyModelSettingStoreContract } from './model-setting-contract.js';
 export { verifyJournalStoreWithContract } from './journal-with-contract.js';
 export { verifyJournalStoreDeletedConversationContract } from './journal-deleted-conversation-contract.js';
 export { verifyJournalStoreWithdrawnContract } from './journal-withdrawn-contract.js';
