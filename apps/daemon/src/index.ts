@@ -18,6 +18,7 @@ import {
   DAEMON_TOKEN_POOL_REOPENED_SOURCE,
   DEFAULT_PERMISSION_MODE,
   applyAppScopedEnvVars,
+  builtinOnlyModelCandidates,
   seedDefaultEnvVars,
   createClone,
   createLocalRunner,
@@ -1436,7 +1437,7 @@ export async function main(): Promise<void> {
     modelCandidates: async () => {
       const token = await activeTokenValue();
       if (token === undefined) {
-        return { state: 'unavailable', reason: '一覧を聞くための現役の認証トークンがプールに無い' };
+        return builtinOnlyModelCandidates('一覧を聞くための現役の認証トークンがプールに無い');
       }
       return listModelCandidates({
         query,

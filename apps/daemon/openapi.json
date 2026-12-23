@@ -39236,7 +39236,7 @@
         "operationId": "getModelSettingsModels",
         "tags": ["model-settings"],
         "summary": "選べるモデルの一覧を読む",
-        "description": "現役の認証トークンで、デーモンの SDK（`sdk`。帯の名前と、その解決先）と Models API（`models_api`。前の版も含む）に聞いて合流させる（推論は走らせない。同じ id は1件）。Models API から取れなかったときだけ、利用の台帳に直近で載ったモデル id（`usage_ledger`。いま使えるとは限らない）を足す。各候補の `sources` が出所、`unavailableSources` が取れなかった出所と理由。どの候補も、指定するときは `PUT` が同じ鍵で確かめる。どこからも取れなかったときは空の一覧ではなく `state: \"unavailable\"` と理由を返す。指定できる値をこの一覧へ絞るものではない（`PUT` は一覧に無い id も受け、保存の前に確かめる）。",
+        "description": "現役の認証トークンで、デーモンの SDK（`sdk`。帯の名前と、その解決先）と Models API（`models_api`。前の版も含む）に聞いて合流させる（推論は走らせない。同じ id は1件）。Models API から取れなかったときだけ、利用の台帳に直近で載ったモデル id（`usage_ledger`。いま使えるとは限らない）を足す。alteroid が組み込みで持つ候補（`builtin`。使えるかは報告されたものではない）は常に最後に足す。各候補の `sources` が出所、`unavailableSources` が取れなかった出所と理由。どの候補も、指定するときは `PUT` が同じ鍵で確かめる。鍵が無い・口が配線されていない・取得が失敗したときも、`state: \"ok\"` で組み込みの候補を返し、取れなかった理由は `unavailableSources` の `sdk` と `models_api` に残す（`state: \"unavailable\"` は古いデーモンが返す形として応答の型に残してある）。指定できる値をこの一覧へ絞るものではない（`PUT` は一覧に無い id も受け、保存の前に確かめる）。",
         "responses": {
           "200": {
             "description": "選べるモデル、または取れなかった理由。",
@@ -39273,7 +39273,7 @@
                                 "type": "array",
                                 "items": {
                                   "type": "string",
-                                  "enum": ["sdk", "models_api", "usage_ledger"]
+                                  "enum": ["sdk", "models_api", "usage_ledger", "builtin"]
                                 }
                               },
                               "resolvedModel": {
@@ -39298,7 +39298,7 @@
                             "properties": {
                               "source": {
                                 "type": "string",
-                                "enum": ["sdk", "models_api", "usage_ledger"]
+                                "enum": ["sdk", "models_api", "usage_ledger", "builtin"]
                               },
                               "reason": {
                                 "type": "string"

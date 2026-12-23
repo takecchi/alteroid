@@ -212,6 +212,7 @@ const SOURCE_LABELS: Record<string, string> = {
   sdk: 'SDK',
   models_api: 'Models API',
   usage_ledger: '利用の台帳（いま使えるとは限らない）',
+  builtin: '組み込みの一覧（alteroid が持つ。使えるかは保存時に確かめる）',
 };
 
 type Candidates =
