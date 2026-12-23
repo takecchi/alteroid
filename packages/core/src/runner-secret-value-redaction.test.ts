@@ -253,7 +253,10 @@ describe('runner は報告と道具の入力にも、子が持つ秘密の値を
     await hook(
       {
         tool_name: 'Bash',
-        tool_input: { command: `curl -H "Authorization: ${SECRET_VALUE}" x`, nested: [{ a: 'ls' }] },
+        tool_input: {
+          command: `curl -H "Authorization: ${SECRET_VALUE}" x`,
+          nested: [{ a: 'ls' }],
+        },
         tool_use_id: 'tu-redact',
       } as never,
       'tu-redact',
