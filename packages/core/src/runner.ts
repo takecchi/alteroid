@@ -3042,6 +3042,7 @@ class RunnerSession {
       managerId: this.#id,
       wakeForFinishedBackgroundTaskOutputs: () => this.#wakeForFinishedBackgroundTaskOutputs(),
       deliverPeerNotices: () => this.#deliverPeerNotices(),
+      redactText: (text) => this.#secretValueRedactor().redactText(text),
     });
     this.#requestQueue = new RunnerRequestQueue({
       sdkSession: this.#sdkSession,
@@ -4012,7 +4013,7 @@ class RunnerSession {
             managerId: binding.session.#id,
             actor: peerActorOf(binding.session.#id, provider),
             tool: record.toolName ?? '(不明)',
-            input: record.toolInput,
+            input: binding.session.#redactToolInput(record.toolInput),
           });
           return { kind: 'continue' };
         },
@@ -5511,7 +5512,9 @@ class RunnerSession {
       type: 'report',
       managerId: this.#id,
       ...(reportId === undefined ? {} : { reportId }),
-      text: said.length > 0 ? unreportedText(said, reason) : outboxOnlyUnreportedText(reason),
+      text: this.#secretValueRedactor().redactText(
+        said.length > 0 ? unreportedText(said, reason) : outboxOnlyUnreportedText(reason),
+      ),
       status,
       unreported: { reason },
       ...outbox,
@@ -6161,6 +6164,11 @@ class RunnerSession {
     return createSecretValueRedactor({ env, alwaysSecret: this.#credentials?.values() ?? {} });
   }
 
+  // `tool_use` の入力を生で運ばない: 生ログは伏せて残るのに、デーモンの日誌へ入る入力が平文だと、Bash の出力から写った値がそこに残るため
+  #redactToolInput(input: unknown): unknown {
+    return this.#secretValueRedactor().redactEntries([input])[0];
+  }
+
   // 生の入力を保持しない（伏せ字済みの先頭だけ）: 忘れるまでの間ずっと鍵が入りうる文字列を抱え、`onForget` の日誌行へ滲み出る経路も増えるため
   #capturePreToolInputHead(record: AgentPreToolRecord): void {
     if (record.toolUseId === undefined) return;
@@ -6207,7 +6215,7 @@ class RunnerSession {
       managerId: this.#id,
       actor: actorOf(this.#id, record),
       tool: record.toolName ?? '(不明)',
-      input: record.toolInput,
+      input: this.#redactToolInput(record.toolInput),
     });
 
     this.#recordBackgroundTaskOwner(record.toolResponse, record.agentId, record.toolInput);
