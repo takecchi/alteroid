@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto';
 
 import { clipWithEllipsis } from './excerpt.js';
 
-// 独自のワーカープールを作らない: 作業者層の本体はこの `agents` 定義1個だけ
-export const WORKER_AGENT_NAME = 'worker';
+// 型が読めないときの表示用の既定。Claude Code 標準の Agent 道具は `subagent_type` を省くと汎用のサブエージェントを起こす。
+// 作業者の名前としては使わない（alteroid は作業者の定義を持たない）: 型は hook の `agent_type` と道具の入力の `subagent_type` をそのまま運ぶ
+export const DEFAULT_SUBAGENT_TYPE = 'general-purpose';
 
 // 10分: 短すぎると許可が間に合わず失効し、長すぎると状況が変わった後に古い許可が生きる。フックの持ち時間の既定（600000ms）と同じ桁に揃えた経験的な値
 export const ONE_SHOT_ALLOW_TTL_MS = 10 * 60 * 1000;
@@ -15,7 +16,7 @@ export function digestOf(value: string): string {
 
 // 作業者の名札: 型までしか区別しない表示用の値（許可の一度きりの鍵には `oneShotActorOf` を使う）
 export function workerActorOf(managerId: string, agentType: string | undefined): string {
-  return `worker:${managerId}:${agentType ?? WORKER_AGENT_NAME}`;
+  return `worker:${managerId}:${agentType ?? DEFAULT_SUBAGENT_TYPE}`;
 }
 
 export function actorOf(

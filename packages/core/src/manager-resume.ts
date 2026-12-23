@@ -56,7 +56,12 @@ interface ManagerResumeDeps {
     container: string | undefined,
   ) => Promise<{ value: string } | undefined>;
   /** 起こした時点のモデルを受け取れる runner かを確かめ、受け取れなければ投げる（`Pool#assertModelPlacement`）。 */
-  assertModelPlacement: (runner: RunnerClient, placed: PlacedModels) => Promise<void>;
+  assertModelPlacement: (
+    runner: RunnerClient,
+    placed: PlacedModels,
+    /** 委譲ごとの指定（`managerOrigin: 'delegation'`）のモデル。あれば、設定向けではなく委譲ごとの指定向けの文言で断る。 */
+    delegationModel?: string,
+  ) => Promise<void>;
   rememberTokenIdentity: (managerId: string) => void;
   noteRunnerSessionSince: (record: ManagerRecord) => void;
   sighting: (runnerId: string) => LeaseSighting;
@@ -495,7 +500,13 @@ export class ManagerResume {
     const placedModels = placedModelsOf(record.job.modelPlacement);
     if (placedModels !== undefined) {
       try {
-        await this.#assertModelPlacement(runner, placedModels);
+        await this.#assertModelPlacement(
+          runner,
+          placedModels,
+          record.job.modelPlacement?.managerOrigin === 'delegation'
+            ? placedModels.manager
+            : undefined,
+        );
       } catch (error) {
         this.#restored.end(record.job.id);
         throw error;

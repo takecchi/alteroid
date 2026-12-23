@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import { BASH_SHAPE_SUMMARIES } from './bash-shape-guard.js';
 import { WAIT_GUARD_SUMMARIES } from './bash-wait-guard.js';
-import { buildManagerSystemPrompt, buildWorkerPrompt } from './prompt.js';
+import { buildManagerSystemPrompt } from './prompt.js';
 
-const MANAGER_INPUT = { managerId: 'mgr-test', workerName: 'worker' } as const;
+const MANAGER_INPUT = { managerId: 'mgr-test' } as const;
 const SHAPE_HEADING = '# この器で断られる Bash の形';
 const CLASSIFIER_HEADING = '# 分類器に止められやすい Bash の形';
 const WAIT_HEADING = '# この器で断られる Bash の待ちの形';
@@ -19,7 +19,8 @@ describe('歯が断る Bash の形をプロンプトに載せる（#5017）', ()
           ...(g === undefined ? {} : { bashGuards: g }),
         }),
     ],
-    ['作業者', (g?: { shape: boolean; wait: boolean; shapeOff?: boolean }) => buildWorkerPrompt(g)],
+    // 経緯: かつては ['作業者', buildWorkerPrompt] の行も同じ歯の検査を通していた。作業者のプロンプトは alteroid が持たなくなった
+    // （標準のサブエージェント。2026-12-24）ので行ごと外した。担当（マネージャー）の検査はそのまま残る
   ] as const;
 
   for (const [label, build] of builders) {
@@ -60,7 +61,7 @@ describe('歯が断る Bash の形をプロンプトに載せる（#5017）', ()
         expect(prompt).not.toContain(SHAPE_HEADING);
         expect(prompt).not.toContain(WAIT_HEADING);
         const section = prompt.slice(prompt.indexOf(CLASSIFIER_HEADING));
-        expect(section.split('\n').filter((l) => l.startsWith('- '))).toHaveLength(4);
+        expect(section.split('\n').filter((l: string) => l.startsWith('- '))).toHaveLength(4);
         // 通る書き方は歯の要約と同じ文言を使う
         expect(section).toContain(BASH_SHAPE_SUMMARIES.chain.instead);
         expect(section).toContain(BASH_SHAPE_SUMMARIES['pipe-trim'].instead);

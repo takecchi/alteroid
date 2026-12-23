@@ -44,6 +44,24 @@ export const MANAGER_ATTACHMENTS_DESCRIPTION =
   '見つからない添付（保持期限切れ・id の誤り）があれば、何も送らずにエラーを返す。個数・合計には人間の発言と同じ上限がある。' +
   '確認への回答（requestId / decision）には載せられない。';
 
+const MANAGER_MODEL_COMMON =
+  'この委譲 1 本のマネージャーのモデルを名指しする（モデルの id。Web のプルダウン・alteroid model models と同じ候補の一覧にある id）。' +
+  'Opus に限らず、候補の一覧にある id なら Sonnet・Haiku・Fable も指定できる。同じ器の別の委譲には影響しない。' +
+  'クローン自身のモデルや、Web/CLI の設定は変わらない。作業者のモデルもここでは変わらない。' +
+  '候補の一覧に無い id、使えない id（SDK が存在しない・使えないと報告）、枠（利用上限）で試せなかった id、確かめられなかった id は、' +
+  '黙って既定へ落とさず、理由を返して起こさない・送らない（枠で試せなかった回は「使えない id」とは別の文言で返る）。' +
+  '指定の確認には本物の1ターンを使う（結果は鍵ごとに10分覚える）。';
+
+export const MANAGER_START_MODEL_DESCRIPTION =
+  `${MANAGER_MODEL_COMMON}省略すれば既定（Web/CLI で設定したモデル、無ければ runner の環境変数、無ければ組み込みの既定）で起こす。` +
+  'モデルの受け取りを名乗らない古い runner には、既定へ落とさず起こさない。';
+
+export const MANAGER_SEND_MODEL_DESCRIPTION =
+  `${MANAGER_MODEL_COMMON}以後のターンがこのモデルになる: 止まっている委譲は、このモデルで再開して入り直す。` +
+  '走っている委譲（確認への回答を含む）は、走っているセッションを切り替える' +
+  '（切り替えの口を名乗らない古い runner には、本文も届けずに断る）。' +
+  '省略すれば、その委譲に前回指定したモデルを保つ（指定したことが無ければ既定のまま）。';
+
 const LIST_DENIED_TOOLS = 3;
 
 // 長さの上限もエスケープも掛けない: journal 側に無い制約をここにだけ足す理由が無いため

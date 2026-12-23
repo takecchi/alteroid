@@ -330,6 +330,15 @@ export const runnerMessageCommandSchema = z.object({
   synthetic: z.boolean().optional(),
 });
 
+/**
+ * 走っているセッションのマネージャーのモデルを切り替える命令（`POST /managers/:id/model`）。`lease` を持たせない理由は
+ * `runnerMessageCommandSchema` と同じ（既に開いているセッションへの命令）。
+ */
+export const runnerSetModelCommandSchema = z.object({
+  model: z.string().min(1),
+});
+export type RunnerSetModelCommand = z.infer<typeof runnerSetModelCommandSchema>;
+
 /** 鍵を環境変数で配らず命令として降ろす: 環境変数は起動時に凍り、鍵を直すのに走行中の仕事を失うことになるため。 */
 export const runnerCredentialSchema = z.object({
   /** 自由な文字列にしない: `../../../etc/cron.d/x` がそのままファイル名になり、器の外へ書けたため。 */
@@ -728,8 +737,15 @@ export const RUNNER_CAPABILITY_TRANSCRIPT_TAIL = 'transcript-tail';
  */
 export const RUNNER_CAPABILITY_MODEL_PLACEMENT = 'model-placement';
 
+/**
+ * 走っているセッションのモデルを切り替える口（`POST /managers/:id/model`。SDK の `Query.setModel`）。名乗らない器へは、デーモンは
+ * 切り替えの命令を送らず、本文も届けずに断る（古い runner は未知の経路を 404 で返すので、そのままでは「セッションが無い」と区別が付かない）。
+ */
+export const RUNNER_CAPABILITY_MANAGER_SET_MODEL = 'manager-set-model';
+
 export const RUNNER_CAPABILITIES: readonly string[] = [
   RUNNER_CAPABILITY_MODEL_PLACEMENT,
+  RUNNER_CAPABILITY_MANAGER_SET_MODEL,
   RUNNER_CAPABILITY_AWAITING_BACKGROUND_SIGNAL,
   RUNNER_CAPABILITY_MANAGER_ATTACHMENTS,
   RUNNER_CAPABILITY_MANAGER_ATTACHMENTS_STAGE,
@@ -1649,6 +1665,12 @@ export interface RunnerClient {
   ): Promise<boolean>;
   /** `decision` は `delivered` が true でも欠けうる。欠けた回を allow/deny の既定値へ倒さない（journal は「不明」として扱う）。 */
   answer(managerId: string, answer: RunnerAnswerCommand): Promise<RunnerAnswerOutcome>;
+  /**
+   * 走っているセッションの、以後のターンのマネージャーのモデルを切り替える（`manager-set-model`）。戻り値は `send()` と同じ読み方:
+   * `false` は runner がその `managerId` のセッションを持っていない。無い口は省略できる（古い実装・テストの偽物）ので、呼び手は
+   * `RUNNER_CAPABILITY_MANAGER_SET_MODEL` の名乗りを確かめてから呼ぶ。SDK が受け付けなかったときは投げる（黙って成功にしない）。
+   */
+  setModel?(managerId: string, model: string): Promise<boolean>;
   /**
    * `keepPeers`: 鍵の付け替えのための畳み。runner は peer を閉じずに預け、同じ担当の resume で引き継ぐ（#4734）。
    * 知らない runner（古い版）は印を読まずに今どおり閉じる。

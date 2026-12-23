@@ -23,6 +23,7 @@ import {
   startSseHeartbeat,
   RunnerFenceError,
   runnerAnswerCommandSchema,
+  runnerSetModelCommandSchema,
   runnerRescueRefDeleteRequestSchema,
   runnerMessageCommandSchema,
   runnerResumeCommandSchema,
@@ -62,7 +63,8 @@ interface RunnerAppDeps {
   taskBreakdownReader: TaskBreakdownReader;
   // hello で名乗るモデル（既定の帯で埋めず、起動の側が env から決めた値を載せる）。
   managerModel: string;
-  workerModel: string;
+  // 人間が置いたときだけ。無ければ hello に載せない（JSON が欄ごと落とす）: 「指定なし（マネージャーを継ぐ）」であって、偽の値で埋めない。
+  workerModel: string | undefined;
   /** resume の本文を1本の文字列で読む上限（既定は V8 の上限）。試験だけが小さくする: 5 億字を超える本文を作らずに、切って読む道を通すため。 */
   resumeBodyMaxStringChars?: number;
 }
@@ -919,6 +921,20 @@ export function createRunnerApp(deps: RunnerAppDeps) {
           ok: outcome.delivered,
           ...(outcome.decision === undefined ? {} : { decision: outcome.decision }),
         });
+      },
+    )
+
+    .post(
+      '/managers/:id/model',
+      validated(
+        'json',
+        runnerSetModelCommandSchema,
+        'モデルの切り替えの入力の形が不正（切り替えていない）',
+      ),
+      async (c) => {
+        const switched = await host.setModel(c.req.param('id'), c.req.valid('json').model);
+        if (!switched) return c.json({ error: 'not found' as const }, 404);
+        return c.json({ ok: true });
       },
     )
 

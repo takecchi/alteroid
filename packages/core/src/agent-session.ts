@@ -147,6 +147,11 @@ export interface AgentManagerSession {
    */
   setSessionAllowRules?(rules: readonly string[]): Promise<void>;
   /**
+   * 走っているセッションの、以後のターンのモデルを切り替える（Claude は SDK の `Query.setModel`。streaming input の担当だけで使える）。
+   * 拒否・失敗なら投げる。持たない provider（と口の無い Query）は口ごと省く: 呼び手は「切り替えられない」と断り、黙って成功にしない。
+   */
+  setModel?(model: string): Promise<void>;
+  /**
    * CLI が initialize に答えるまで待つ。拒否・失敗なら投げる。持たない provider は口ごと省く（待たずに今までどおり進む）。
    * 開くときの規則の置き直し（`setSessionAllowRules`）は、これが解けた後に投げる: 制御要求は CLI の起動・resume の読み戻しを待たずに期限を数えるため、
    * 開いた直後に投げると、重い resume では期限に負けて人間が承認した許可が効かなくなる。
@@ -162,14 +167,16 @@ export interface AgentManagerSessionSpec {
   permissionMode: PermissionModeName;
   strictApprovals?: boolean;
   systemPromptAppend: string;
-  workerAgentName: string;
-  workerPrompt: string;
-  workerModel: string;
+  /**
+   * サブエージェント（作業者）の層に人間が置いたモデル。省けば何も渡さず、provider の標準（マネージャーのモデルを継ぐ）に任せる。
+   * 作業者の定義・プロンプトは持たない: 作業者は provider 標準のサブエージェントが生まれる物である。
+   */
+  workerModel?: string;
   cwd: string;
   env: NodeJS.ProcessEnv;
   managerAutoMemoryEnabled: boolean;
   /**
-   * 応答の言語（#4977）。省けば何も渡さない。段落は `systemPromptAppend` / `workerPrompt` に既に入っており、
+   * 応答の言語（#4977）。省けば何も渡さない。段落は `systemPromptAppend` に既に入っており、
    * これは provider 自身の言語の設定へ写すためだけに持つ（Claude は `Settings.language`。Codex は対応する口が無いので写さない）。
    */
   reportLanguage?: ReportLanguageMode;
