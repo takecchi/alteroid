@@ -114,18 +114,28 @@ describe('listModelCandidates', () => {
       'claude-opus-5-6',
       'claude-opus-5-5',
       'claude-sonnet-5-5',
+      // 組み込みで、報告に無かった分が最後に足される
+      'claude-fable-5-2',
+      'claude-sonnet-5-6',
+      'claude-haiku-5-5',
     ]);
     expect(asked).toEqual([]);
   });
 
   it('Models API に断られたら、直近90日の台帳の id を足し、断られた理由を残す', async () => {
     const { read, asked } = list(api(403, FORBIDDEN).fetch);
-    expect(await read).toMatchObject({
+    const result = await read;
+    expect(result).toMatchObject({
       state: 'ok',
       models: [
         { id: 'opus', sources: ['sdk'] },
-        { id: 'claude-opus-5-6', sources: ['sdk'] },
-        { id: 'claude-sonnet-5-5', sources: ['usage_ledger'] },
+        { id: 'claude-opus-5-6', sources: ['sdk', 'builtin'] },
+        { id: 'claude-sonnet-5-5', sources: ['usage_ledger', 'builtin'] },
+        // 組み込みの残りが最後に続く
+        { id: 'claude-opus-5-5', sources: ['builtin'] },
+        { id: 'claude-fable-5-2', sources: ['builtin'] },
+        { id: 'claude-sonnet-5-6', sources: ['builtin'] },
+        { id: 'claude-haiku-5-5', sources: ['builtin'] },
       ],
       unavailableSources: [{ source: 'models_api', reason: expect.stringContaining('403') }],
     });
