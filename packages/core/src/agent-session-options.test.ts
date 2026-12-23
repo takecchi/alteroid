@@ -17,13 +17,11 @@ import { cloneMcpServers, SEARCH_TOOLS_OPT_IN } from './claude-provider.js';
 import { CLONE_MODEL_ENV_KEY, createClone } from './clone.js';
 import { withEffectiveMcpServers } from './mcp-config-file.test-support.js';
 import { DEFAULT_PERMISSION_MODE } from './permission-mode.js';
-import { buildManagerSystemPrompt, buildWorkerPrompt } from './prompt.js';
+import { buildManagerSystemPrompt } from './prompt.js';
 import {
   MANAGER_AUTO_MEMORY_ENV_KEY,
   MANAGER_MODEL,
   MANAGER_MODEL_ENV_KEY,
-  WORKER_AGENT_NAME,
-  WORKER_MODEL,
   WORKER_MODEL_ENV_KEY,
   createRunnerHost,
   type RunnerHost,
@@ -283,12 +281,10 @@ describe('マネージャー（runner）へ渡す Options', () => {
     expect(options.systemPrompt).toMatchObject({ type: 'preset', preset: 'claude_code' });
     expect(typeof (options.systemPrompt as { append?: unknown }).append).toBe('string');
 
-    const agentKeys = Object.keys(options.agents ?? {});
-    expect(agentKeys).toEqual([WORKER_AGENT_NAME]);
-    const worker = (options.agents ?? {})[WORKER_AGENT_NAME] as { model?: unknown };
-    expect(worker.model).toBe('sonnet');
-    expect(WORKER_MODEL).toBe('sonnet');
-    expect(Object.hasOwn(worker, 'tools')).toBe(false);
+    // 経緯（2026-12-24）: かつては agents に `worker`（model: sonnet）の定義を渡し、そのモデル帯を固定していた。
+    // 反転: 作業者は Claude Code 標準のサブエージェントで、定義を渡さず、worker 層が無ければモデルの env も置かない（マネージャーを継ぐ）。
+    expect(Object.hasOwn(options, 'agents')).toBe(false);
+    expect(Object.hasOwn(options.env ?? {}, 'CLAUDE_CODE_SUBAGENT_MODEL')).toBe(false);
 
     expect(options.settingSources).toEqual(['user', 'project', 'local']);
     expect(typeof options.canUseTool).toBe('function');
@@ -342,7 +338,8 @@ describe('マネージャー（runner）へ渡す Options', () => {
     );
   });
 
-  it('systemPrompt.append と agents[WORKER_AGENT_NAME].prompt は、ビルダー関数の戻り値そのものである（#357 の残り1点）', async () => {
+  // 経緯: かつては agents[worker].prompt も `buildWorkerPrompt` の戻り値そのものとして縛っていた。作業者の定義を渡さなくなったので append だけを縛る
+  it('systemPrompt.append は、ビルダー関数の戻り値そのものである（#357 の残り1点）', async () => {
     const { fn, started } = fakeRunnerSdk();
     host = createRunnerHost({
       runnerId: 'runner-primary',
@@ -359,16 +356,12 @@ describe('マネージャー（runner）へ渡す Options', () => {
     const bashGuards = { shape: false, wait: true, shapeOff: true, env: true };
     const expectedManagerAppend = buildManagerSystemPrompt({
       managerId: 'mgr-1',
-      workerName: WORKER_AGENT_NAME,
       bashGuards,
     });
     expect((options.systemPrompt as { append?: unknown }).append).toBe(expectedManagerAppend);
-
-    const worker = (options.agents ?? {})[WORKER_AGENT_NAME] as { prompt?: unknown };
-    expect(worker.prompt).toBe(buildWorkerPrompt(bashGuards));
   });
 
-  it('ALTEROID_MANAGER_MODEL / ALTEROID_WORKER_MODEL を置くと差し替わる', async () => {
+  it('ALTEROID_MANAGER_MODEL / ALTEROID_WORKER_MODEL を置くと差し替わる（作業者は CLAUDE_CODE_SUBAGENT_MODEL で渡る）', async () => {
     const { fn, started } = fakeRunnerSdk();
     host = createRunnerHost({
       runnerId: 'runner-primary',
@@ -385,8 +378,40 @@ describe('マネージャー（runner）へ渡す Options', () => {
     const { options } = started[0] as Started;
 
     expect(options.model).toBe('sonnet');
-    const worker = (options.agents ?? {})[WORKER_AGENT_NAME] as { model?: unknown };
-    expect(worker.model).toBe('opus');
+    expect(options.env?.CLAUDE_CODE_SUBAGENT_MODEL).toBe('opus');
+    expect(Object.hasOwn(options, 'agents')).toBe(false);
+  });
+
+  it('worker 層が無ければ、人間が置いた CLAUDE_CODE_SUBAGENT_MODEL を消さない', async () => {
+    const { fn, started } = fakeRunnerSdk();
+    host = createRunnerHost({
+      runnerId: 'runner-primary',
+      workspacePath: dir,
+      emit: () => undefined,
+      queryFn: fn,
+      env: { CLAUDE_CODE_SUBAGENT_MODEL: 'haiku' },
+    });
+
+    await host.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
+    const { options } = started[0] as Started;
+
+    expect(options.env?.CLAUDE_CODE_SUBAGENT_MODEL).toBe('haiku');
+  });
+
+  it('worker 層が置かれていれば、人間の CLAUDE_CODE_SUBAGENT_MODEL より worker 層が勝つ', async () => {
+    const { fn, started } = fakeRunnerSdk();
+    host = createRunnerHost({
+      runnerId: 'runner-primary',
+      workspacePath: dir,
+      emit: () => undefined,
+      queryFn: fn,
+      env: { CLAUDE_CODE_SUBAGENT_MODEL: 'haiku', [WORKER_MODEL_ENV_KEY]: 'opus' },
+    });
+
+    await host.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
+    const { options } = started[0] as Started;
+
+    expect(options.env?.CLAUDE_CODE_SUBAGENT_MODEL).toBe('opus');
   });
 
   it('childUser を渡すと spawnClaudeCodeProcess が関数として渡る', async () => {
@@ -562,7 +587,8 @@ describe('人間の MCP 連携の登録をマネージャーへ渡す（#325 段
     return { host, started: sdk.started };
   }
 
-  it('置いた登録がマネージャーの mcpServers に載り、作業者の定義には書かない', async () => {
+  // 経緯: 「作業者の定義（agents）に mcpServers / tools を書かない」を縛っていた。定義自体を渡さなくなったので、定義が無い（＝標準のサブエージェントが親から継ぐ）ことを縛る
+  it('置いた登録がマネージャーの mcpServers に載り、作業者の定義（agents）は渡さない', async () => {
     const { host, started } = makeHost();
     const placed = host.setMcpServers(REGISTRATION);
     expect(placed?.names).toEqual(['github', 'remote']);
@@ -571,9 +597,7 @@ describe('人間の MCP 連携の登録をマネージャーへ渡す（#325 段
     const { options } = started[0] as Started;
 
     expect(options.mcpServers).toEqual(REGISTRATION);
-    const worker = (options.agents ?? {})[WORKER_AGENT_NAME] as Record<string, unknown>;
-    expect(Object.hasOwn(worker, 'mcpServers')).toBe(false);
-    expect(Object.hasOwn(worker, 'tools')).toBe(false);
+    expect(Object.hasOwn(options, 'agents')).toBe(false);
     expect(options.settingSources).toEqual(['user', 'project', 'local']);
   });
 

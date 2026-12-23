@@ -1,6 +1,5 @@
 import type {
   query as sdkQuery,
-  AgentDefinition,
   CanUseTool,
   Options,
   PermissionResult,
@@ -10,7 +9,7 @@ import type {
 import { describe, expect, it } from 'vitest';
 
 import { SEARCH_TOOLS_OPT_IN } from './claude-provider.js';
-import { createManagerPool, MANAGER_MODEL, WORKER_AGENT_NAME, WORKER_MODEL } from './manager.js';
+import { createManagerPool, MANAGER_MODEL } from './manager.js';
 import { createProfileService } from './profile-service.js';
 import { FakeRunnerClientBase } from './runner-client.test-support.js';
 import { createLocalRunner } from './runner-local.js';
@@ -405,7 +404,8 @@ function fakeSdkForOptions(): { fn: typeof sdkQuery; sessions: FakeSession[] } {
 
 /** 関数フィールドは比較しない: runner ごとに別クロージャで、同一になりようが無い。 */
 function capabilitySnapshot(options: Options) {
-  const worker = (options.agents ?? {})[WORKER_AGENT_NAME] as AgentDefinition | undefined;
+  // 経緯: 作業者の定義（agents[worker] の model・tools・maxTurns）を比べていた。定義を渡さなくなった（2026-12-24）ので、
+  // 作業者の帯は子の env の `CLAUDE_CODE_SUBAGENT_MODEL`（人間が worker 層を置いたときだけ）で比べる
   return {
     model: options.model,
     tools: options.tools,
@@ -415,10 +415,8 @@ function capabilitySnapshot(options: Options) {
     maxBudgetUsd: options.maxBudgetUsd,
     permissionMode: options.permissionMode,
     settingSources: options.settingSources,
-    worker:
-      worker === undefined
-        ? undefined
-        : { model: worker.model, tools: worker.tools, maxTurns: worker.maxTurns },
+    agents: options.agents,
+    subagentModel: options.env?.CLAUDE_CODE_SUBAGENT_MODEL,
   };
 }
 
@@ -517,9 +515,8 @@ describe('能力・プロトコルの等価性（M5 ゴール本文 / PR7）', (
       expect(result.capability.maxBudgetUsd).toBeUndefined();
       expect(result.capability.permissionMode).toBe('default');
       expect(result.capability.settingSources).toEqual(['user', 'project', 'local']);
-      expect(result.capability.worker?.model).toBe(WORKER_MODEL);
-      expect(result.capability.worker?.tools).toBeUndefined();
-      expect(result.capability.worker?.maxTurns).toBeUndefined();
+      expect(result.capability.agents).toBeUndefined();
+      expect(result.capability.subagentModel).toBeUndefined();
 
       expect(result.protocol.askOutcome).toBe('allow');
       expect(result.protocol.questionText).toBe('Bash の実行許可: {"command":"git push"}');
@@ -627,7 +624,8 @@ describe('移送を跨いだ等価性（Issue #1022 / #614〜#616 を等価性�
       expect(result.capability.tools).toBeUndefined();
       expect(result.capability.permissionMode).toBe('default');
       expect(result.capability.settingSources).toEqual(['user', 'project', 'local']);
-      expect(result.capability.worker?.model).toBe(WORKER_MODEL);
+      expect(result.capability.agents).toBeUndefined();
+      expect(result.capability.subagentModel).toBeUndefined();
 
       expect(result.protocol.askOutcome).toBe('allow');
       expect(result.protocol.questionText).toBe('Bash の実行許可: {"command":"git push"}');

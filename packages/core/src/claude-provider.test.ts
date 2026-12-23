@@ -39,7 +39,6 @@ import { CLONE_COMPACTION_INSTRUCTIONS } from './clone-compaction-instructions.j
 import { MANAGER_COMPACTION_INSTRUCTIONS } from './manager-compaction-instructions.js';
 import { DEFAULT_PERMISSION_MODE } from './permission-mode.js';
 import { SUBAGENT_BACKGROUND_WAIT_MS } from './runner-subagent-stop-state.js';
-import { WORKER_AGENT_NAME } from './runner.js';
 import { captureStderr } from './testing.js';
 
 function sdk(fields: Record<string, unknown>): SDKMessage {
@@ -744,9 +743,6 @@ describe('replay-user-messages は担当の CLI にだけ渡る', () => {
       model: 'opus',
       permissionMode: DEFAULT_PERMISSION_MODE,
       systemPromptAppend: '追記',
-      workerAgentName: WORKER_AGENT_NAME,
-      workerPrompt: '作業者のプロンプト',
-      workerModel: 'sonnet',
       cwd: '/work',
       env: {},
       sessionStore: undefined as never,
@@ -1400,9 +1396,6 @@ describe('ツール監査フックの包み直し（#486）', () => {
       model: 'opus',
       permissionMode: DEFAULT_PERMISSION_MODE,
       systemPromptAppend: '追記',
-      workerAgentName: WORKER_AGENT_NAME,
-      workerPrompt: '作業者のプロンプト',
-      workerModel: 'sonnet',
       cwd: '/work',
       env: {},
       sessionStore,
@@ -1518,9 +1511,6 @@ describe('観測専用フックの包み直し（#486 中立の口2本目）', (
       model: 'opus',
       permissionMode: DEFAULT_PERMISSION_MODE,
       systemPromptAppend: '追記',
-      workerAgentName: WORKER_AGENT_NAME,
-      workerPrompt: '作業者のプロンプト',
-      workerModel: 'sonnet',
       cwd: '/work',
       env: {},
       sessionStore,
@@ -1547,9 +1537,6 @@ describe('観測専用フックの包み直し（#486 中立の口2本目）', (
       model: 'opus',
       permissionMode: DEFAULT_PERMISSION_MODE,
       systemPromptAppend: '追記',
-      workerAgentName: WORKER_AGENT_NAME,
-      workerPrompt: '作業者のプロンプト',
-      workerModel: 'sonnet',
       cwd: '/work',
       env: {},
       sessionStore,
@@ -1569,7 +1556,8 @@ describe('観測専用フックの包み直し（#486 中立の口2本目）', (
       expect('plugins' in buildManagerSessionOptions({ ...request(), plugins: [] })).toBe(false);
     });
 
-    it('載るときは type: local と path と skipMcpDiscovery に写り、agents（作業者）へは混ざらない', () => {
+    // 経緯: 「agents（作業者の定義）の skills に plugin が混ざらない」を縛っていた。定義自体を渡さなくなったので、agents が無いことを縛る
+    it('載るときは type: local と path と skipMcpDiscovery に写り、agents（作業者の定義）は渡さない', () => {
       const options = buildManagerSessionOptions({
         ...request(),
         plugins: [
@@ -1581,9 +1569,7 @@ describe('観測専用フックの包み直し（#486 中立の口2本目）', (
         { type: 'local', path: '/p/one@aaaa', skipMcpDiscovery: true },
         { type: 'local', path: '/p/two@bbbb', skipMcpDiscovery: false },
       ]);
-      expect(JSON.stringify(options.agents)).not.toContain('/p/');
-      const worker = (options.agents ?? {})[WORKER_AGENT_NAME] as Record<string, unknown>;
-      expect(Object.hasOwn(worker, 'skills')).toBe(false);
+      expect(Object.hasOwn(options, 'agents')).toBe(false);
     });
   });
 
@@ -1595,9 +1581,6 @@ describe('観測専用フックの包み直し（#486 中立の口2本目）', (
       model: 'opus',
       permissionMode: DEFAULT_PERMISSION_MODE,
       systemPromptAppend: '追記',
-      workerAgentName: WORKER_AGENT_NAME,
-      workerPrompt: '作業者のプロンプト',
-      workerModel: 'sonnet',
       cwd: '/work',
       env: {},
       sessionStore,
@@ -1653,9 +1636,6 @@ describe('観測専用フックの包み直し（#486 中立の口2本目）', (
       model: 'opus',
       permissionMode: DEFAULT_PERMISSION_MODE,
       systemPromptAppend: '追記',
-      workerAgentName: WORKER_AGENT_NAME,
-      workerPrompt: '作業者のプロンプト',
-      workerModel: 'sonnet',
       cwd: '/work',
       env: {},
       sessionStore,
@@ -1700,9 +1680,6 @@ describe('観測専用フックの包み直し（#486 中立の口2本目）', (
         model: 'opus',
         permissionMode: DEFAULT_PERMISSION_MODE,
         systemPromptAppend: '追記',
-        workerAgentName: WORKER_AGENT_NAME,
-        workerPrompt: '作業者のプロンプト',
-        workerModel: 'sonnet',
         cwd: '/work',
         env: {},
         sessionStore,
@@ -1761,9 +1738,6 @@ describe('観測専用フックの包み直し（#486 中立の口2本目）', (
       model: 'opus',
       permissionMode: DEFAULT_PERMISSION_MODE,
       systemPromptAppend: '追記',
-      workerAgentName: WORKER_AGENT_NAME,
-      workerPrompt: '作業者のプロンプト',
-      workerModel: 'sonnet',
       cwd: '/work',
       env: {},
       sessionStore,
@@ -1803,9 +1777,6 @@ describe('観測専用フックの包み直し（#486 中立の口2本目）', (
       model: 'opus',
       permissionMode: DEFAULT_PERMISSION_MODE,
       systemPromptAppend: '追記',
-      workerAgentName: WORKER_AGENT_NAME,
-      workerPrompt: '作業者のプロンプト',
-      workerModel: 'sonnet',
       cwd: '/work',
       env: {},
       sessionStore,
@@ -1954,9 +1925,6 @@ describe('PreToolUse の中立の判断の包み直し（#486 中立の口の3�
       model: 'opus',
       permissionMode: DEFAULT_PERMISSION_MODE,
       systemPromptAppend: '追記',
-      workerAgentName: WORKER_AGENT_NAME,
-      workerPrompt: '作業者のプロンプト',
-      workerModel: 'sonnet',
       cwd: '/work',
       env: {},
       sessionStore,
@@ -2000,9 +1968,6 @@ describe('PreToolUse の中立の判断の包み直し（#486 中立の口の3�
       model: 'opus',
       permissionMode: DEFAULT_PERMISSION_MODE,
       systemPromptAppend: '追記',
-      workerAgentName: WORKER_AGENT_NAME,
-      workerPrompt: '作業者のプロンプト',
-      workerModel: 'sonnet',
       cwd: '/work',
       env: {},
       sessionStore,
@@ -2044,9 +2009,6 @@ describe('PreToolUse の中立の判断の包み直し（#486 中立の口の3�
       model: 'opus',
       permissionMode: DEFAULT_PERMISSION_MODE,
       systemPromptAppend: '追記',
-      workerAgentName: WORKER_AGENT_NAME,
-      workerPrompt: '作業者のプロンプト',
-      workerModel: 'sonnet',
       cwd: '/work',
       env: {},
       sessionStore,
@@ -2090,9 +2052,6 @@ describe('PreToolUse の中立の判断の包み直し（#486 中立の口の3�
         model: 'opus',
         permissionMode: DEFAULT_PERMISSION_MODE,
         systemPromptAppend: '追記',
-        workerAgentName: WORKER_AGENT_NAME,
-        workerPrompt: '作業者のプロンプト',
-        workerModel: 'sonnet',
         cwd: '/work',
         env: {},
         sessionStore,
@@ -2138,9 +2097,6 @@ describe('PreToolUse の中立の判断の包み直し（#486 中立の口の3�
       model: 'opus',
       permissionMode: DEFAULT_PERMISSION_MODE,
       systemPromptAppend: '追記',
-      workerAgentName: WORKER_AGENT_NAME,
-      workerPrompt: '作業者のプロンプト',
-      workerModel: 'sonnet',
       cwd: '/work',
       env: {},
       sessionStore,
@@ -2182,9 +2138,6 @@ describe('PreToolUse の中立の判断の包み直し（#486 中立の口の3�
       model: 'opus',
       permissionMode: DEFAULT_PERMISSION_MODE,
       systemPromptAppend: '追記',
-      workerAgentName: WORKER_AGENT_NAME,
-      workerPrompt: '作業者のプロンプト',
-      workerModel: 'sonnet',
       cwd: '/work',
       env: {},
       sessionStore,
@@ -2225,9 +2178,6 @@ describe('文脈を返すフックの中立の包み直し（#486 中立の口�
       model: 'opus',
       permissionMode: DEFAULT_PERMISSION_MODE,
       systemPromptAppend: '追記',
-      workerAgentName: WORKER_AGENT_NAME,
-      workerPrompt: '作業者のプロンプト',
-      workerModel: 'sonnet',
       cwd: '/work',
       env: {},
       sessionStore,
@@ -2471,9 +2421,6 @@ describe('モデルを黙って古い版へ降ろさせない env（withNoModelF
       model: 'opus',
       permissionMode: DEFAULT_PERMISSION_MODE,
       systemPromptAppend: '追記',
-      workerAgentName: WORKER_AGENT_NAME,
-      workerPrompt: '作業者のプロンプト',
-      workerModel: 'sonnet',
       cwd: '/work',
       env,
       sessionStore,
@@ -2746,9 +2693,6 @@ describe('観測フックは呼ばれ、投げた例外は握らずに投げ返�
       model: 'opus',
       permissionMode: DEFAULT_PERMISSION_MODE,
       systemPromptAppend: '追記',
-      workerAgentName: WORKER_AGENT_NAME,
-      workerPrompt: '作業者のプロンプト',
-      workerModel: 'sonnet',
       cwd: '/work',
       env: {},
       sessionStore,
@@ -3130,9 +3074,6 @@ describe('返す options の全体（キーと値・キーの順）を固定す�
       model: 'opus',
       permissionMode: DEFAULT_PERMISSION_MODE,
       systemPromptAppend: '追記',
-      workerAgentName: WORKER_AGENT_NAME,
-      workerPrompt: '作業者のプロンプト',
-      workerModel: 'sonnet',
       cwd: '/work',
       env: {},
       sessionStore,
@@ -3161,13 +3102,6 @@ describe('返す options の全体（キーと値・キーの順）を固定す�
           "type": "preset",
           "preset": "claude_code",
           "append": "追記"
-        },
-        "agents": {
-          "worker": {
-            "description": "コストと文脈のために切り出した実作業の担い手。実装に限らず、調査・下読み・外部サービスの確認・レビューの下読み・相談のたたき台づくりまで任せてよい。設計・デザイン・外へ出す文面のように、出力の質そのものが成果の仕事は任せない。",
-            "prompt": "作業者のプロンプト",
-            "model": "sonnet"
-          }
         },
         "cwd": "/work",
         "settingSources": [
@@ -3259,5 +3193,52 @@ describe('返す options の全体（キーと値・キーの順）を固定す�
         }
       }"
     `);
+  });
+});
+
+// 作業者は Claude Code 標準のサブエージェントが生まれる物で、モデルは人間が worker 層を置いたときだけ env で渡す（2026-12-24）
+describe('サブエージェント（作業者）のモデルの env（withManagerSubagentModel）', () => {
+  const base = {
+    model: 'opus',
+    permissionMode: DEFAULT_PERMISSION_MODE,
+    systemPromptAppend: '追記',
+    cwd: '/work',
+    env: {},
+    sessionStore: { append: async () => undefined, load: async () => null } as never,
+    canUseTool: (async () => ({ behavior: 'deny', message: 'x' })) as never,
+    onPostToolUse: () => ({ kind: 'continue' as const }),
+    onPostToolUseFailure: () => {},
+    onPreCompact: () => {},
+    onSubagentStop: () => ({ kind: 'continue' as const }),
+    onStop: () => {},
+    onPreToolUse: () => ({ kind: 'continue' as const }),
+    onPermissionDenied: async () => ({ kind: 'no-retry' as const }),
+    managerAutoMemoryEnabled: false,
+  };
+
+  it('worker 層が無ければ env に置かず、agents も渡さない（Claude Code 標準＝マネージャーを継ぐ）', () => {
+    const options = buildManagerSessionOptions(base);
+    expect(Object.hasOwn(options.env ?? {}, 'CLAUDE_CODE_SUBAGENT_MODEL')).toBe(false);
+    expect(Object.hasOwn(options, 'agents')).toBe(false);
+  });
+
+  it('worker 層が置かれていれば CLAUDE_CODE_SUBAGENT_MODEL として渡す', () => {
+    const options = buildManagerSessionOptions({ ...base, workerModel: 'sonnet' });
+    expect(options.env?.CLAUDE_CODE_SUBAGENT_MODEL).toBe('sonnet');
+  });
+
+  it('worker 層が無いとき、人間が env に置いた値を消さない', () => {
+    const options = buildManagerSessionOptions({
+      ...base,
+      env: { CLAUDE_CODE_SUBAGENT_MODEL: 'haiku' },
+    });
+    expect(options.env?.CLAUDE_CODE_SUBAGENT_MODEL).toBe('haiku');
+  });
+
+  it('worker 層が置かれていれば、人間が env に置いた値より worker 層が勝つ。渡された env は書き換えない', () => {
+    const env = { CLAUDE_CODE_SUBAGENT_MODEL: 'haiku' };
+    const options = buildManagerSessionOptions({ ...base, env, workerModel: 'opus' });
+    expect(options.env?.CLAUDE_CODE_SUBAGENT_MODEL).toBe('opus');
+    expect(env.CLAUDE_CODE_SUBAGENT_MODEL).toBe('haiku');
   });
 });

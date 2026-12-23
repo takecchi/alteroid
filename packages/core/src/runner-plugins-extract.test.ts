@@ -10,7 +10,6 @@ import { computePluginContentSha256 } from './plugins.js';
 import {
   createRunnerHost,
   RunnerPluginExtractError,
-  WORKER_AGENT_NAME,
   type RunnerHost,
 } from './runner.js';
 
@@ -180,7 +179,8 @@ describe('Host の plugin の受け取り（展開）', () => {
     ]);
   });
 
-  it('plugin が無ければ options.plugins の欄ごと無く、作業者の定義には plugin も skills も混ざらない', async () => {
+  // 経緯: 「作業者の定義（agents[worker]）に plugin も skills も混ざらない」を縛っていた。定義自体を渡さなくなった（2026-12-24）ので、agents が無いことを縛る
+  it('plugin が無ければ options.plugins の欄ごと無く、作業者の定義（agents）は渡さない', async () => {
     const { host, started } = makeHost();
     await host.start({ managerId: 'mgr-1', request: '走る', cwd: workspace });
     expect(Object.hasOwn((started[0] as Started).options, 'plugins')).toBe(false);
@@ -189,10 +189,7 @@ describe('Host の plugin の受け取り（展開）', () => {
     await host.start({ managerId: 'mgr-2', request: '走る', cwd: workspace });
     const options = (started[1] as Started).options;
     expect(options.plugins).toHaveLength(1);
-    const worker = (options.agents ?? {})[WORKER_AGENT_NAME] as Record<string, unknown>;
-    expect(Object.hasOwn(worker, 'skills')).toBe(false);
-    expect(Object.hasOwn(worker, 'plugins')).toBe(false);
-    expect(JSON.stringify(options.agents)).not.toContain('p-one');
+    expect(Object.hasOwn(options, 'agents')).toBe(false);
   });
 
   it('検査で落ちたら投げ、前の状態が残る', async () => {

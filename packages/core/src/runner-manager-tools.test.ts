@@ -281,15 +281,13 @@ describe('runner: MCP alteroid-manager の output_record（#2987）', () => {
     });
 
     it('プロンプトの文は reportAttach の有無で切り替わり、立てなければ従来と1文字も変わらない', () => {
-      const base = buildManagerSystemPrompt({ managerId: 'mgr-1', workerName: 'worker' });
+      const base = buildManagerSystemPrompt({ managerId: 'mgr-1' });
       const toolsOnly = buildManagerSystemPrompt({
         managerId: 'mgr-1',
-        workerName: 'worker',
         managerTools: true,
       });
       const withAttach = buildManagerSystemPrompt({
         managerId: 'mgr-1',
-        workerName: 'worker',
         managerTools: true,
         reportAttach: true,
       });
@@ -302,10 +300,9 @@ describe('runner: MCP alteroid-manager の output_record（#2987）', () => {
   });
 
   it('プロンプトの案内は manager-tools.ts の名前と一致し、立てなければ1文字も増えない', () => {
-    const base = buildManagerSystemPrompt({ managerId: 'mgr-1', workerName: 'worker' });
+    const base = buildManagerSystemPrompt({ managerId: 'mgr-1' });
     const withTools = buildManagerSystemPrompt({
       managerId: 'mgr-1',
-      workerName: 'worker',
       managerTools: true,
     });
     expect(withTools).toContain(`\`${MANAGER_TOOLS_MCP_SERVER_NAME}\``);
