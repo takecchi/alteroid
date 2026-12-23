@@ -10,6 +10,7 @@ import {
   parseModelSettingValue,
   placedCloneModel,
   resolveCloneModel,
+  type ModelCandidatesRead,
   type ModelSetting,
   type ModelSettingLayer,
   type ModelSettingsRead,
@@ -33,6 +34,7 @@ import {
   jsonResponse,
 } from './app-shared.js';
 import {
+  modelCandidatesResponseSchema,
   modelSettingsRefusedResponseSchema,
   modelSettingsResponseSchema,
   modelSettingsUpdateRequestSchema,
@@ -191,6 +193,23 @@ async function trialOf(deps: AppDeps, model: string): Promise<ModelTrialResult> 
   }
 }
 
+const CANDIDATES_NOTE =
+  '3層で共通（どの層も現役の同じ鍵で起き、保存前の確認もこの一覧と同じデーモンの SDK で試す）。runner の版がデーモンと違う間は、runner の側で使えるモデルが違いうる';
+
+async function candidatesOf(deps: AppDeps): Promise<ModelCandidatesRead> {
+  if (deps.modelCandidates === undefined) {
+    return {
+      state: 'unavailable',
+      reason: 'モデルの一覧を聞く口がこの構成には配線されていない',
+    };
+  }
+  try {
+    return await deps.modelCandidates();
+  } catch (error) {
+    return { state: 'unavailable', reason: `一覧の取得が失敗した（${kindOfError(error)}）` };
+  }
+}
+
 const layerParam = (raw: string): ModelSettingLayer | undefined =>
   isModelSettingLayer(raw) ? raw : undefined;
 
@@ -219,6 +238,35 @@ export function modelSettingsRoutes(deps: AppDeps) {
         },
       }),
       async (c) => c.json(modelSettingsResponseSchema.parse(await viewOf(deps))),
+    )
+
+    .get(
+      '/model-settings/models',
+      describeRoute({
+        tags: ['model-settings'],
+        summary: '選べるモデルの一覧を SDK に聞く',
+        description:
+          'デーモンの SDK が、現役の認証トークンで報告したモデル（推論は走らせない）。帯の名前と、その解決先の版まで含む id を1件ずつ並べる。' +
+          '取れなかったときは空の一覧ではなく `state: "unavailable"` と理由を返す。' +
+          '指定できる値をこの一覧へ絞るものではない（`PUT` は一覧に無い id も受け、保存の前に確かめる）。',
+        responses: {
+          200: jsonResponse(
+            '選べるモデル、または取れなかった理由。',
+            modelCandidatesResponseSchema,
+          ),
+          403: errorResponse(LOGGED_IN_WITHOUT_GRANT_DESCRIPTION),
+        },
+      }),
+      async (c) => {
+        const read = await candidatesOf(deps);
+        return c.json(
+          modelCandidatesResponseSchema.parse(
+            read.state === 'ok'
+              ? { ...read, layers: MODEL_SETTING_LAYERS, note: CANDIDATES_NOTE }
+              : read,
+          ),
+        );
+      },
     )
 
     .put(

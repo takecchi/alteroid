@@ -20,6 +20,7 @@ export const HELP_EXAMPLES = {
   ),
   model: examples(
     'alteroid model show                                # 層ごとの指定・既定・いま起こすと何で起きるか',
+    'alteroid model models                              # 選べるモデル id の一覧（SDK に聞く）',
     'alteroid model set manager <版つきのモデル id>          # 版まで名指しする（保存の前に本物の1ターンで確かめる）',
     'alteroid model set worker sonnet                        # 帯の名前でもよい',
     'alteroid model set clone <版つきのモデル id> --force    # 枠が無い・試せないときに、確かめずに保存する',

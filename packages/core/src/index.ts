@@ -21,6 +21,13 @@ export {
   type ModelTrialResult,
 } from './model-trial.js';
 export {
+  modelCandidateSchema,
+  modelCandidatesFrom,
+  readModelCandidates,
+  type ModelCandidate,
+  type ModelCandidatesRead,
+} from './model-candidates.js';
+export {
   REPORTED_NOT_YET_NOTE,
   WORKER_REPORTED_NOTE,
   describeLayerModelStatus,

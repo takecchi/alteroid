@@ -1,4 +1,4 @@
-import type { CloneHost, ModelTrialResult, Stores } from '@alteroid/core';
+import type { CloneHost, ModelCandidatesRead, ModelTrialResult, Stores } from '@alteroid/core';
 import {
   MODEL_SETTINGS_APPLIES_FROM,
   captureStderr,
@@ -50,8 +50,13 @@ function fakeClone(): CloneHost {
   } as unknown as Partial<CloneHost>);
 }
 
-function buildApp(used: Stores = stores, env: NodeJS.ProcessEnv = {}) {
+function buildApp(
+  used: Stores = stores,
+  env: NodeJS.ProcessEnv = {},
+  modelCandidates?: () => Promise<ModelCandidatesRead>,
+) {
   return createApp({
+    ...(modelCandidates === undefined ? {} : { modelCandidates }),
     clone: fakeClone(),
     stores: used,
     token: 'test-token',
@@ -103,6 +108,54 @@ beforeEach(() => {
   stores = createMemoryStores();
   trialResult = { kind: 'ok' };
   trialCalls = [];
+});
+
+describe('GET /model-settings/models', () => {
+  const candidates = async (modelCandidates?: () => Promise<ModelCandidatesRead>) => {
+    const response = await buildApp(stores, {}, modelCandidates).request('/model-settings/models', {
+      headers: OPERATOR,
+    });
+    expect(response.status).toBe(200);
+    return (await response.json()) as Record<string, unknown>;
+  };
+
+  it('取れた一覧を、id・表示名・説明と、当てはまる層つきで返す', async () => {
+    const models = [
+      {
+        id: 'opus',
+        resolvedModel: 'claude-opus-5-6',
+        displayName: 'Opus',
+        description: 'Opus 5.6',
+      },
+      { id: 'claude-opus-5-6' },
+    ];
+    expect(await candidates(() => Promise.resolve({ state: 'ok', models }))).toMatchObject({
+      state: 'ok',
+      layers: ['clone', 'manager', 'worker'],
+      models,
+    });
+  });
+
+  it('取れなかったときは理由を返し、一覧の欄を作らない', async () => {
+    expect(
+      await candidates(() => Promise.resolve({ state: 'unavailable', reason: '鍵が無い' })),
+    ).toEqual({ state: 'unavailable', reason: '鍵が無い' });
+    for (const read of [
+      await candidates(() => Promise.reject(new Error('boom'))),
+      await candidates(),
+    ]) {
+      expect(read).toMatchObject({ state: 'unavailable', reason: expect.any(String) });
+      expect(read).not.toHaveProperty('models');
+    }
+  });
+
+  it('一覧に無い id の指定も、断らず・消さずに返す', async () => {
+    const app = buildApp(stores, {}, () =>
+      Promise.resolve({ state: 'ok', models: [{ id: 'opus' }] }),
+    );
+    expect((await put(app, 'manager', { model: 'claude-opus-5-5' })).status).toBe(200);
+    expect(settingOf(await read(app), 'manager')?.model).toBe('claude-opus-5-5');
+  });
 });
 
 describe('GET /model-settings', () => {
