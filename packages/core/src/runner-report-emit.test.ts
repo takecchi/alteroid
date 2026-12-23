@@ -50,6 +50,7 @@ interface Options {
   pending?: unknown[];
   outwardActions?: string[];
   initialStatus?: JobStatus;
+  redactText?: (text: string) => string;
 }
 
 function harness(options: Options = {}) {
@@ -96,6 +97,7 @@ function harness(options: Options = {}) {
       (() => {
         calls.push('deliver');
       }),
+    redactText: options.redactText ?? ((text) => text),
   });
   return { emitter, calls, events, pending, outwardActions, sdkSession };
 }
@@ -105,6 +107,30 @@ const reportOf = (events: readonly RunnerEvent[]): Report => {
   if (found === undefined) throw new Error('report が無い');
   return found;
 };
+
+describe('報告の本文は伏せ字の口を通る', () => {
+  const mask = (text: string): string => text.split('DUMMY-SECRET-0123456789').join('[redacted]');
+
+  it('text と fullText の両方が通る。伏せ対象でない文は変わらない', () => {
+    const h = harness({ redactText: mask });
+    h.emitter.emit(
+      { ...TURN, body: '結論 DUMMY-SECRET-0123456789' },
+      { ...ARGS, said: ['途中 DUMMY-SECRET-0123456789', '結論 DUMMY-SECRET-0123456789'] },
+    );
+    const report = reportOf(h.events);
+    expect(report.text).toBe('結論 [redacted]');
+    expect(report.fullText).toBe('途中 [redacted]\n\n結論 [redacted]');
+  });
+
+  it('失敗の報告の本文も通る', () => {
+    const h = harness({ redactText: mask });
+    h.emitter.emit(TURN, {
+      ...ARGS,
+      failure: { ...FAILURE, text: 'DUMMY-SECRET-0123456789 が出た' },
+    });
+    expect(reportOf(h.events).text).not.toContain('DUMMY-SECRET-0123456789');
+  });
+});
 
 describe('口を呼ぶ順と回数', () => {
   it('setStatus → report → wake → deliver。それぞれ 1 回', () => {
