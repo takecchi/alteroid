@@ -2,7 +2,12 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type { ModelSettingRefused, ModelSettingsLayer, ModelSettingsState } from '@alteroid/logic';
+import type {
+  ModelCandidatesState,
+  ModelSettingRefused,
+  ModelSettingsLayer,
+  ModelSettingsState,
+} from '@alteroid/logic';
 import { json, Providers, storeTestBaseUrl } from '~/test-support';
 
 import { ModelSettingsCard } from './model-settings-card';
@@ -55,6 +60,7 @@ interface Sent {
 let originalFetch: typeof fetch;
 let sent: Sent[];
 let current: ModelSettingsState;
+let candidates: ModelCandidatesState;
 let putReply: (body: { model: string; force?: boolean }) => Response;
 
 beforeEach(() => {
@@ -63,10 +69,13 @@ beforeEach(() => {
   storeTestBaseUrl();
   sent = [];
   current = state();
+  // 既定は「取れなかった」: 手入力の形を測る試験がそのまま使う。プルダウンの試験は LISTED を置く
+  candidates = { state: 'unavailable', reason: '現役の鍵が無い' };
   // 共通の stubFetch を使わない: openapi-fetch は Request を渡し、method と本文は Request からしか読めないため
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = input instanceof Request ? input : new Request(input, init);
     const { url, method } = request;
+    if (url.endsWith('/model-settings/models')) return json(candidates);
     if (url.includes('/model-settings')) {
       const body: unknown = await request
         .clone()
@@ -97,6 +106,31 @@ function renderCard() {
     </Providers>,
   );
 }
+
+// 一覧の問い合わせが「取れなかった」と返ってから、手入力の欄が出る
+async function manualFormShown() {
+  await screen.findByText(APPLIES_FROM);
+  await screen.findByLabelText('マネージャーのモデル');
+}
+
+const LISTED: ModelCandidatesState = {
+  state: 'ok',
+  layers: ['clone', 'manager', 'worker'],
+  models: [
+    { id: 'opus', resolvedModel: 'claude-opus-5-6', displayName: 'Opus', description: 'Opus 5.6' },
+    { id: 'claude-opus-5-6', displayName: 'Opus', description: 'Opus 5.6' },
+  ],
+  note: '3層で共通',
+};
+
+const managerSelect = () => screen.getByLabelText<HTMLSelectElement>('マネージャーのモデルを選ぶ');
+
+async function pickManager(value: string) {
+  await waitFor(() => expect(managerSelect().disabled).toBe(false));
+  fireEvent.change(managerSelect(), { target: { value } });
+}
+
+const saveManager = () => fireEvent.click(screen.getAllByRole('button', { name: '保存' })[1]!);
 
 function withManagerSet(model: string) {
   return state({
@@ -156,6 +190,7 @@ describe('モデルの節の表示', () => {
     expect(screen.getByText(/Codex: gpt-6-astra, gpt-6.1-sol/)).toBeTruthy();
     expect(screen.getByText(/ここからは変えられない/)).toBeTruthy();
     // 入力欄は3層ぶんだけ
+    await manualFormShown();
     expect(screen.getAllByRole('textbox').length).toBe(3);
   });
 
@@ -193,6 +228,87 @@ describe('モデルの節の表示', () => {
   });
 });
 
+describe('選べるモデルの一覧', () => {
+  it('取れたら、候補から選んで保存できる', async () => {
+    candidates = LISTED;
+    putReply = (body) => {
+      current = withManagerSet(body.model);
+      return json({ ...current, verification: { result: 'ok', message: '通った' } });
+    };
+    renderCard();
+    await screen.findByText(APPLIES_FROM);
+    await pickManager('claude-opus-5-6');
+    expect([...managerSelect().options].map((option) => option.text)).toEqual([
+      '未設定（環境変数の既定に戻す）',
+      'opus（いまは claude-opus-5-6） — Opus',
+      'claude-opus-5-6 — Opus',
+      '一覧に無い id を手で入力する…',
+    ]);
+    expect(screen.queryByRole('textbox')).toBeNull();
+    saveManager();
+
+    expect(await screen.findByText('通った')).toBeTruthy();
+    expect(sent.find((entry) => entry.method === 'PUT')?.body).toEqual({
+      model: 'claude-opus-5-6',
+    });
+    await waitFor(() => expect(managerSelect().value).toBe('claude-opus-5-6'));
+  });
+
+  it('いまの指定が候補に無くても消えずに選ばれていて、未設定を選んで保存すると既定へ戻る', async () => {
+    candidates = LISTED;
+    current = withManagerSet('claude-opus-5-5');
+    renderCard();
+    await screen.findByText(APPLIES_FROM);
+    await waitFor(() => expect(managerSelect().disabled).toBe(false));
+    expect(managerSelect().value).toBe('claude-opus-5-5');
+    expect(managerSelect().selectedOptions[0]?.text).toBe(
+      'claude-opus-5-5（いまの指定。一覧に無い）',
+    );
+
+    await pickManager('');
+    saveManager();
+
+    expect(await screen.findByText(/指定を外した/)).toBeTruthy();
+    expect(sent.some((entry) => entry.method === 'DELETE')).toBe(true);
+    expect(managerSelect().value).toBe('');
+  });
+
+  it('一覧に無い id も手で入力して送れる', async () => {
+    candidates = LISTED;
+    putReply = () => refusal('not_found', false);
+    renderCard();
+    await screen.findByText(APPLIES_FROM);
+    await pickManager(' manual');
+    fireEvent.change(screen.getByLabelText('マネージャーのモデル'), {
+      target: { value: 'claude-opus-5-5' },
+    });
+    saveManager();
+
+    expect(await screen.findByText('保存していない')).toBeTruthy();
+    expect(sent.find((entry) => entry.method === 'PUT')?.body).toEqual({
+      model: 'claude-opus-5-5',
+    });
+  });
+
+  it('取れなかったら、理由を出して手入力に戻す', async () => {
+    renderCard();
+    await manualFormShown();
+
+    expect(screen.getByText(/一覧を取れなかった.*現役の鍵が無い/)).toBeTruthy();
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.getAllByRole('textbox').length).toBe(3);
+  });
+
+  it('いまの指定が読めないときは、未設定を選んだ状態に見せない', async () => {
+    candidates = LISTED;
+    current = state({ settingsUnreadable: { reason: '壊れた行' } });
+    renderCard();
+    await screen.findByText(APPLIES_FROM);
+
+    expect(managerSelect().selectedOptions[0]?.text).toBe('（いまの指定は読めない）');
+  });
+});
+
 describe('保存・確認の結果・出し直し・既定へ戻す', () => {
   it('帯の名前でも版つき id でも、入力したまま送り、保存後の指定を出す', async () => {
     putReply = (body) => {
@@ -207,7 +323,7 @@ describe('保存・確認の結果・出し直し・既定へ戻す', () => {
       });
     };
     renderCard();
-    await screen.findByText(APPLIES_FROM);
+    await manualFormShown();
 
     fireEvent.change(screen.getByLabelText('マネージャーのモデル'), {
       target: { value: ' claude-opus-5-5[1m] ' },
@@ -227,7 +343,7 @@ describe('保存・確認の結果・出し直し・既定へ戻す', () => {
   it('not_found は保存していないと出し、確かめずに保存する口を出さない', async () => {
     putReply = () => refusal('not_found', false);
     renderCard();
-    await screen.findByText(APPLIES_FROM);
+    await manualFormShown();
 
     fireEvent.change(screen.getByLabelText('作業者のモデル'), {
       target: { value: 'claude-nope-9' },
@@ -262,7 +378,7 @@ describe('保存・確認の結果・出し直し・既定へ戻す', () => {
         });
       };
       renderCard();
-      await screen.findByText(APPLIES_FROM);
+      await manualFormShown();
 
       fireEvent.change(screen.getByLabelText('マネージャーのモデル'), {
         target: { value: 'claude-opus-5-5' },
@@ -285,6 +401,7 @@ describe('保存・確認の結果・出し直し・既定へ戻す', () => {
   it('既定へ戻すは DELETE を打ち、指定を外した旨を出す。未設定の層では押せない', async () => {
     current = withManagerSet('claude-opus-5-5');
     renderCard();
+    await manualFormShown();
     await screen.findByText('claude-opus-5-5');
 
     expect(
@@ -305,7 +422,7 @@ describe('保存・確認の結果・出し直し・既定へ戻す', () => {
   it('保存の失敗（400 など）は結果の札ではなくエラーとして出す', async () => {
     putReply = () => json({ error: '層が3つ以外' }, 400);
     renderCard();
-    await screen.findByText(APPLIES_FROM);
+    await manualFormShown();
 
     fireEvent.change(screen.getByLabelText('クローンのモデル'), { target: { value: 'x' } });
     fireEvent.click(screen.getAllByRole('button', { name: '保存' })[0]!);

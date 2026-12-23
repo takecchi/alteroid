@@ -16,6 +16,7 @@ export function describeProbeError(error: unknown, env: NodeJS.ProcessEnv | unde
 // 口を必須にしない: 実験的な口は SDK 側で改名・削除されうるので、必須にすると SDK が1つ改名した瞬間にデーモンが起動できなくなるため
 export interface UsageProbeHandle extends AsyncIterable<unknown> {
   accountInfo?(): Promise<unknown>;
+  supportedModels?(): Promise<unknown>;
   usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?(): Promise<unknown>;
 }
 

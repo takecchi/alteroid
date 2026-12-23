@@ -143,6 +143,7 @@ export type ModelSettingsLayer = ModelSettingsState['layers'][number];
 export type ModelLayerName = ModelSettingsLayer['layer'];
 export type ModelSetting = NonNullable<ModelSettingsLayer['setting']>;
 export type ModelSettingsPeers = ModelSettingsState['peers'];
+export type ModelCandidatesState = Ok<paths['/model-settings/models']['get']>;
 export type ModelSettingSaved = Ok<paths['/model-settings/{layer}']['put']>;
 export type ModelVerification = ModelSettingSaved['verification'];
 export type ModelSettingRefused =

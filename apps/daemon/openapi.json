@@ -39231,6 +39231,104 @@
         }
       }
     },
+    "/model-settings/models": {
+      "get": {
+        "operationId": "getModelSettingsModels",
+        "tags": ["model-settings"],
+        "summary": "選べるモデルの一覧を SDK に聞く",
+        "description": "デーモンの SDK が、現役の認証トークンで報告したモデル（推論は走らせない）。帯の名前と、その解決先の版まで含む id を1件ずつ並べる。取れなかったときは空の一覧ではなく `state: \"unavailable\"` と理由を返す。指定できる値をこの一覧へ絞るものではない（`PUT` は一覧に無い id も受け、保存の前に確かめる）。",
+        "responses": {
+          "200": {
+            "description": "選べるモデル、または取れなかった理由。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "const": "ok"
+                        },
+                        "layers": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": ["clone", "manager", "worker"]
+                          }
+                        },
+                        "models": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "resolvedModel": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "displayName": {
+                                "type": "string"
+                              },
+                              "description": {
+                                "type": "string"
+                              }
+                            },
+                            "required": ["id"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "note": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["state", "layers", "models", "note"],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "const": "unavailable"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["state", "reason"],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "alteroid を使う許可が無い（ログインしているが `access grant` されていない）。資格そのものが無い場合は 401。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/model-settings/{layer}": {
       "put": {
         "operationId": "putModelSettingsByLayer",
