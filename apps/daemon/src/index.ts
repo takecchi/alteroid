@@ -51,6 +51,7 @@ import {
   probeTokenCandidate,
   runTokenTrial,
   runModelTrial,
+  readModelCandidates,
   installUncaughtNet,
   placedClonePermissionMode,
   placedEnvValue,
@@ -1276,6 +1277,12 @@ export async function main(): Promise<void> {
     onOutcome: (outcome) => settleTokenOutcome(outcome),
   });
 
+  const activeTokenValue = async (): Promise<string | undefined> => {
+    const active = await stores.tokens.readActive().catch(() => null);
+    if (active?.tokenId === undefined) return undefined;
+    return (await stores.tokens.list()).find((token) => token.id === active.tokenId)?.value;
+  };
+
   // 手動の試しは自動の見回し（`tokenTrialWatch`）の中の `lastTriedAt` と別に、最終試行時刻を持つ。
   const manualTokenTry = createManualTokenTry({
     listTokens: () => stores.tokens.list(),
@@ -1415,18 +1422,25 @@ export async function main(): Promise<void> {
     tokenTry: manualTokenTry,
     // 現役の鍵で、指定のモデルの本物の1ターンを試す。鍵が無ければ試せなかった（`unverified`）と言う: 別の経路へ黙って倒さない
     modelTrial: async (model) => {
-      const active = await stores.tokens.readActive().catch(() => null);
-      const row =
-        active?.tokenId === undefined
-          ? undefined
-          : (await stores.tokens.list()).find((token) => token.id === active.tokenId);
-      if (row?.value === undefined) {
+      const token = await activeTokenValue();
+      if (token === undefined) {
         return { kind: 'unverified', reason: '試しに使える現役の認証トークンがプールに無い' };
       }
       return runModelTrial(query, {
-        token: row.value,
+        token,
         cwd: paths.root,
         model,
+        withheldEnvKeys: storage.withheldEnvKeys,
+      });
+    },
+    modelCandidates: async () => {
+      const token = await activeTokenValue();
+      if (token === undefined) {
+        return { state: 'unavailable', reason: 'SDK に聞くための現役の認証トークンがプールに無い' };
+      }
+      return readModelCandidates(query, {
+        token,
+        cwd: paths.root,
         withheldEnvKeys: storage.withheldEnvKeys,
       });
     },

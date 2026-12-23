@@ -1,5 +1,6 @@
 import {
   MODEL_SETTING_LAYERS,
+  modelCandidateSchema,
   modelSettingSchema,
   accessTokenKindSchema,
   accessTokenOriginSchema,
@@ -1637,6 +1638,17 @@ export const modelSettingsResponseSchema = z.object({
     note: z.string(),
   }),
 });
+
+export const modelCandidatesResponseSchema = z.discriminatedUnion('state', [
+  z.object({
+    state: z.literal('ok'),
+    layers: z.array(z.enum(MODEL_SETTING_LAYERS)),
+    models: z.array(modelCandidateSchema).min(1),
+    note: z.string(),
+  }),
+  // 取れなかった。候補が無いのではない（手で入力した id は今までどおり指定できる）
+  z.object({ state: z.literal('unavailable'), reason: z.string() }),
+]);
 
 export const modelSettingsUpdateRequestSchema = z.object({
   model: z.string(),

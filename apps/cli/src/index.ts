@@ -1360,6 +1360,15 @@ modelCommand
   });
 
 modelCommand
+  .command('models')
+  .description('選べるモデル id の一覧（SDK が報告したもの。取れなければ理由を出して非0で終わる）')
+  .option('--json', '整形せず JSON で（機械が読む）')
+  .addHelpText('after', HELP_EXAMPLES.model)
+  .action(async (options: { json?: boolean }) => {
+    await (await import('./model.js')).modelModelsCommand(options);
+  });
+
+modelCommand
   .command('set <layer> <model>')
   .description(
     'レイヤーのモデルを指定する。保存の前に本物の1ターンで確かめる（存在しない id は保存しない。' +

@@ -97,6 +97,7 @@ type ExpectedAppSchema = {
   '/tokens/policy': '$put';
   '/tokens/:id/try': '$post';
   '/model-settings': '$get';
+  '/model-settings/models': '$get';
   '/model-settings/:layer': '$put' | '$delete';
   '/archive': '$get';
   '/archive/sessions': '$get';

@@ -205,7 +205,7 @@ Web UI の立ち上げ方と置き方は [apps/web/README.md](./apps/web/README.
 | `alteroid integration ...`          | 連携の鍵（外のサービスが外部イベントを送るための鍵）      |
 | `alteroid access-token ...`         | 別の環境へ渡すアクセストークン（read / full）の発行・失効 |
 | `alteroid token ...`                | 認証トークンのプール（枠に当たったときに回す候補）        |
-| `alteroid model ...`                | レイヤー（clone / manager / worker）ごとのモデルの指定    |
+| `alteroid model ...`                | レイヤーごとのモデルの指定。選べる id は `model models`   |
 | `alteroid usage`                    | 使った分（トークンと費用）を見る                          |
 | `alteroid runners`                  | 委譲先の器と、いま走っている版を見る                      |
 | `alteroid runners vacate <id>`      | その器を空ける（載っている委譲を他の器へ移す）            |
