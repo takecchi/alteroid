@@ -19,8 +19,15 @@ export function LayerModelStatusView({
     <div className="flex min-w-0 flex-col gap-0.5" data-testid={`model-status-${layerLabel}`}>
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="font-mono text-xs break-all">
-          指定: {status.requested ?? '取れない'}
-          <span className="text-muted-foreground">（{ORIGIN_LABELS[status.origin]}）</span>
+          {status.requested === undefined && status.inheritsManager === true ? (
+            // 指定が無いのは「取れない」ではなく Claude Code 標準（マネージャーのモデルを継ぐ）
+            <>指定なし（マネージャーのモデルを継ぐ）</>
+          ) : (
+            <>
+              指定: {status.requested ?? '取れない'}
+              <span className="text-muted-foreground">（{ORIGIN_LABELS[status.origin]}）</span>
+            </>
+          )}
         </span>
         {status.mismatch ? <Badge tone="warn">⚠ 指定と実際が食い違っている</Badge> : null}
       </div>
