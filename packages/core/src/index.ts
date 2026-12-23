@@ -35,6 +35,15 @@ export {
   type ModelSourceRead,
 } from './model-candidates.js';
 export {
+  DELEGATION_MODEL_MEMO_MS,
+  createDelegationModelVerifier,
+  describeDelegationModelRefusal,
+  describeDelegationModelUnwired,
+  type DelegationModelVerdict,
+  type DelegationModelVerifier,
+  type DelegationModelVerifierOptions,
+} from './delegation-model.js';
+export {
   REPORTED_NOT_YET_NOTE,
   WORKER_REPORTED_NOTE,
   describeLayerModelStatus,
@@ -784,6 +793,8 @@ export {
   runnerMcpServersFingerprintSchema,
   runnerPermissionRulesResultSchema,
   runnerMessageCommandSchema,
+  runnerSetModelCommandSchema,
+  RUNNER_CAPABILITY_MANAGER_SET_MODEL,
   runnerPlacementResourcesSchema,
   runnerProfileFingerprintSchema,
   runnerProfileResultSchema,

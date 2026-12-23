@@ -1,7 +1,13 @@
 // zod・SDK を読むものを足さない: CLI の軽い口（`cli-light.ts`）から出すため。委譲ごとの「指定・実際・食い違い」の型と字面の持ち主はここで、
 // `model-placement.ts`（zod を読む）から切り出した。出力は1文字も変えていない（Web・manager_list・CLI が同じ字面を引く）。
 
-export type LayerModelOrigin = 'setting' | 'runner';
+export type LayerModelOrigin = 'setting' | 'runner' | 'delegation';
+
+const ORIGIN_LABELS: Record<LayerModelOrigin, string> = {
+  setting: '設定',
+  runner: 'runner の環境変数（無ければ組み込みの既定）',
+  delegation: '委譲ごとの指定',
+};
 
 /**
  * 作業者の層に既定のモデルは無い。人間が置かなければ Claude Code 標準のまま（マネージャーのモデルを継ぐ）。表示の文言の正本。
@@ -14,7 +20,10 @@ export interface LayerModelStatus {
   requested?: string | undefined;
   /** 作業者の層だけ。人間がどこにも置いていない（マネージャーのモデルを継ぐ）。`requested` が無い理由が「名乗りを受けていない」ではないことを示す。 */
   inheritsManager?: true | undefined;
-  /** `setting`: デーモンの設定を runner へ渡した。`runner`: runner の環境変数（無ければ組み込みの既定）に任せた。 */
+  /**
+   * `setting`: デーモンの設定を runner へ渡した。`runner`: runner の環境変数（無ければ組み込みの既定）に任せた。
+   * `delegation`: クローンが `manager_start` / `manager_send` で、この委譲だけに指定した（設定より優先する）。
+   */
   origin: LayerModelOrigin;
   reported?: string | undefined;
   /** `reported` が無い理由（取れない軸を空欄や 0 にしない）。 */
@@ -28,8 +37,7 @@ export interface ManagerModelStatus {
 }
 
 export function describeLayerModelStatus(label: string, status: LayerModelStatus): string {
-  const origin =
-    status.origin === 'setting' ? '設定' : 'runner の環境変数（無ければ組み込みの既定）';
+  const origin = ORIGIN_LABELS[status.origin];
   const actual =
     status.reported === undefined
       ? `実際: ${status.reportedNote ?? '不明'}`

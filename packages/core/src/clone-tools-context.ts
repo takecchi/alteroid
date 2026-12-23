@@ -1,6 +1,7 @@
 // `createCloneTools` の道具と、族のファイルが共通で受け取る `ToolContext`（型だけ。実行時の処理を持たない）。
 
 import type { AttachmentLimits } from './attachment.js';
+import type { DelegationModelVerifier } from './delegation-model.js';
 import type { RecentDenial } from './denial-shape.js';
 import type { ManagerPool } from './manager.js';
 import type { ProfileService } from './profile-service.js';
@@ -81,6 +82,12 @@ export interface ToolContext {
    * クローンの道具に足さない（クローンが自分のモデルを書き換える道具を作らない）。
    */
   modelSettingLines?: () => Promise<readonly string[]>;
+  /**
+   * `manager_start` / `manager_send` の `model`（この委譲 1 本のマネージャーのモデル）を、起こす・送る前に確かめる口
+   * （候補の一覧に在るか＋本物の1ターン。`createDelegationModelVerifier`）。読んで確かめるだけで、設定やクローン自身のモデルは書かない。
+   * 無い器（テスト・蒸留）は `model` を受けずに断る: 確認を飛ばして素通しにしない。
+   */
+  verifyDelegationModel?: DelegationModelVerifier;
   /** 接続中の runner が名乗った SDK の接続先とモデルの別名の行。 */
   runnerAnthropicRoutes?: () => Promise<readonly string[]>;
   // optional にも既定値にもしない: 省略時の既定は guardFullReplace を素通りさせるか、日誌の cause を偽るため

@@ -759,12 +759,12 @@ const managerDenialSchema = z.object({
   // `reasonType` / `reason` / `message` / `inputHead` は意図して宣言しない: `.parse()` が落とし、人間向けの HTTP・CLI・Web へ露出を広げないため（クローン向けの `manager_list` / `manager_report` にだけ出す）。
 });
 
-// 指定（設定か runner の環境変数）と SDK が報告した実際の id、食い違い。作業者の実際の id は取れない（`reportedNote` に理由）
+// 指定（設定・runner の環境変数・委譲ごとの指定）と SDK が報告した実際の id、食い違い。作業者の実際の id は取れない（`reportedNote` に理由）
 const layerModelStatusSchema = z.object({
   requested: z.string().optional(),
   // 作業者の層だけ。人間がどこにも置いていない（マネージャーのモデルを継ぐ）。`requested` が無いのは名乗りを受けていないからではない
   inheritsManager: z.literal(true).optional(),
-  origin: z.enum(['setting', 'runner']),
+  origin: z.enum(['setting', 'runner', 'delegation']),
   reported: z.string().optional(),
   reportedNote: z.string().optional(),
   mismatch: z.boolean(),
@@ -890,7 +890,7 @@ export const managerSummarySchema = z.object({
   // 既定の帯（`opus`）で埋めない: 欄が無いことは「不明」のため。
   managerModel: z.string().optional(),
   workerModel: z.string().optional(),
-  // 設定を置いて起こした委譲だけ載る: 指定した値と置いた時刻（再開はこの値で起こす）
+  // 設定を置いた・委譲ごとに指定した委譲だけ載る: 指定した値と置いた時刻（再開はこの値で起こす）。`managerOrigin: delegation` は委譲ごとの指定
   modelPlacement: modelPlacementSchema.optional(),
   modelStatus: managerModelStatusSchema.optional(),
 });

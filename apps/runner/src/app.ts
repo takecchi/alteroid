@@ -23,6 +23,7 @@ import {
   startSseHeartbeat,
   RunnerFenceError,
   runnerAnswerCommandSchema,
+  runnerSetModelCommandSchema,
   runnerRescueRefDeleteRequestSchema,
   runnerMessageCommandSchema,
   runnerResumeCommandSchema,
@@ -920,6 +921,20 @@ export function createRunnerApp(deps: RunnerAppDeps) {
           ok: outcome.delivered,
           ...(outcome.decision === undefined ? {} : { decision: outcome.decision }),
         });
+      },
+    )
+
+    .post(
+      '/managers/:id/model',
+      validated(
+        'json',
+        runnerSetModelCommandSchema,
+        'モデルの切り替えの入力の形が不正（切り替えていない）',
+      ),
+      async (c) => {
+        const switched = await host.setModel(c.req.param('id'), c.req.valid('json').model);
+        if (!switched) return c.json({ error: 'not found' as const }, 404);
+        return c.json({ ok: true });
       },
     )
 

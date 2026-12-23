@@ -205,8 +205,13 @@ interface Started {
   options: Options;
 }
 
-function fakeRunnerSdk(): { fn: typeof sdkQuery; started: Started[] } {
+function fakeRunnerSdk(testOptions: { withSetModel?: boolean; setModelRejects?: boolean } = {}): {
+  fn: typeof sdkQuery;
+  started: Started[];
+  setModels: string[];
+} {
   const started: Started[] = [];
+  const setModels: string[] = [];
   const fn = ((input: { options: Options }) => {
     started.push({ options: withEffectiveMcpServers(input.options) });
     let finish: (() => void) | undefined;
@@ -226,10 +231,18 @@ function fakeRunnerSdk(): { fn: typeof sdkQuery; started: Started[] } {
     return Object.assign(generate(), {
       close: () => finish?.(),
       interrupt: async () => undefined,
+      ...(testOptions.withSetModel === true
+        ? {
+            setModel: async (model?: string) => {
+              if (testOptions.setModelRejects === true) throw new Error('SDK が拒否した');
+              setModels.push(model ?? '');
+            },
+          }
+        : {}),
     }) as unknown as Query;
   }) as unknown as typeof sdkQuery;
 
-  return { fn, started };
+  return { fn, started, setModels };
 }
 
 describe('マネージャー（runner）へ渡す Options', () => {
@@ -412,6 +425,116 @@ describe('マネージャー（runner）へ渡す Options', () => {
     const { options } = started[0] as Started;
 
     expect(options.env?.CLAUDE_CODE_SUBAGENT_MODEL).toBe('opus');
+  });
+
+  it('start の models（設定・委譲ごとの指定）は ALTEROID_MANAGER_MODEL / ALTEROID_WORKER_MODEL に勝つ', async () => {
+    const { fn, started } = fakeRunnerSdk();
+    host = createRunnerHost({
+      runnerId: 'runner-primary',
+      workspacePath: dir,
+      emit: () => undefined,
+      queryFn: fn,
+      env: {
+        [MANAGER_MODEL_ENV_KEY]: 'sonnet',
+        [WORKER_MODEL_ENV_KEY]: 'opus',
+      },
+    });
+
+    await host.start({
+      managerId: 'mgr-1',
+      request: '走る',
+      cwd: dir,
+      models: { manager: 'claude-haiku-5-5', worker: 'haiku' },
+    });
+    const { options } = started[0] as Started;
+    expect(options.model).toBe('claude-haiku-5-5');
+    // 経緯: #7027 では作業者の定義（`agents.worker.model`）を見ていた。作業者を標準のサブエージェントにした（#7031）ので、
+    // 作業者の層は `CLAUDE_CODE_SUBAGENT_MODEL` で渡る。見る場所が替わっただけで、「models が環境変数に勝つ」の主張は同じ
+    expect(options.env?.CLAUDE_CODE_SUBAGENT_MODEL).toBe('haiku');
+  });
+
+  it('models の片方だけを渡すと、もう片方は環境変数のまま', async () => {
+    const { fn, started } = fakeRunnerSdk();
+    host = createRunnerHost({
+      runnerId: 'runner-primary',
+      workspacePath: dir,
+      emit: () => undefined,
+      queryFn: fn,
+      env: { [MANAGER_MODEL_ENV_KEY]: 'sonnet', [WORKER_MODEL_ENV_KEY]: 'opus' },
+    });
+    await host.start({
+      managerId: 'mgr-1',
+      request: '走る',
+      cwd: dir,
+      models: { manager: 'claude-haiku-5-5' },
+    });
+    const { options } = started[0] as Started;
+    expect(options.model).toBe('claude-haiku-5-5');
+    // 経緯: 見る場所を `agents.worker.model` から `CLAUDE_CODE_SUBAGENT_MODEL` へ替えた（#7031。上の試験と同じ）
+    expect(options.env?.CLAUDE_CODE_SUBAGENT_MODEL).toBe('opus');
+  });
+
+  it('resume の models も環境変数に勝ち、再開した新しいセッションへ再送される', async () => {
+    const { fn, started } = fakeRunnerSdk();
+    host = createRunnerHost({
+      runnerId: 'runner-primary',
+      workspacePath: dir,
+      emit: () => undefined,
+      queryFn: fn,
+      env: { [MANAGER_MODEL_ENV_KEY]: 'sonnet', [WORKER_MODEL_ENV_KEY]: 'opus' },
+    });
+    await host.resume({
+      managerId: 'mgr-1',
+      sessionId: 'sess-old',
+      request: '続き',
+      cwd: dir,
+      models: { manager: 'claude-haiku-5-5', worker: 'haiku' },
+    });
+    const { options } = started[0] as Started;
+    expect(options.model).toBe('claude-haiku-5-5');
+    // 経緯: 見る場所を `agents.worker.model` から `CLAUDE_CODE_SUBAGENT_MODEL` へ替えた（#7031。上の試験と同じ）
+    expect(options.env?.CLAUDE_CODE_SUBAGENT_MODEL).toBe('haiku');
+  });
+
+  it('setModel: 走っているセッションの Query.setModel を呼ぶ。セッションが無ければ false', async () => {
+    const { fn, setModels } = fakeRunnerSdk({ withSetModel: true });
+    host = createRunnerHost({
+      runnerId: 'runner-primary',
+      workspacePath: dir,
+      emit: () => undefined,
+      queryFn: fn,
+      env: {},
+    });
+    await host.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
+    expect(await host.setModel('mgr-1', 'claude-sonnet-5-5')).toBe(true);
+    expect(setModels).toEqual(['claude-sonnet-5-5']);
+    expect(await host.setModel('mgr-none', 'claude-sonnet-5-5')).toBe(false);
+  });
+
+  it('setModel: SDK が拒否したら投げる（黙って成功にしない）', async () => {
+    const { fn } = fakeRunnerSdk({ withSetModel: true, setModelRejects: true });
+    host = createRunnerHost({
+      runnerId: 'runner-primary',
+      workspacePath: dir,
+      emit: () => undefined,
+      queryFn: fn,
+      env: {},
+    });
+    await host.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
+    await expect(host.setModel('mgr-1', 'claude-sonnet-5-5')).rejects.toThrow('SDK が拒否した');
+  });
+
+  it('setModel: 口を持たない Query は投げる', async () => {
+    const { fn } = fakeRunnerSdk();
+    host = createRunnerHost({
+      runnerId: 'runner-primary',
+      workspacePath: dir,
+      emit: () => undefined,
+      queryFn: fn,
+      env: {},
+    });
+    await host.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
+    await expect(host.setModel('mgr-1', 'claude-sonnet-5-5')).rejects.toThrow();
   });
 
   it('childUser を渡すと spawnClaudeCodeProcess が関数として渡る', async () => {

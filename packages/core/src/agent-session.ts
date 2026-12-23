@@ -147,6 +147,11 @@ export interface AgentManagerSession {
    */
   setSessionAllowRules?(rules: readonly string[]): Promise<void>;
   /**
+   * 走っているセッションの、以後のターンのモデルを切り替える（Claude は SDK の `Query.setModel`。streaming input の担当だけで使える）。
+   * 拒否・失敗なら投げる。持たない provider（と口の無い Query）は口ごと省く: 呼び手は「切り替えられない」と断り、黙って成功にしない。
+   */
+  setModel?(model: string): Promise<void>;
+  /**
    * CLI が initialize に答えるまで待つ。拒否・失敗なら投げる。持たない provider は口ごと省く（待たずに今までどおり進む）。
    * 開くときの規則の置き直し（`setSessionAllowRules`）は、これが解けた後に投げる: 制御要求は CLI の起動・resume の読み戻しを待たずに期限を数えるため、
    * 開いた直後に投げると、重い resume では期限に負けて人間が承認した許可が効かなくなる。

@@ -5,7 +5,12 @@ import type { LayerModelStatus, ManagerSummary } from '@alteroid/logic';
 const ORIGIN_LABELS: Record<LayerModelStatus['origin'], string> = {
   setting: '設定で指定',
   runner: 'runner の環境変数',
+  delegation: '委譲ごとの指定',
 };
+
+// デーモンが先に新しい出所を返しても落ちず、名前をそのまま見せる（別デプロイで型が古い間の倒れ先）
+const originLabelOf = (origin: LayerModelStatus['origin']): string =>
+  (ORIGIN_LABELS as Record<string, string | undefined>)[origin] ?? origin;
 
 // 取れない値を作らない: 指定も実際も無いときは理由だけを出し、「同じ」とも「違う」とも書かない（食い違いの判定は API の mismatch に従う）
 export function LayerModelStatusView({
@@ -25,7 +30,7 @@ export function LayerModelStatusView({
           ) : (
             <>
               指定: {status.requested ?? '取れない'}
-              <span className="text-muted-foreground">（{ORIGIN_LABELS[status.origin]}）</span>
+              <span className="text-muted-foreground">（{originLabelOf(status.origin)}）</span>
             </>
           )}
         </span>
