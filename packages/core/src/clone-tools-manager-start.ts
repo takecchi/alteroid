@@ -24,7 +24,11 @@ import {
   appendJournalOrDrop,
 } from './clone-tools-common.js';
 import type { ToolContext, CloneToolsShared } from './clone-tools-context.js';
-import { MANAGER_ATTACHMENTS_DESCRIPTION } from './clone-tools-manager-describe.js';
+import {
+  MANAGER_ATTACHMENTS_DESCRIPTION,
+  MANAGER_START_MODEL_DESCRIPTION,
+} from './clone-tools-manager-describe.js';
+import { checkDelegationModel } from './clone-tools-manager-model.js';
 
 // 頼んだ値を実際の値として名乗らない
 function describeStartedCwd(
@@ -121,10 +125,12 @@ function buildManagerStartInput(args: {
   conversationId: string | undefined;
   taskId: string | undefined;
   attachments: NonNullable<ManagerStartInput['attachments']>;
+  model: string | undefined;
 }): ManagerStartInput {
-  const { request, cwd, runnerId, supersedes, conversationId, taskId, attachments } = args;
+  const { request, cwd, runnerId, supersedes, conversationId, taskId, attachments, model } = args;
   return {
     request,
+    ...(model === undefined ? {} : { model }),
     ...(cwd === undefined ? {} : { cwd }),
     ...(runnerId === undefined ? {} : { runnerId }),
     ...(supersedes === undefined ? {} : { supersedes }),
@@ -134,15 +140,20 @@ function buildManagerStartInput(args: {
   };
 }
 
+function describeManagerStartModel(model: string | undefined): string {
+  return model === undefined ? '' : `（モデル指定: ${model}）`;
+}
+
 function buildManagerStartAttemptJournalEntry(args: {
   request: string;
   runnerId: string | undefined;
   handedNote: string;
+  model: string | undefined;
 }): JournalEntryInput {
-  const { request, runnerId, handedNote } = args;
+  const { request, runnerId, handedNote, model } = args;
   return {
     type: 'decision',
-    decision: `マネージャーを起こそうとしている${describeManagerStartNominated(runnerId)}${handedNote}: ${request}`,
+    decision: `マネージャーを起こそうとしている${describeManagerStartNominated(runnerId)}${describeManagerStartModel(model)}${handedNote}: ${request}`,
     grounds: '委譲の判断',
   };
 }
@@ -151,12 +162,13 @@ function buildManagerStartFailedJournalEntry(args: {
   request: string;
   runnerId: string | undefined;
   handedNote: string;
+  model: string | undefined;
   error: unknown;
 }): JournalEntryInput {
-  const { request, runnerId, handedNote, error } = args;
+  const { request, runnerId, handedNote, model, error } = args;
   return {
     type: 'decision',
-    decision: `マネージャーを起こせなかった${describeManagerStartNominated(runnerId)}${handedNote}: ${request}`,
+    decision: `マネージャーを起こせなかった${describeManagerStartNominated(runnerId)}${describeManagerStartModel(model)}${handedNote}: ${request}`,
     grounds: `委譲しようとしたが、状態の変更が失敗した: ${reasonOf(error)}`,
   };
 }
@@ -165,14 +177,16 @@ function buildManagerStartStartedJournalEntry(args: {
   request: string;
   runnerId: string | undefined;
   handedNote: string;
+  model: string | undefined;
   started: ManagerSummary;
 }): JournalEntryInput {
-  const { request, runnerId, handedNote, started } = args;
+  const { request, runnerId, handedNote, model, started } = args;
   return {
     type: 'decision',
     decision:
       `マネージャー ${started.managerId} を起こした（${describeStartedCwd(started)}` +
-      `${runnerId === undefined ? '' : `, 指名: runnerId=${runnerId}`}）${handedNote}: ${request}`,
+      `${runnerId === undefined ? '' : `, 指名: runnerId=${runnerId}`}` +
+      `${model === undefined ? '' : `, モデル: ${model}（委譲ごとの指定）`}）${handedNote}: ${request}`,
     grounds: '委譲の判断',
   };
 }
@@ -194,10 +208,11 @@ function renderManagerStartPidsSaturationNote(saturation: PidsSaturation): strin
 function renderManagerStarted(
   started: ManagerSummary,
   saturation: PidsSaturation | undefined,
+  model: string | undefined,
 ): string {
   return (
     `マネージャー ${started.managerId} を起こした（${describeStartedCwd(started)}、` +
-    `runner: ${started.runnerId ?? '未記録'}）。` +
+    `runner: ${started.runnerId ?? '未記録'}${model === undefined ? '' : `、モデル: ${model}（委譲ごとの指定）`}）。` +
     '報告・質問は後から受信箱に届く。' +
     (saturation === undefined ? '' : renderManagerStartPidsSaturationNote(saturation))
   );
@@ -221,6 +236,7 @@ export function managerStartTool(context: ToolContext, shared: CloneToolsShared)
       'failed / lost の前任の後継を立てるときは supersedes に前任の managerId を渡すこと。' +
         '渡さないと、鍵の回転で前任が起き上がって二重になりうる。' +
         '前任が終わっていない（running / waiting_human / 生きている done）と断られる——先に manager_stop で止めること。',
+      'この委譲だけのマネージャーのモデルは model で名指しできる（省略すれば既定。候補の一覧にある id だけ。詳しくは model の説明）。',
     ].join(' '),
     {
       request: z
@@ -229,6 +245,7 @@ export function managerStartTool(context: ToolContext, shared: CloneToolsShared)
           `依頼内容。人間が Claude Code に書くのと同じ粒度で、背景と狙いを添えて書く（${formatStringLengthJa({ min: 1 })}。空白だけは断る）`,
         ),
       cwd: z.string().optional().describe('作業ディレクトリ。省略時はデーモンの既定'),
+      model: z.string().optional().describe(MANAGER_START_MODEL_DESCRIPTION),
       attachments: z.array(z.string().min(1)).optional().describe(MANAGER_ATTACHMENTS_DESCRIPTION),
       runnerId: z
         .string()
@@ -264,9 +281,11 @@ export function managerStartTool(context: ToolContext, shared: CloneToolsShared)
         attachments,
         supersedes,
         taskId: explicitTaskId,
+        model: rawModel,
       } = rawArgs as unknown as {
         request: string;
         supersedes?: string | undefined;
+        model?: string | undefined;
         cwd?: string | undefined;
         attachments?: string[] | undefined;
         runnerId?: string | undefined;
@@ -305,11 +324,16 @@ export function managerStartTool(context: ToolContext, shared: CloneToolsShared)
       const handedRefs = attachmentRefsOf(handover.attachments);
       const handedNote = describeManagerStartHandedNote(handedRefs);
 
+      // モデルの確認は日誌にも命令にも触れる前に済ませる（本物の1ターンを使う）: 通らなければ何も起こさず、理由を返す
+      const modelCheck = await checkDelegationModel(context, rawModel, '起こしていない。');
+      if (!modelCheck.ok) return text(modelCheck.message);
+      const model = modelCheck.model;
+
       // 日誌を先に書く: 書けなければ起こさずに道具のエラーで返すため
       await appendJournalOrThrow(
         'manager_start',
         stores.journal,
-        buildManagerStartAttemptJournalEntry({ request: requestText, runnerId, handedNote }),
+        buildManagerStartAttemptJournalEntry({ request: requestText, runnerId, handedNote, model }),
         'act-not-performed',
       );
 
@@ -324,6 +348,7 @@ export function managerStartTool(context: ToolContext, shared: CloneToolsShared)
             conversationId,
             taskId,
             attachments: handover.attachments,
+            model,
           }),
         );
       } catch (error) {
@@ -334,6 +359,7 @@ export function managerStartTool(context: ToolContext, shared: CloneToolsShared)
             request: requestText,
             runnerId,
             handedNote,
+            model,
             error,
           }),
         );
@@ -352,6 +378,7 @@ export function managerStartTool(context: ToolContext, shared: CloneToolsShared)
           request: requestText,
           runnerId,
           handedNote,
+          model,
           started,
         }),
       );
@@ -359,7 +386,7 @@ export function managerStartTool(context: ToolContext, shared: CloneToolsShared)
         started.runnerId === undefined
           ? undefined
           : context.managers.runnerPidsSaturation?.(started.runnerId);
-      return text(renderManagerStarted(started, saturation));
+      return text(renderManagerStarted(started, saturation, model));
     },
   );
 }

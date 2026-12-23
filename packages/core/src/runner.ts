@@ -686,6 +686,8 @@ export interface RunnerHost {
     synthetic?: boolean,
   ): Promise<boolean>;
   answer(managerId: string, answer: RunnerAnswerCommand): Promise<RunnerAnswerOutcome>;
+  /** 走っているセッションの以後のターンのモデルを切り替える。セッションが無ければ `false`。SDK が受け付けなければ投げる。 */
+  setModel(managerId: string, model: string): Promise<boolean>;
   /** `keepPeers`: 鍵の付け替えのための畳み。peer を閉じずに預け、同じ担当の resume で引き継ぐ（#4734）。 */
   stop(managerId: string, options?: { keepPeers?: boolean }): Promise<void>;
   list(): RunnerManagerState[];
@@ -2320,6 +2322,14 @@ class Host implements RunnerHost {
     return session.answer(answer);
   }
 
+  async setModel(managerId: string, model: string): Promise<boolean> {
+    const session = this.#sessions.get(managerId);
+    // 畳み中は切り替えない: 畳まれるセッションへ切り替えを「届けた」と言うと、次の resume が古いモデルへ戻るため
+    if (!session || session.stopping) return false;
+    await session.setModel(model);
+    return true;
+  }
+
   async stop(managerId: string, options: { keepPeers?: boolean } = {}): Promise<void> {
     // 鍵の付け替えのためでない停止（人間・クローンが止めた）では、前に預かった peer も閉じる（#4734）
     // 預けた peer を閉じ終えるのを待ってからセッションを止めない: 間に待ちが挟まると「止めると決めた」印が立つ前に子が終わり、止め方どおりの SIGTERM を異常終了と言うため（#4488）。止める指示を先に出し、閉じるのは並べて待つ
@@ -2729,7 +2739,8 @@ class RunnerSession {
   readonly #credentials: CredentialStore | undefined;
   readonly #agentToken: string | undefined;
   // セッションを作るときに凍る（`agentToken` と同じ）。鍵の回転の開き直しも同じ値で開く: 途中で設定を変えても走っているセッションは変わらない
-  readonly #models: PlacedModels | undefined;
+  // 例外はデーモンの `setModel`（委譲ごとの切り替え）だけ: 切り替えた後の開き直し（鍵の回転・手が空いて畳んだ CLI の起こし直し）が古いモデルへ戻らないよう、manager を書き換える
+  #models: PlacedModels | undefined;
   readonly #permissionMode: ManagerPermissionMode;
   readonly #bashGuard: BashGuardMode;
   readonly #bashGuardInspector: RunnerBashGuard;
@@ -3214,6 +3225,22 @@ class RunnerSession {
       ...(answer.decision === undefined ? {} : { decision: answer.decision }),
     });
     return { delivered: true, decision: unreadable ? 'unreadable' : decision };
+  }
+
+  /**
+   * 以後のターンのマネージャーのモデルを切り替える。CLI が開いていれば SDK の `setModel` を呼び、受け付けられたときだけ `#models` を書き換える
+   * （先に書くと、SDK が断ったのに開き直しだけ新しいモデルになる）。CLI を畳んでいる間（手が空いた担当）は開き直しが `#models` を読むので書くだけでよい。
+   * 口を持たない駆動役（Codex・`setModel` の無い Query）は投げる: 黙って成功にすると、切り替えていないのに記録だけ新しいモデルになる。
+   */
+  async setModel(model: string): Promise<void> {
+    const query = this.#sdkSession.query;
+    if (query !== null) {
+      if (query.setModel === undefined) {
+        throw new Error('この担当の駆動役はモデルの切り替えの口を持たない（切り替えていない）');
+      }
+      await query.setModel(model);
+    }
+    this.#models = { ...this.#models, manager: model };
   }
 
   // 戻り値を3状態にしない: 他パッケージからも見える公開面へ波及するため（3状態は `#readTranscript` が持つ）
