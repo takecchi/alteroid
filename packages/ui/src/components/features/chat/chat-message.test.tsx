@@ -56,9 +56,21 @@ describe('ChatMessageList / ChatMessage: 描き分け', () => {
     expect(imgs.map((img) => img.getAttribute('src'))).toEqual(['blob:http://localhost/abc']);
   });
 
-  it('クローンの本文が空なら「…」', () => {
-    render(<ChatMessage role="clone" text="" />);
-    expect(screen.getByText('…')).toBeTruthy();
+  // 元は「クローンの本文が空なら「…」」を固定していた。期待を反転した（2026-12-23）: 道具の呼び出しごとに本文の空の行が積まれ、
+  // 「…」だけの行が並んで何の表示か読み手に分からなかった。途中経過は「〜を実行中…」の1行が持つので、空の本文の欄は出さない
+  it('クローンの本文が空なら、本文の欄を出さない（「…」を描かない）', () => {
+    const { container } = render(<ChatMessage role="clone" text="" />);
+    expect(screen.queryByText('…')).toBeNull();
+    expect(container.querySelector('[data-role="clone"]')).toBeNull();
+  });
+
+  it('クローンの本文が空で添付だけなら、添付だけを出す', () => {
+    const { container } = render(
+      <ChatMessage role="clone" text="" attachments={<span>report.pdf</span>} />,
+    );
+    expect(screen.getByText('report.pdf')).toBeTruthy();
+    expect(screen.queryByText('…')).toBeNull();
+    expect(container.querySelector('[data-role="clone"]')).toBeNull();
   });
 
   it('知らない役割の行が来ても落ちない（素のテキストで出す）', () => {

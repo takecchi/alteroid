@@ -55,13 +55,17 @@ export function ChatMessage({
   const shown = body(text);
   const editing = children !== undefined;
   const viewingOld = versions !== undefined && versions.index < versions.total - 1;
-  const attachmentOnly = role === 'human' && text === '' && attachments !== undefined && !editing;
+  // クローンの本文が空なら、添付の有無を問わず本文の欄を出さない: 「…」だけを置いても、読み手には何の表示か分からないため（途中経過は「〜を実行中…」の1行が持つ）
+  const withoutBody =
+    text === '' &&
+    !editing &&
+    (role === 'clone' || (role === 'human' && attachments !== undefined));
 
   return (
     <div
       className={cn('group flex flex-col gap-1', role === 'human' ? 'items-end' : 'items-start')}
     >
-      {!attachmentOnly && (
+      {!withoutBody && (
         <div
           className={cn(
             'flex min-w-0 max-w-full items-start gap-1',
@@ -113,16 +117,12 @@ export function ChatMessage({
             {editing ? (
               children
             ) : role === 'clone' ? (
-              text === '' ? (
-                <span className="text-muted-foreground">…</span>
-              ) : (
-                // クローンの行だけを Markdown にする: 人間が打った文字が勝手に化けないため
-                // 外部の画像は開いた瞬間に読み込まない:読み込むと閲覧の時刻・IP・User-Agent・Referer が画像の置き場所へ伝わり、応答の本文は外のページを読んだ結果も含むため。押して初めて開く
-                // 添付（`attachments`）は Markdown を通らないので、この口の影響を受けない
-                <Markdown headingOffset={2} remoteImages={false}>
-                  {shown}
-                </Markdown>
-              )
+              // クローンの行だけを Markdown にする: 人間が打った文字が勝手に化けないため
+              // 外部の画像は開いた瞬間に読み込まない:読み込むと閲覧の時刻・IP・User-Agent・Referer が画像の置き場所へ伝わり、応答の本文は外のページを読んだ結果も含むため。押して初めて開く
+              // 添付（`attachments`）は Markdown を通らないので、この口の影響を受けない
+              <Markdown headingOffset={2} remoteImages={false}>
+                {shown}
+              </Markdown>
             ) : transient ? (
               <span className="inline-flex items-center gap-2">
                 <span className="relative flex size-1.5" aria-hidden>

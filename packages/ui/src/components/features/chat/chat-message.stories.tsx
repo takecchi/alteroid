@@ -38,8 +38,6 @@ export const Clone: Story = {
   },
 };
 
-export const CloneWaiting: Story = { args: { role: 'clone', text: '' } };
-
 export const Transient: Story = {
   args: { role: 'system', text: 'Bash を実行中…', transient: true },
 };
