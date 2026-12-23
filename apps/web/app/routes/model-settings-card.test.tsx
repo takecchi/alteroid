@@ -117,9 +117,21 @@ const LISTED: ModelCandidatesState = {
   state: 'ok',
   layers: ['clone', 'manager', 'worker'],
   models: [
-    { id: 'opus', resolvedModel: 'claude-opus-5-6', displayName: 'Opus', description: 'Opus 5.6' },
-    { id: 'claude-opus-5-6', displayName: 'Opus', description: 'Opus 5.6' },
+    {
+      id: 'opus',
+      sources: ['sdk'],
+      resolvedModel: 'claude-opus-5-6',
+      displayName: 'Opus',
+      description: 'Opus 5.6',
+    },
+    {
+      id: 'claude-opus-5-6',
+      sources: ['sdk', 'models_api'],
+      displayName: 'Claude Opus 5.6',
+      description: 'Opus 5.6',
+    },
   ],
+  unavailableSources: [],
   note: '3層で共通',
 };
 
@@ -229,6 +241,20 @@ describe('モデルの節の表示', () => {
 });
 
 describe('選べるモデルの一覧', () => {
+  it('台帳からの候補はそう書き、取れなかった出所の理由も出す', async () => {
+    candidates = {
+      ...LISTED,
+      models: [...LISTED.models, { id: 'claude-opus-5-5', sources: ['usage_ledger'] }],
+      unavailableSources: [{ source: 'models_api', reason: '403 scope' }],
+    };
+    renderCard();
+    await screen.findByText(APPLIES_FROM);
+    await pickManager('claude-opus-5-5');
+
+    expect(managerSelect().selectedOptions[0]?.text).toBe('claude-opus-5-5（利用の台帳から）');
+    expect(screen.getByText(/Models API: 403 scope/)).toBeTruthy();
+  });
+
   it('取れたら、候補から選んで保存できる', async () => {
     candidates = LISTED;
     putReply = (body) => {
@@ -241,9 +267,10 @@ describe('選べるモデルの一覧', () => {
     expect([...managerSelect().options].map((option) => option.text)).toEqual([
       '未設定（環境変数の既定に戻す）',
       'opus（いまは claude-opus-5-6） — Opus',
-      'claude-opus-5-6 — Opus',
+      'claude-opus-5-6 — Claude Opus 5.6',
       '一覧に無い id を手で入力する…',
     ]);
+    expect(screen.getByText('Opus 5.6 / 出所: SDK・Models API')).toBeTruthy();
     expect(screen.queryByRole('textbox')).toBeNull();
     saveManager();
 

@@ -204,16 +204,26 @@ function OutcomeView({
   );
 }
 
-type Candidate = Extract<ModelCandidatesState, { state: 'ok' }>['models'][number];
+type Listed = Extract<ModelCandidatesState, { state: 'ok' }>;
+type Candidate = Listed['models'][number];
+type Missing = Listed['unavailableSources'][number];
+
+const SOURCE_LABELS: Record<string, string> = {
+  sdk: 'SDK',
+  models_api: 'Models API',
+  usage_ledger: '利用の台帳（いま使えるとは限らない）',
+};
 
 type Candidates =
   | { kind: 'loading' }
-  | { kind: 'ok'; models: Candidate[] }
+  | { kind: 'ok'; models: Candidate[]; missing: Missing[] }
   | { kind: 'unavailable'; reason: string };
 
 // 値を作らない: 知らない形の応答（版のずれ）も「候補なし」にせず、取れなかったに倒して手入力を残す
 function candidatesOf(data: ModelCandidatesState | undefined, error: unknown): Candidates {
-  if (data?.state === 'ok') return { kind: 'ok', models: data.models };
+  if (data?.state === 'ok') {
+    return { kind: 'ok', models: data.models, missing: data.unavailableSources };
+  }
   if (data?.state === 'unavailable') {
     return { kind: 'unavailable', reason: redactError(data.reason) };
   }
@@ -232,7 +242,10 @@ function candidateLabel(candidate: Candidate): string {
   const resolved =
     candidate.resolvedModel === undefined ? '' : `（いまは ${candidate.resolvedModel}）`;
   const name = candidate.displayName === undefined ? '' : ` — ${candidate.displayName}`;
-  return `${candidate.id}${resolved}${name}`;
+  const past = candidate.sources.every((source) => source === 'usage_ledger')
+    ? '（利用の台帳から）'
+    : '';
+  return `${candidate.id}${resolved}${name}${past}`;
 }
 
 function ModelSelect({
@@ -251,7 +264,7 @@ function ModelSelect({
   const models = candidates.kind === 'ok' ? candidates.models : [];
   const currentIsListed =
     current === UNSET || current === UNREADABLE || models.some((one) => one.id === current);
-  const description = models.find((one) => one.id === value)?.description;
+  const chosen = models.find((one) => one.id === value);
   return (
     <div className="min-w-0 flex-1">
       <Select
@@ -278,8 +291,11 @@ function ModelSelect({
         ))}
         <option value={MANUAL}>一覧に無い id を手で入力する…</option>
       </Select>
-      {description === undefined ? null : (
-        <p className={`mt-0.5 ${SMALL_NOTE} break-words`}>{description}</p>
+      {chosen === undefined ? null : (
+        <p className={`mt-0.5 ${SMALL_NOTE} break-words`}>
+          {chosen.description === undefined ? '' : `${chosen.description} / `}
+          出所: {chosen.sources.map((source) => SOURCE_LABELS[source] ?? source).join('・')}
+        </p>
       )}
     </div>
   );
@@ -500,6 +516,15 @@ export function ModelSettingsCard() {
             <WarnNote small className="m-4">
               選べるモデルの一覧を取れなかった（候補が無いのではない）: {candidates.reason}
               。モデル id は手で入力できる。
+            </WarnNote>
+          ) : null}
+          {candidates.kind === 'ok' && candidates.missing.length > 0 ? (
+            <WarnNote small className="m-4">
+              一覧の一部を取れなかった:{' '}
+              {candidates.missing
+                .map(({ source, reason }) => `${SOURCE_LABELS[source] ?? source}: ${reason}`)
+                .map(redactError)
+                .join(' / ')}
             </WarnNote>
           ) : null}
           <ul>

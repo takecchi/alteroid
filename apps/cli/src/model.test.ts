@@ -167,16 +167,19 @@ describe('alteroid model models', () => {
     models: [
       {
         id: 'opus',
+        sources: ['sdk'],
         resolvedModel: 'claude-opus-5-6',
         displayName: 'Opus',
         description: 'Opus 5.6',
       },
-      { id: 'claude-opus-5-6' },
+      { id: 'claude-opus-5-6', sources: ['sdk', 'models_api'] },
+      { id: 'claude-sonnet-5-5', sources: ['usage_ledger'] },
     ],
+    unavailableSources: [{ source: 'models_api', reason: '403 scope' }],
     note: '3層で共通',
   };
 
-  it('選べる id を表示名・説明つきで並べ、一覧に無いいまの指定はそう書く', async () => {
+  it('選べる id を表示名・説明・出所つきで並べ、取れなかった出所と、一覧に無いいまの指定はそう書く', async () => {
     setReply('GET', '/model-settings/models', { status: 200, body: listed });
     setReply('GET', '/model-settings', { status: 200, body: view() });
     const read = captureStdout();
@@ -185,8 +188,10 @@ describe('alteroid model models', () => {
 
     const lines = read().split('\n');
     expect(lines).toContain('選べるモデル（clone / manager / worker で共通）');
-    expect(lines).toContain('  opus（いまは claude-opus-5-6）  Opus — Opus 5.6');
-    expect(lines).toContain('  claude-opus-5-6');
+    expect(lines).toContain('  opus（いまは claude-opus-5-6）  Opus — Opus 5.6  [SDK]');
+    expect(lines).toContain('  claude-opus-5-6  [SDK・Models API]');
+    expect(lines).toContain('  claude-sonnet-5-5  [利用の台帳（いま使えるとは限らない）]');
+    expect(lines).toContain('⚠ Models API からは取れなかった: 403 scope');
     expect(lines).toContain('  clone: 未設定');
     expect(lines).toContain('  manager: claude-opus-5-5（一覧に無い）');
   });
