@@ -55,7 +55,10 @@ export function createDelegationModelVerifier(
   const memoMs = options.memoMs ?? DELEGATION_MODEL_MEMO_MS;
   let memoKey: string | undefined;
   let candidatesMemo: Memo<Extract<ModelCandidatesRead, { state: 'ok' }>> | undefined;
-  const trialMemo = new Map<string, Memo<Extract<DelegationModelVerdict, { kind: 'ok' | 'not_found' }>>>();
+  const trialMemo = new Map<
+    string,
+    Memo<Extract<DelegationModelVerdict, { kind: 'ok' | 'not_found' }>>
+  >();
 
   const forgetAll = (): void => {
     candidatesMemo = undefined;

@@ -1,12 +1,14 @@
 // `manager_start` / `manager_send` の `model`（この委譲 1 本のマネージャーのモデル）を、起こす・送る前に確かめる補助。
 // 2つの道具が使うのでここへ置く（互いを import すると循環になる）。このファイルから道具のファイルを import しない（一方向）。
 
-import { describeDelegationModelRefusal, describeDelegationModelUnwired } from './delegation-model.js';
+import {
+  describeDelegationModelRefusal,
+  describeDelegationModelUnwired,
+} from './delegation-model.js';
 import type { ToolContext } from './clone-tools-context.js';
 
 export type DelegationModelCheck =
-  | { ok: true; model: string | undefined }
-  | { ok: false; message: string };
+  { ok: true; model: string | undefined } | { ok: false; message: string };
 
 /**
  * `raw` が無ければ何も確かめず通す（既定を使う）。あるなら、口が無ければ断り、`ok` 以外は理由を返す（黙って既定に落とさない）。

@@ -2667,7 +2667,9 @@ class Pool implements ManagerPool {
         ...(modelNote.always === undefined ? [] : [modelNote.always]),
         ...(delivered || modelNote.undelivered === undefined ? [] : [modelNote.undelivered]),
       ];
-      return notes.length === 0 ? result : { ...result, detail: `${result.detail}\n${notes.join('\n')}` };
+      return notes.length === 0
+        ? result
+        : { ...result, detail: `${result.detail}\n${notes.join('\n')}` };
     });
   }
 
@@ -6253,7 +6255,8 @@ class Pool implements ManagerPool {
     await this.#journal({
       type: 'decision',
       decision: `[${managerId}] マネージャーのモデルを ${model} にした（${how}）`,
-      grounds: 'クローンが manager_send で、この委譲だけのモデルを指定した（候補の一覧にあり、本物の1ターンで使えると確かめた id）',
+      grounds:
+        'クローンが manager_send で、この委譲だけのモデルを指定した（候補の一覧にあり、本物の1ターンで使えると確かめた id）',
     });
   }
 

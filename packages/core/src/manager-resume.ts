@@ -503,7 +503,9 @@ export class ManagerResume {
         await this.#assertModelPlacement(
           runner,
           placedModels,
-          record.job.modelPlacement?.managerOrigin === 'delegation' ? placedModels.manager : undefined,
+          record.job.modelPlacement?.managerOrigin === 'delegation'
+            ? placedModels.manager
+            : undefined,
         );
       } catch (error) {
         this.#restored.end(record.job.id);
