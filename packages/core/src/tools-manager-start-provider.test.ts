@@ -55,8 +55,9 @@ function fingerprint(tool: { description: string; inputSchema: unknown }): strin
 // taskId を足した版（#5469 P3）: 引数の並びの末尾に足しただけで、provider 引数を持たないことは変えていない。
 // taskId の説明に「渡さないと返答で自動 done になる」を足した版（#5469 P5）: 説明文だけの変更で、provider 引数を持たないことは変えていない。
 // taskId の説明の「渡さないと…自動 done」を、「省略すると、読んだ人間の依頼が1件だけのときはその task に結ぶ」に直した版: 説明文だけの変更。
-// 前の値は c3c72f675a5704f301510d99570121026756216aaa02f1c80da18ff1253d30e9（その前は 45404ad261f30d4974ae8cba692fbee201603704d624f79eacad359543865427）
-const BASELINE = '972aaa33e9db6c1ab62f5c7253a8902f19cc9db949edd180899251530b571ed6';
+// model を足した版（委譲ごとのマネージャーのモデル指定）: 引数の並びの末尾に足し、説明文に1文足しただけで、provider 引数を持たないことは変えていない。
+// 前の値は 972aaa33e9db6c1ab62f5c7253a8902f19cc9db949edd180899251530b571ed6（その前は c3c72f675a5704f301510d99570121026756216aaa02f1c80da18ff1253d30e9、その前は 45404ad261f30d4974ae8cba692fbee201603704d624f79eacad359543865427）
+const BASELINE = '704ae39afa0b26ed2fb917c57b35d522e2205ade68a5d4d1b2049eef540bea2f';
 
 describe('manager_start の provider 引数（撤去済み）', () => {
   it('provider 引数を持たず、スキーマと説明文は PEERS が閉じていたときと同一', () => {
@@ -68,6 +69,7 @@ describe('manager_start の provider 引数（撤去済み）', () => {
       'runnerId',
       'supersedes',
       'taskId',
+      'model',
     ]);
     expect(fingerprint(tool as never)).toBe(BASELINE);
   });

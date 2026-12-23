@@ -110,6 +110,10 @@ export class ClaudeManagerDriver implements AgentManagerDriver {
       ...(typeof (q as Partial<Query>).applyFlagSettings === 'function'
         ? { setSessionAllowRules: (rules: readonly string[]) => setFlagAllowRules(q, rules) }
         : {}),
+      // `setModel` を持たない Query（テストの fake）では口ごと省く: 呼び手が「切り替えられない」と断るため（黙って成功にしない）
+      ...(typeof (q as Partial<Query>).setModel === 'function'
+        ? { setModel: (model: string) => q.setModel(model) }
+        : {}),
       // `initializationResult` を持たない Query（テストの fake）では口ごと省く: 待たずに今までどおり進むため
       ...(typeof (q as Partial<Query>).initializationResult === 'function'
         ? { initialized: async () => void (await q.initializationResult()) }

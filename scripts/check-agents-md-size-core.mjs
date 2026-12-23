@@ -128,6 +128,18 @@ export const BUDGET_HISTORY = [
       '834 B から 344 B へ縮めた。余白はゼロのまま（上げ幅は足した1行ぶんだけ）。',
     ref: 'https://github.com/takecchi/alteroid/issues/4893',
   },
+  {
+    date: '2026-12-24',
+    bytes: 63966,
+    lines: 390,
+    why:
+      '#7026: 「やってはいけない設計」の表の「安いモデルに寄せる / 階層を潰して速くする」の行（3列目）を、' +
+      'north_star の書き換えに合わせて「既定の対応は固定。既定の変更には人間の承認が要る（マネージャーは' +
+      '委譲ごとの明示の指定だけが既定に勝つ）」にした分（+33 B）。オーナーの指示（2026-12-24、クローン経由）。' +
+      '(a) 委譲のたびに要る判断基準なので、ここから落とさない。周りの行に消せる古い文言は無かった。' +
+      '余白はゼロのまま（上げ幅は超えた分だけ）。',
+    ref: 'https://github.com/takecchi/alteroid/issues/7026',
+  },
 ];
 
 export const AGENTS_MD_MAX_BYTES = BUDGET_HISTORY[BUDGET_HISTORY.length - 1].bytes;

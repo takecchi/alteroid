@@ -27,7 +27,11 @@ import {
 } from './clone-tools-common.js';
 import type { ToolContext } from './clone-tools-context.js';
 import { CLOSES_SCHEMA, describeClosesViolation, finishWithCloses } from './clone-tools-closes.js';
-import { MANAGER_ATTACHMENTS_DESCRIPTION } from './clone-tools-manager-describe.js';
+import {
+  MANAGER_ATTACHMENTS_DESCRIPTION,
+  MANAGER_SEND_MODEL_DESCRIPTION,
+} from './clone-tools-manager-describe.js';
+import { checkDelegationModel } from './clone-tools-manager-model.js';
 
 // daemon の `app-routes-managers.ts` の人間の直接送信の行（`excerptLine(text, 200)`）に合わせる
 const MANAGER_ANSWER_MESSAGE_EXCERPT = 200;
@@ -115,15 +119,26 @@ async function sendManagerMessage(args: {
   decision: ManagerSendOptions['decision'];
   requestId: string | undefined;
   attachments: NonNullable<ManagerSendOptions['attachments']>;
+  model: string | undefined;
   answerJournaled: ManagerSendAnswerJournaled;
 }): Promise<ManagerSendResult> {
-  const { pool, stores, managerId, message, decision, requestId, attachments, answerJournaled } =
-    args;
+  const {
+    pool,
+    stores,
+    managerId,
+    message,
+    decision,
+    requestId,
+    attachments,
+    model,
+    answerJournaled,
+  } = args;
   try {
     return await pool.send(managerId, message, {
       ...(decision === undefined ? {} : { decision }),
       ...(requestId === undefined ? {} : { requestId }),
       ...(attachments.length === 0 ? {} : { attachments }),
+      ...(model === undefined ? {} : { model }),
       beforeAnswer: async (pending) => {
         await appendJournalOrThrow(
           'manager_send',
@@ -201,6 +216,7 @@ export function managerSendTool(context: ToolContext, stores: Stores) {
         'セッションが畳まれ、終端イベントだけが届かなかった回も同じ形になる。' +
         '委譲し直す前に必ず manager_report を見ること（報告が空でも、生ログから' +
         '「生成されたが配られていない」報告を拾える）。',
+      'この委譲のマネージャーのモデルは model で切り替えられる（省略すれば、その委譲に前回指定した値を保つ。詳しくは model の説明）。',
     ].join(' '),
     {
       managerId: z.string().describe('manager_start が返した id'),
@@ -208,6 +224,7 @@ export function managerSendTool(context: ToolContext, stores: Stores) {
         .string()
         .describe('マネージャーへの本文。deny のときは、なぜ駄目でどうしてほしいかを書く'),
       attachments: z.array(z.string().min(1)).optional().describe(MANAGER_ATTACHMENTS_DESCRIPTION),
+      model: z.string().optional().describe(MANAGER_SEND_MODEL_DESCRIPTION),
       // `deny` を機械的に流さない: 受け取るマネージャーは「人間が拒否した」としか読めず、人間の承認の偽造になるため
       decision: z
         .enum(['allow', 'deny'])
@@ -226,7 +243,7 @@ export function managerSendTool(context: ToolContext, stores: Stores) {
         ),
       closes: CLOSES_SCHEMA,
     },
-    async ({ managerId, message, decision, requestId, attachments, closes }) => {
+    async ({ managerId, message, decision, requestId, attachments, model: rawModel, closes }) => {
       // 閉じる指定の誤りは、送る前に丸ごと断る（送ってから閉じる側だけ断ると、半分だけ済んだ呼びになるため）
       const closesError = describeClosesViolation(closes);
       if (closesError !== null) return text(closesError);
@@ -242,6 +259,11 @@ export function managerSendTool(context: ToolContext, stores: Stores) {
         context.attachmentLimits ?? readAttachmentLimits().limits,
       );
       if (!handover.ok) return finishManagerSendNotDone(stores, text(handover.message), closes);
+      // モデルの確認は答える前の日誌にも送りにも触れる前に済ませる（本物の1ターンを使う）: 通らなければ何も送らず、理由を返す
+      const modelCheck = await checkDelegationModel(context, rawModel, '送っていない。');
+      if (!modelCheck.ok) {
+        return finishManagerSendNotDone(stores, text(modelCheck.message), closes);
+      }
       // 答える前に判断の行を書く: 答えが届いたのに跡が無い窓を作らないため。
       // この道具は自己記録なので PostToolUse の行が無く、この行が「クローンが人間に聞かず答えた」唯一の跡になる。
       // 行を書いたかを旗で持つ: 確認に当たらなかった送信では呼ばれず、書いていない行は打ち消さない
@@ -255,6 +277,7 @@ export function managerSendTool(context: ToolContext, stores: Stores) {
         decision,
         requestId,
         attachments: handover.attachments,
+        model: modelCheck.model,
         answerJournaled,
       });
       if (result.outcome !== 'answered') {

@@ -194,6 +194,10 @@ class LocalRunner implements RunnerClient {
     return this.#host.answer(managerId, answer);
   }
 
+  async setModel(managerId: string, model: string): Promise<boolean> {
+    return this.#host.setModel(managerId, model);
+  }
+
   async stop(managerId: string, options?: { keepPeers?: boolean }): Promise<void> {
     await this.#host.stop(managerId, options);
   }

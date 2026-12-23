@@ -991,6 +991,17 @@ class HttpRunner implements RunnerClient {
     };
   }
 
+  // 404 は `false`（セッションが無い）に読む: `send()` と同じ。名乗りを確かめずに古い runner へ打った 404 もここへ落ちるので、呼び手は先に `manager-set-model` の名乗りを確かめる
+  async setModel(managerId: string, model: string): Promise<boolean> {
+    try {
+      await this.#call('POST', `/managers/${encodeURIComponent(managerId)}/model`, { model });
+      return true;
+    } catch (error) {
+      if (error instanceof RunnerHttpError && error.status === 404) return false;
+      throw error;
+    }
+  }
+
   // 印はクエリで運ぶ（#4734）: 知らない runner は読まずに今どおり閉じるので、版がずれても止め方は変わらない
   async stop(managerId: string, options?: { keepPeers?: boolean }): Promise<void> {
     const query = options?.keepPeers === true ? '?keepPeers=1' : '';

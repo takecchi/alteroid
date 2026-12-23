@@ -1,12 +1,21 @@
 // zod・SDK を読むものを足さない: CLI の軽い口（`cli-light.ts`）から出すため。委譲ごとの「指定・実際・食い違い」の型と字面の持ち主はここで、
 // `model-placement.ts`（zod を読む）から切り出した。出力は1文字も変えていない（Web・manager_list・CLI が同じ字面を引く）。
 
-export type LayerModelOrigin = 'setting' | 'runner';
+export type LayerModelOrigin = 'setting' | 'runner' | 'delegation';
+
+const ORIGIN_LABELS: Record<LayerModelOrigin, string> = {
+  setting: '設定',
+  runner: 'runner の環境変数（無ければ組み込みの既定）',
+  delegation: '委譲ごとの指定',
+};
 
 export interface LayerModelStatus {
   /** 指定した値。設定が置いていればその値、無ければ runner が名乗った値、どちらも無ければ欄ごと無い。 */
   requested?: string | undefined;
-  /** `setting`: デーモンの設定を runner へ渡した。`runner`: runner の環境変数（無ければ組み込みの既定）に任せた。 */
+  /**
+   * `setting`: デーモンの設定を runner へ渡した。`runner`: runner の環境変数（無ければ組み込みの既定）に任せた。
+   * `delegation`: クローンが `manager_start` / `manager_send` で、この委譲だけに指定した（設定より優先する）。
+   */
   origin: LayerModelOrigin;
   reported?: string | undefined;
   /** `reported` が無い理由（取れない軸を空欄や 0 にしない）。 */
@@ -20,8 +29,7 @@ export interface ManagerModelStatus {
 }
 
 export function describeLayerModelStatus(label: string, status: LayerModelStatus): string {
-  const origin =
-    status.origin === 'setting' ? '設定' : 'runner の環境変数（無ければ組み込みの既定）';
+  const origin = ORIGIN_LABELS[status.origin];
   const requested = status.requested ?? '不明（名乗りを受けていない）';
   const actual =
     status.reported === undefined
