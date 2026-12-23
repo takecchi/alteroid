@@ -62,7 +62,12 @@ function fakeSdk(): { fn: typeof sdkQuery; options: Options[] } {
 }
 
 // 最初の入力を受けたら、assistant の発言を順に流す。`withResult` なら最後に result（報告の確定）も流し、無ければ手を止める（畳むときの未報告の flush を測る）
-function sayingSdk(texts: readonly string[], withResult: boolean): { fn: typeof sdkQuery } {
+function sayingSdk(
+  texts: readonly string[],
+  withResult: boolean,
+): { fn: typeof sdkQuery; allSaidConsumed: () => boolean } {
+  // 最後の発言を runner が読み終えて次を引いた印: 実時間で待たずに、読み終えたことを見て進むため（#2146）
+  let allSaidConsumed = false;
   const fn = ((params: { prompt: unknown; options?: Options }) => {
     const iterator = (params.prompt as AsyncIterable<unknown>)[Symbol.asyncIterator]();
     let finish: (() => void) | null = null;
@@ -83,6 +88,7 @@ function sayingSdk(texts: readonly string[], withResult: boolean): { fn: typeof 
       } as unknown as SDKMessage;
       if ((await iterator.next()).done === true) return;
       for (const text of texts) yield assistant(text);
+      allSaidConsumed = true;
       if (withResult) {
         yield {
           type: 'result',
@@ -101,7 +107,7 @@ function sayingSdk(texts: readonly string[], withResult: boolean): { fn: typeof 
       interrupt: async () => undefined,
     }) as unknown as Query;
   }) as unknown as typeof sdkQuery;
-  return { fn };
+  return { fn, allSaidConsumed: () => allSaidConsumed };
 }
 
 type ReportEvent = Extract<RunnerEvent, { type: 'report' }>;
@@ -226,16 +232,9 @@ describe('runner は報告と道具の入力にも、子が持つ秘密の値を
   });
 
   it('未報告の flush: 畳むときに出す本文の値は印になる', async () => {
-    const { events, host } = await boot(
-      'mgr-secret-flush',
-      sayingSdk([`途中で ${SECRET_VALUE} を見た`], false),
-    );
-    await expect
-      .poll(async () => (await host.transcriptTail('mgr-secret-flush', 10)) !== undefined, {
-        timeout: 2000,
-      })
-      .toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const saying = sayingSdk([`途中で ${SECRET_VALUE} を見た`], false);
+    const { events, host } = await boot('mgr-secret-flush', saying);
+    await expect.poll(() => saying.allSaidConsumed(), { timeout: 2000 }).toBe(true);
     await host.stop('mgr-secret-flush');
     const flushed = events.find(
       (event): event is ReportEvent => event.type === 'report' && event.unreported !== undefined,
