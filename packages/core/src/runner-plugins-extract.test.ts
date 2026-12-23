@@ -7,11 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { makeTempDir } from '../../../vitest.tmpdir.js';
 import { extractedPluginDirName } from './plugin-extract.js';
 import { computePluginContentSha256 } from './plugins.js';
-import {
-  createRunnerHost,
-  RunnerPluginExtractError,
-  type RunnerHost,
-} from './runner.js';
+import { createRunnerHost, RunnerPluginExtractError, type RunnerHost } from './runner.js';
 
 const SHA_A = 'a'.repeat(40);
 const SHA_B = 'b'.repeat(40);
