@@ -139,18 +139,19 @@ describe('runner の PreToolUse: 環境変数の値を出す Bash を断る（#6
     expect(decisionOf(await firePreToolUse(options, bash('echo hi')))).toBe('ask');
   });
 
-  it('作業者とマネージャーのプロンプトに、断られる形と通る書き方が載る', async () => {
+  // 反転（PR W）: 以前は独自の worker 定義の prompt にも同じ節を載せて縛っていた。定義を渡さなくなった
+  // ので（agents が無い）、作業者側の検査は「定義が無い」ことに替え、マネージャーの append に節が載ることは残す。
+  it('マネージャーのプロンプトに、断られる形と通る書き方が載る（作業者の定義は渡さない）', async () => {
     const { options } = await startSession({});
-    const worker = Object.values(options.agents ?? {})[0]?.prompt ?? '';
-    expect(worker).toContain('環境変数の値を出す Bash の形');
-    expect(worker).toContain('compgen -e');
+    expect(options.agents).toBeUndefined();
     const system = JSON.stringify(options.systemPrompt);
     expect(system).toContain('環境変数の値を出す Bash の形');
+    expect(system).toContain('compgen -e');
   });
 
   it('歯が off ならプロンプトに節を載せない', async () => {
     const { options } = await startSession({ [BASH_ENV_GUARD_ENV]: 'off' });
-    const worker = Object.values(options.agents ?? {})[0]?.prompt ?? '';
-    expect(worker).not.toContain('環境変数の値を出す Bash の形');
+    const system = JSON.stringify(options.systemPrompt);
+    expect(system).not.toContain('環境変数の値を出す Bash の形');
   });
 });
