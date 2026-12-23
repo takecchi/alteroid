@@ -157,7 +157,8 @@ async function runProbe(
         PATH: process.env.PATH ?? '',
         HOME: home,
         ANTHROPIC_BASE_URL: baseUrl,
-        ANTHROPIC_API_KEY: 'sk-ant-dummy-probe-not-a-real-key',
+        // 偽 API 用の作り物の値。本物の鍵の形（接頭辞を含む）に見えない値にしてある: 退避や伏せ字の仕組みが鍵と読んで止めないため
+        ANTHROPIC_API_KEY: 'fake-api-key-for-local-fake-server',
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
         DISABLE_TELEMETRY: '1',
         ...extraEnv,

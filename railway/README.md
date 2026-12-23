@@ -322,15 +322,16 @@ railway add --database postgres
 | `RAILWAY_RUN_UID` | `0` | runner は子プロセスを uid 1001 へ降ろすのに特権が要り、`USER node` のままだと**起動を拒否する**（同じ UID で走り続けるより落ちる方を選んである）。**daemon は root で起きても自分で `node` へ降りる**（`docker/alteroidd`）ので、共有して構わない |
 | `TZ` | `Asia/Tokyo` | 日報の締め時刻がこれで決まる |
 
-自律の既定を変えるならこれも（省略しても動く。**自律は後から足す機能ではない**）。層とモデル帯の対応を差し替えるなら下の3つも同じ Shared Variables へ置く — ただし**こちらは設定ではなく、人間の承認の置き場である**（層とモデル帯の対応は設計判断であり、変更には人間の承認が要る。AGENTS.md 地雷5）。費用を詰めるための旋盤ではないので、既定でよければ置かない。置いた事実は起動時に必ず表へ出る。
+自律の既定を変えるならこれも（省略しても動く。**自律は後から足す機能ではない**）。層とモデル帯の対応を差し替えるなら下のモデルの変数（作業者の分は表の下）も同じ Shared Variables へ置く — ただし**こちらは設定ではなく、人間の承認の置き場である**（層とモデル帯の対応は設計判断であり、変更には人間の承認が要る。AGENTS.md 地雷5）。費用を詰めるための旋盤ではないので、既定でよければ置かない。置いた事実は起動時に必ず表へ出る。
 
-| 変数                        | 値       |
-| --------------------------- | -------- |
-| `ALTEROID_DAILY_REPORT_AT`  | `22:00`  |
-| `ALTEROID_INITIATIVE_EVERY` | `55`     |
-| `ALTEROID_CLONE_MODEL`      | `opus`   |
-| `ALTEROID_MANAGER_MODEL`    | `opus`   |
-| `ALTEROID_WORKER_MODEL`     | `sonnet` |
+| 変数                        | 値      |
+| --------------------------- | ------- |
+| `ALTEROID_DAILY_REPORT_AT`  | `22:00` |
+| `ALTEROID_INITIATIVE_EVERY` | `55`    |
+| `ALTEROID_CLONE_MODEL`      | `opus`  |
+| `ALTEROID_MANAGER_MODEL`    | `opus`  |
+
+`ALTEROID_WORKER_MODEL`（作業者）は表に載せない。**置かなければ、作業者（Claude Code 標準のサブエージェント）はマネージャーのモデルを継ぐ。** 作業者のモデルを固定したい人だけ置く（例: `sonnet`）。置くと runner がマネージャーの子へ `CLAUDE_CODE_SUBAGENT_MODEL` として渡す。
 
 **層（クローン・マネージャー・作業者）は常に Claude で動く**（2026-10-07 の決定）。層の provider を選ぶ変数（`ALTEROID_CLONE_PROVIDER` / `ALTEROID_MANAGER_PROVIDER`）とクローンの `ALTEROID_CLONE_PEERS` はもう読まない。残っていても起動は止まらず、何も知らせない（起動ログの「もう読みません」の行は 2026-10-30 に外した。#5805）。Variables に残っていれば外してよい。
 
