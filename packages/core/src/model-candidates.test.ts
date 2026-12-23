@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
+import { BUILTIN_MODEL_CANDIDATES } from './builtin-model-candidates.js';
 import {
+  builtinOnlyModelCandidates,
   collectModelCandidates,
   modelCandidatesFrom,
   modelCandidatesFromUsage,
@@ -160,19 +162,22 @@ describe('collectModelCandidates', () => {
       ]),
       usageLedger: ok([{ id: 'claude-opus-4-1', sources: ['usage_ledger'] }]),
     });
-    expect(read).toEqual({
-      state: 'ok',
-      models: [
-        {
-          id: 'claude-opus-5-6',
-          sources: ['sdk', 'models_api'],
-          displayName: 'Claude Opus 5.6',
-          description: '説明',
-        },
-        { id: 'claude-opus-5-5', sources: ['models_api'], displayName: 'Claude Opus 5.5' },
-      ],
-      unavailableSources: [],
+    expect(read.state).toBe('ok');
+    if (read.state !== 'ok') return;
+    // 組み込みは最後に足され、同じ id の行には出所だけが足される（claude-opus-4-1 の台帳は読まれない）
+    expect(read.models).toContainEqual({
+      id: 'claude-opus-5-6',
+      sources: ['sdk', 'models_api', 'builtin'],
+      displayName: 'Claude Opus 5.6',
+      description: '説明',
     });
+    expect(read.models).toContainEqual({
+      id: 'claude-opus-5-5',
+      sources: ['models_api', 'builtin'],
+      displayName: 'Claude Opus 5.5',
+    });
+    expect(read.models.map((m) => m.id)).not.toContain('claude-opus-4-1');
+    expect(read.unavailableSources).toEqual([]);
   });
 
   it('SDK だけが失敗しても、Models API の一覧と失敗の理由を返す', async () => {
@@ -181,22 +186,110 @@ describe('collectModelCandidates', () => {
       modelsApi: ok([{ id: 'claude-opus-5-5', sources: ['models_api'] }]),
       usageLedger: down('読まない'),
     });
-    expect(read).toEqual({
-      state: 'ok',
-      models: [{ id: 'claude-opus-5-5', sources: ['models_api'] }],
-      unavailableSources: [{ source: 'sdk', reason: 'Error: boom' }],
+    expect(read.state).toBe('ok');
+    if (read.state !== 'ok') return;
+    expect(read.models[0]).toEqual({
+      id: 'claude-opus-5-5',
+      sources: ['models_api', 'builtin'],
+      displayName: 'Claude Opus 5.5',
     });
+    expect(read.models.map((m) => m.id)).toEqual(
+      expect.arrayContaining(BUILTIN_MODEL_CANDIDATES.map((m) => m.id)),
+    );
+    expect(read.unavailableSources).toEqual([{ source: 'sdk', reason: 'Error: boom' }]);
   });
 
-  it('どこからも取れなければ、出所ごとの理由を並べる', async () => {
+  // 反転: 以前は全出所が取れないと `state: 'unavailable'` と理由を返した。組み込みの候補を必ず足すようになったので、
+  // 候補は組み込みの分が出て、理由は出所ごとに `unavailableSources` へ残る（理由が消えていないことは同じ）。
+  it('どこからも取れなくても、組み込みの候補を出し、出所ごとの理由を残す', async () => {
     const read = await collectModelCandidates({
       sdk: down('A'),
       modelsApi: down('B'),
       usageLedger: down('C'),
     });
+    expect(read.state).toBe('ok');
+    if (read.state !== 'ok') return;
+    expect(read.models.map((m) => m.id)).toEqual(BUILTIN_MODEL_CANDIDATES.map((m) => m.id));
+    expect(read.models.every((m) => m.sources.length === 1 && m.sources[0] === 'builtin')).toBe(
+      true,
+    );
+    expect(read.unavailableSources).toEqual([
+      { source: 'sdk', reason: 'A' },
+      { source: 'models_api', reason: 'B' },
+      { source: 'usage_ledger', reason: 'C' },
+    ]);
+  });
+
+  it('組み込みは、指定の6つが順に出る', async () => {
+    const read = await collectModelCandidates({
+      sdk: down('A'),
+      modelsApi: down('B'),
+      usageLedger: down('C'),
+    });
+    expect(read.state === 'ok' ? read.models.map((m) => m.id) : []).toEqual([
+      'claude-opus-5-6',
+      'claude-opus-5-5',
+      'claude-fable-5-2',
+      'claude-sonnet-5-6',
+      'claude-sonnet-5-5',
+      'claude-haiku-5-5',
+    ]);
+  });
+
+  it('SDK と同じ id は1件にまとめ、出所に builtin を足し、表示名は報告された行を優先する', async () => {
+    const read = await collectModelCandidates({
+      sdk: sdkRead,
+      modelsApi: ok([{ id: 'claude-sonnet-5-6', sources: ['models_api'] }]),
+      usageLedger: down('読まない'),
+    });
+    expect(read.state).toBe('ok');
+    if (read.state !== 'ok') return;
+    const opus = read.models.filter((m) => m.id === 'claude-opus-5-6');
+    expect(opus).toEqual([
+      {
+        id: 'claude-opus-5-6',
+        sources: ['sdk', 'builtin'],
+        displayName: 'Opus',
+        description: '説明',
+      },
+    ]);
+    const sonnet = read.models.find((m) => m.id === 'claude-sonnet-5-6');
+    expect(sonnet).toEqual({
+      id: 'claude-sonnet-5-6',
+      sources: ['models_api', 'builtin'],
+      displayName: 'Claude Sonnet 5.6',
+    });
+    expect(new Set(read.models.map((m) => m.id)).size).toBe(read.models.length);
+  });
+
+  it('組み込みを足しても、台帳は Models API が取れたときは読まない', async () => {
+    let ledgerRead = false;
+    await collectModelCandidates({
+      sdk: sdkRead,
+      modelsApi: ok([{ id: 'claude-opus-5-5', sources: ['models_api'] }]),
+      usageLedger: () => {
+        ledgerRead = true;
+        return down('x')();
+      },
+    });
+    expect(ledgerRead).toBe(false);
+  });
+});
+
+describe('builtinOnlyModelCandidates', () => {
+  it('組み込みの候補を ok で返し、sdk と models_api の両方に同じ理由を残す', () => {
+    const read = builtinOnlyModelCandidates('鍵が無い');
     expect(read).toEqual({
-      state: 'unavailable',
-      reason: 'sdk: A / models_api: B / usage_ledger: C',
+      state: 'ok',
+      models: BUILTIN_MODEL_CANDIDATES.map(({ id, displayName }) => ({
+        id,
+        sources: ['builtin'],
+        displayName,
+      })),
+      unavailableSources: [
+        { source: 'sdk', reason: '鍵が無い' },
+        { source: 'models_api', reason: '鍵が無い' },
+      ],
     });
   });
 });

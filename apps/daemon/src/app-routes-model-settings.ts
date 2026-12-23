@@ -4,6 +4,7 @@ import {
   MODEL_SETTING_LAYERS,
   MODEL_SETTINGS_APPLIES_FROM,
   WORKER_MODEL_ENV_KEY,
+  builtinOnlyModelCandidates,
   decideCloneModel,
   isModelSettingLayer,
   noteDroppedRecord,
@@ -197,16 +198,14 @@ const CANDIDATES_NOTE =
   '3層で共通（どの層も現役の同じ鍵で起き、一覧も保存前の確認も、その鍵でデーモンが聞く）。runner の版がデーモンと違う間は、runner の側で使えるモデルが違いうる';
 
 async function candidatesOf(deps: AppDeps): Promise<ModelCandidatesRead> {
+  // どの経路でも `unavailable` にせず、組み込みの候補を出す（取れなかった理由は `unavailableSources` に残す）
   if (deps.modelCandidates === undefined) {
-    return {
-      state: 'unavailable',
-      reason: 'モデルの一覧を聞く口がこの構成には配線されていない',
-    };
+    return builtinOnlyModelCandidates('モデルの一覧を聞く口がこの構成には配線されていない');
   }
   try {
     return await deps.modelCandidates();
   } catch (error) {
-    return { state: 'unavailable', reason: `一覧の取得が失敗した（${kindOfError(error)}）` };
+    return builtinOnlyModelCandidates(`一覧の取得が失敗した（${kindOfError(error)}）`);
   }
 }
 
@@ -248,8 +247,10 @@ export function modelSettingsRoutes(deps: AppDeps) {
         description:
           '現役の認証トークンで、デーモンの SDK（`sdk`。帯の名前と、その解決先）と Models API（`models_api`。前の版も含む）に聞いて合流させる（推論は走らせない。同じ id は1件）。' +
           'Models API から取れなかったときだけ、利用の台帳に直近で載ったモデル id（`usage_ledger`。いま使えるとは限らない）を足す。' +
+          'alteroid が組み込みで持つ候補（`builtin`。使えるかは報告されたものではない）は常に最後に足す。' +
           '各候補の `sources` が出所、`unavailableSources` が取れなかった出所と理由。どの候補も、指定するときは `PUT` が同じ鍵で確かめる。' +
-          'どこからも取れなかったときは空の一覧ではなく `state: "unavailable"` と理由を返す。' +
+          '鍵が無い・口が配線されていない・取得が失敗したときも、`state: "ok"` で組み込みの候補を返し、取れなかった理由は `unavailableSources` の `sdk` と `models_api` に残す' +
+          '（`state: "unavailable"` は古いデーモンが返す形として応答の型に残してある）。' +
           '指定できる値をこの一覧へ絞るものではない（`PUT` は一覧に無い id も受け、保存の前に確かめる）。',
         responses: {
           200: jsonResponse(
