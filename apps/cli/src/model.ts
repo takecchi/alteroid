@@ -170,6 +170,14 @@ export async function modelShowCommand(options: ModelJsonOptions = {}): Promise<
   );
 }
 
+const CANDIDATE_SOURCE_LABEL: Readonly<Record<string, string>> = {
+  sdk: 'SDK',
+  models_api: 'Models API',
+  usage_ledger: '利用の台帳（いま使えるとは限らない）',
+};
+
+const candidateSourceLabel = (source: string): string => CANDIDATE_SOURCE_LABEL[source] ?? source;
+
 export function renderModelCandidates(
   read: Extract<ModelCandidatesView, { state: 'ok' }>,
   settings: ModelSettingsView,
@@ -178,7 +186,12 @@ export function renderModelCandidates(
   for (const model of read.models) {
     const resolved = model.resolvedModel === undefined ? '' : `（いまは ${model.resolvedModel}）`;
     const about = [model.displayName, model.description].filter((text) => text !== undefined);
-    lines.push(`  ${model.id}${resolved}${about.length === 0 ? '' : `  ${about.join(' — ')}`}`);
+    lines.push(
+      `  ${model.id}${resolved}${about.length === 0 ? '' : `  ${about.join(' — ')}`}  [${model.sources.map(candidateSourceLabel).join('・')}]`,
+    );
+  }
+  for (const { source, reason } of read.unavailableSources) {
+    lines.push(`⚠ ${candidateSourceLabel(source)} からは取れなかった: ${redactError(reason)}`);
   }
   lines.push('', 'いまの指定');
   for (const layer of settings.layers) {

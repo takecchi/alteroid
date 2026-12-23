@@ -28,6 +28,7 @@
     "@alteroid/storage-fs": "workspace:*",
     "@alteroid/storage-pg": "workspace:*",
     "@anthropic-ai/claude-agent-sdk": "catalog:",
+    "@anthropic-ai/sdk": "catalog:",
     "@hono/node-server": "catalog:",
     "@hono/standard-validator": "catalog:",
     "@modelcontextprotocol/sdk": "catalog:",
