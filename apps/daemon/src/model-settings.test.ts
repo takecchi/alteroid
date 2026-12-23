@@ -119,20 +119,25 @@ describe('GET /model-settings/models', () => {
     return (await response.json()) as Record<string, unknown>;
   };
 
-  it('取れた一覧を、id・表示名・説明と、当てはまる層つきで返す', async () => {
+  it('取れた一覧を、id・表示名・説明・出所と、取れなかった出所と、当てはまる層つきで返す', async () => {
     const models = [
       {
         id: 'opus',
+        sources: ['sdk' as const],
         resolvedModel: 'claude-opus-5-6',
         displayName: 'Opus',
         description: 'Opus 5.6',
       },
-      { id: 'claude-opus-5-6' },
+      { id: 'claude-opus-5-5', sources: ['usage_ledger' as const] },
     ];
-    expect(await candidates(() => Promise.resolve({ state: 'ok', models }))).toMatchObject({
+    const unavailableSources = [{ source: 'models_api' as const, reason: '403' }];
+    expect(
+      await candidates(() => Promise.resolve({ state: 'ok', models, unavailableSources })),
+    ).toMatchObject({
       state: 'ok',
       layers: ['clone', 'manager', 'worker'],
       models,
+      unavailableSources,
     });
   });
 
@@ -151,7 +156,11 @@ describe('GET /model-settings/models', () => {
 
   it('一覧に無い id の指定も、断らず・消さずに返す', async () => {
     const app = buildApp(stores, {}, () =>
-      Promise.resolve({ state: 'ok', models: [{ id: 'opus' }] }),
+      Promise.resolve({
+        state: 'ok',
+        models: [{ id: 'opus', sources: ['sdk'] }],
+        unavailableSources: [],
+      }),
     );
     expect((await put(app, 'manager', { model: 'claude-opus-5-5' })).status).toBe(200);
     expect(settingOf(await read(app), 'manager')?.model).toBe('claude-opus-5-5');

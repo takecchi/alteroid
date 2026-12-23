@@ -51,7 +51,6 @@ import {
   probeTokenCandidate,
   runTokenTrial,
   runModelTrial,
-  readModelCandidates,
   installUncaughtNet,
   placedClonePermissionMode,
   placedEnvValue,
@@ -108,6 +107,7 @@ import {
   createTokenAssignmentBook,
   type TokenEvacuation,
 } from './token-assignment.js';
+import { listModelCandidates } from './list-model-candidates.js';
 import { startManagerPolling } from './manager-poller.js';
 import { readArchiveFoldConfig, startArchiveFolding } from './archive-folder.js';
 import { readJournalRetentionConfig } from './journal-retention-config.js';
@@ -1436,10 +1436,12 @@ export async function main(): Promise<void> {
     modelCandidates: async () => {
       const token = await activeTokenValue();
       if (token === undefined) {
-        return { state: 'unavailable', reason: 'SDK に聞くための現役の認証トークンがプールに無い' };
+        return { state: 'unavailable', reason: '一覧を聞くための現役の認証トークンがプールに無い' };
       }
-      return readModelCandidates(query, {
+      return listModelCandidates({
+        query,
         token,
+        usage: stores.usage,
         cwd: paths.root,
         withheldEnvKeys: storage.withheldEnvKeys,
       });

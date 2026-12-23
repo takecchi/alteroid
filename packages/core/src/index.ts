@@ -21,11 +21,15 @@ export {
   type ModelTrialResult,
 } from './model-trial.js';
 export {
+  collectModelCandidates,
   modelCandidateSchema,
   modelCandidatesFrom,
+  modelCandidatesFromUsage,
   readModelCandidates,
+  unavailableModelSourceSchema,
   type ModelCandidate,
   type ModelCandidatesRead,
+  type ModelSourceRead,
 } from './model-candidates.js';
 export {
   REPORTED_NOT_YET_NOTE,
@@ -98,7 +102,7 @@ export {
   type AccountUsageState,
   type LimitsUnavailableCause,
 } from './usage-snapshot.js';
-export { type UsageProbeHandle, type UsageProbeQuery } from './usage-probe.js';
+export { describeProbeError, type UsageProbeHandle, type UsageProbeQuery } from './usage-probe.js';
 export {
   TOKEN_TRIAL_FALSE_POSITIVE_WINDOW_MS,
   TOKEN_TRIAL_INTERVAL_MS,

@@ -39235,8 +39235,8 @@
       "get": {
         "operationId": "getModelSettingsModels",
         "tags": ["model-settings"],
-        "summary": "選べるモデルの一覧を SDK に聞く",
-        "description": "デーモンの SDK が、現役の認証トークンで報告したモデル（推論は走らせない）。帯の名前と、その解決先の版まで含む id を1件ずつ並べる。取れなかったときは空の一覧ではなく `state: \"unavailable\"` と理由を返す。指定できる値をこの一覧へ絞るものではない（`PUT` は一覧に無い id も受け、保存の前に確かめる）。",
+        "summary": "選べるモデルの一覧を読む",
+        "description": "現役の認証トークンで、デーモンの SDK（`sdk`。帯の名前と、その解決先）と Models API（`models_api`。前の版も含む）に聞いて合流させる（推論は走らせない。同じ id は1件）。Models API から取れなかったときだけ、利用の台帳に直近で載ったモデル id（`usage_ledger`。いま使えるとは限らない）を足す。各候補の `sources` が出所、`unavailableSources` が取れなかった出所と理由。どの候補も、指定するときは `PUT` が同じ鍵で確かめる。どこからも取れなかったときは空の一覧ではなく `state: \"unavailable\"` と理由を返す。指定できる値をこの一覧へ絞るものではない（`PUT` は一覧に無い id も受け、保存の前に確かめる）。",
         "responses": {
           "200": {
             "description": "選べるモデル、または取れなかった理由。",
@@ -39268,6 +39268,14 @@
                                 "type": "string",
                                 "minLength": 1
                               },
+                              "sources": {
+                                "minItems": 1,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": ["sdk", "models_api", "usage_ledger"]
+                                }
+                              },
                               "resolvedModel": {
                                 "type": "string",
                                 "minLength": 1
@@ -39279,7 +39287,24 @@
                                 "type": "string"
                               }
                             },
-                            "required": ["id"],
+                            "required": ["id", "sources"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "unavailableSources": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "source": {
+                                "type": "string",
+                                "enum": ["sdk", "models_api", "usage_ledger"]
+                              },
+                              "reason": {
+                                "type": "string"
+                              }
+                            },
+                            "required": ["source", "reason"],
                             "additionalProperties": false
                           }
                         },
@@ -39287,7 +39312,7 @@
                           "type": "string"
                         }
                       },
-                      "required": ["state", "layers", "models", "note"],
+                      "required": ["state", "layers", "models", "unavailableSources", "note"],
                       "additionalProperties": false
                     },
                     {
