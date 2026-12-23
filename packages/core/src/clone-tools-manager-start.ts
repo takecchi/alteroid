@@ -245,7 +245,6 @@ export function managerStartTool(context: ToolContext, shared: CloneToolsShared)
           `依頼内容。人間が Claude Code に書くのと同じ粒度で、背景と狙いを添えて書く（${formatStringLengthJa({ min: 1 })}。空白だけは断る）`,
         ),
       cwd: z.string().optional().describe('作業ディレクトリ。省略時はデーモンの既定'),
-      model: z.string().optional().describe(MANAGER_START_MODEL_DESCRIPTION),
       attachments: z.array(z.string().min(1)).optional().describe(MANAGER_ATTACHMENTS_DESCRIPTION),
       runnerId: z
         .string()
@@ -272,6 +271,7 @@ export function managerStartTool(context: ToolContext, shared: CloneToolsShared)
             '判断待ち（needs_decision）に戻って、報告にもこの id が付く。閉じた task と、走っている委譲が既にある task は断られる（1つの task に走らせる委譲は同時に1本まで）。' +
             '省略すると、そのターンで読んだ人間の依頼が1件だけのときはその task に結び、それ以外は結び付かない。',
         ),
+      model: z.string().optional().describe(MANAGER_START_MODEL_DESCRIPTION),
     },
     async (rawArgs) => {
       const {
