@@ -87,7 +87,9 @@ describe('具体のモデル id の直書き', () => {
   });
 
   it('免除表は組み込みの候補の1ファイルだけで、どれも実在し、理由が書いてある', () => {
-    expect(Object.keys(HARDCODE_EXEMPTIONS)).toEqual(['packages/core/src/builtin-model-candidates.ts']);
+    expect(Object.keys(HARDCODE_EXEMPTIONS)).toEqual([
+      'packages/core/src/builtin-model-candidates.ts',
+    ]);
     const files = scannableFiles();
     for (const [file, reason] of Object.entries(HARDCODE_EXEMPTIONS)) {
       expect(files, `${file} が走査対象に実在しない（免除表が古い）`).toContain(file);
