@@ -2,6 +2,7 @@ export * from './schema.js';
 export * from './store.js';
 export { placedCloneModel } from './clone.js';
 export { MANAGER_MODEL_ENV_KEY, WORKER_MODEL_ENV_KEY } from './runner.js';
+export { WORKER_MODEL_UNSET_LABEL } from './model-status-format.js';
 export {
   MODEL_SETTING_LAYERS,
   MODEL_SETTING_MAX_LENGTH,
@@ -563,7 +564,7 @@ export {
   type TimeOfDay,
 } from './schedule.js';
 export {
-  WORKER_AGENT_NAME,
+  DEFAULT_SUBAGENT_TYPE,
   WITHHELD_ENV_KEYS,
   createManagerPool,
   type ManagerPool,

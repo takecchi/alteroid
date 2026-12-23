@@ -489,6 +489,24 @@ export function withManagerWorkerCacheTtl(env: NodeJS.ProcessEnv): NodeJS.Proces
   return { ...env, [SUBAGENT_PROMPT_CACHE_TTL_ENV_KEY]: MANAGER_WORKER_CACHE_TTL_DEFAULT };
 }
 
+/**
+ * サブエージェント（作業者）のモデルの env。人間が worker 層（設定画面・CLI・`ALTEROID_WORKER_MODEL`）を置いたときだけ渡す。
+ *
+ * 置かれていなければ何も足さない: Claude Code の標準（マネージャーのモデルを継ぐ）に任せるため。
+ * 渡された env に人間が `CLAUDE_CODE_SUBAGENT_MODEL` を置いていても、alteroid の worker 層が未設定ならそれを消さない。
+ * worker 層が置かれていればそちらを優先する（設定画面の値が env の値に負けると、置いたはずのモデルが走らないため）。
+ * 値は検証しない（`model-tier.ts` と同じ。読めない値は CLI が弾く）。渡された env は書き換えない。
+ */
+export const SUBAGENT_MODEL_ENV_KEY = 'CLAUDE_CODE_SUBAGENT_MODEL';
+
+export function withManagerSubagentModel(
+  env: NodeJS.ProcessEnv,
+  workerModel: string | undefined,
+): NodeJS.ProcessEnv {
+  if (workerModel === undefined) return { ...env };
+  return { ...env, [SUBAGENT_MODEL_ENV_KEY]: workerModel };
+}
+
 /** モデルの降格止め → 題名づけ止め → 別アカウントの resume 止めを外す、の順に、置かれていない鍵だけ '1' を足した新しい env（渡された env は書き換えない）。 */
 export function withCliSessionEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const out = { ...env };
@@ -688,9 +706,8 @@ interface ManagerSessionOptionsRequest {
   model: string;
   permissionMode: PermissionModeName;
   systemPromptAppend: string;
-  workerAgentName: string;
-  workerPrompt: string;
-  workerModel: string;
+  /** サブエージェント（作業者）の層に人間が置いたモデル。省けば何も渡さず、Claude Code の標準（マネージャーのモデルを継ぐ）に任せる。 */
+  workerModel?: string;
   cwd: string;
   env: NodeJS.ProcessEnv;
   sessionStore: SessionStore;
@@ -720,8 +737,7 @@ interface ManagerSessionOptionsRequest {
   mcpConfigPath?: string;
   /**
    * runner が展開した plugin（`Options.plugins` の `type: 'local'` へ写す）。省略・空なら欄ごと省く。
-   * **`agents`（作業者）には何も足さない** — 作業者は親のセッションから受け継ぐ見込みで、
-   * `AgentDefinition.skills` は名前の配列しか取れず、列挙すると増えた分に追いつかない。
+   * **`agents`（作業者の定義）は渡さない** — 作業者は Claude Code 標準のサブエージェントが生まれる物で、alteroid は定義を持たない。
    */
   plugins?: readonly ClonePluginRequest[];
 }
@@ -760,8 +776,6 @@ export function buildManagerSessionOptions(request: ManagerSessionOptionsRequest
     model,
     permissionMode,
     systemPromptAppend,
-    workerAgentName,
-    workerPrompt,
     workerModel,
     cwd,
     env,
@@ -795,29 +809,20 @@ export function buildManagerSessionOptions(request: ManagerSessionOptionsRequest
       preset: 'claude_code',
       append: systemPromptAppend,
     },
-    // 作業者の `mcpServers` を書かない: 省けば親の MCP 接続を継承し、名前で書き足すと継承で届いているものを二重に起こすか、届かない指定を足すかのどちらかになるため
-    // [sdk-verbatim AgentDefinition.tools]
-    // Array of allowed tool names. If omitted, inherits all tools from parent.
-    agents: {
-      [workerAgentName]: {
-        description:
-          'コストと文脈のために切り出した実作業の担い手。実装に限らず、調査・下読み・' +
-          '外部サービスの確認・レビューの下読み・相談のたたき台づくりまで任せてよい。' +
-          '設計・デザイン・外へ出す文面のように、出力の質そのものが成果の仕事は任せない。',
-        prompt: workerPrompt,
-        // 省略しない: SDK の既定は親（マネージャー）の継承で、省くとマネージャーを差し替えた人が作業者まで巻き添えで動かすことになるため
-        model: workerModel,
-      },
-    },
+    // `agents` を渡さない: 作業者は Claude Code 標準のサブエージェントが生まれる物で、alteroid 独自の定義（`worker`）は持たない。
+    // かつては description・prompt・model（Sonnet 固定）を持つ定義を渡していたが、マネージャーを人間が使う Claude Code に寄せる決定（2026-12-24）で外した。
+    // サブエージェントのモデルは `withManagerSubagentModel`（人間が worker 層を置いたときだけ `CLAUDE_CODE_SUBAGENT_MODEL`）で決める。
     cwd,
     // 記憶ストアの MCP 登録は `.mcp.json` とは別に `mcpServers` で渡す: Railway では `.mcp.json` の置き場が再デプロイで消え、設定だけだとこの層の連携が0本になるため
     settingSources: ['user', 'project', 'local'],
     ...withReplayUserMessages(managerMcpOptions(mcpServers, mcpConfigPath)),
     ...clonePluginOptions(plugins),
     // `skills: 'all'` を明示し、名前を列挙しない: 省くと CLI の既定に委ねて器によって引けるものが変わり、列挙するとスキルが増えたときに追いつかないため
-    // 上の `agents`（作業者）側には `skills` を書かない: `AgentDefinition.skills` は `'all'` を受けず、名前の配列は明示リストで絞ることになり、preload で作業者の文脈へ先に載って畳んだ意味も消えるため
     skills: 'all',
-    env: withManagerAutoCompactWindow(withManagerWorkerCacheTtl(withCliSessionEnv(env))),
+    env: withManagerSubagentModel(
+      withManagerAutoCompactWindow(withManagerWorkerCacheTtl(withCliSessionEnv(env))),
+      workerModel,
+    ),
     // 生ログはデーモンへ預ける: runner は永続化の器を持たず、記憶ストアの鍵を runner に置かないため
     sessionStore,
     // [sdk-verbatim Options.settings]

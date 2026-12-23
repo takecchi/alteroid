@@ -40,6 +40,19 @@ function renderCard(manager: ManagerSummary) {
 }
 
 describe('マネージャーの指定と実際のモデル', () => {
+  it('作業者層に指定が無ければ「取れない」ではなく「指定なし（マネージャーのモデルを継ぐ）」と読ませる', () => {
+    renderCard({
+      ...BASE,
+      modelStatus: {
+        manager: { requested: 'claude-opus-5-5', origin: 'runner', mismatch: false },
+        worker: { origin: 'runner', inheritsManager: true, mismatch: false },
+      },
+    });
+    const worker = screen.getByTestId('model-status-作業者');
+    expect(worker.textContent).toContain('指定なし（マネージャーのモデルを継ぐ）');
+    expect(worker.textContent).not.toContain('取れない');
+  });
+
   it('一致しているときは指定と実際を並べ、食い違いの札を出さない', async () => {
     renderCard({
       ...BASE,

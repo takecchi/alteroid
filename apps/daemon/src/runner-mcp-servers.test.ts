@@ -168,10 +168,9 @@ describe('MCP の登録を runner へ降ろす（#325 段3）', () => {
 
     const options = r.started[0];
     expect(options?.mcpServers).toEqual(REGISTRATION);
-    const worker = Object.values(options?.agents ?? {})[0];
-    expect(worker).toBeDefined();
-    expect(worker && 'mcpServers' in worker).toBe(false);
-    expect(worker && 'tools' in worker).toBe(false);
+    // 反転（PR W）: 以前は独自の worker 定義に mcpServers/tools を書かないことを縛っていた。
+    // 定義そのものを渡さなくなったので、agents が無いことを縛る（作業者へ登録が書かれる余地が無い）。
+    expect(options?.agents).toBeUndefined();
 
     expect(r.host.mcpServers()).toMatchObject({
       sha256: mcpServersFingerprintOf(REGISTRATION),

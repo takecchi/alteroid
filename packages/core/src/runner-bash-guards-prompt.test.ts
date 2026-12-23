@@ -8,13 +8,8 @@ import { makeTempDirSync } from '../../../vitest.tmpdir.js';
 import { BASH_ENV_GUARD_ENV } from './bash-env-guard.js';
 import { BASH_GUARD_ENV, BASH_SHAPE_GUARD_ENV } from './bash-guard-mode.js';
 import { createProfileVessel } from './profile.js';
-import { buildManagerSystemPrompt, buildWorkerPrompt } from './prompt.js';
-import {
-  createRunnerHost,
-  WITHHELD_ENV_KEYS,
-  WORKER_AGENT_NAME,
-  type RunnerHost,
-} from './runner.js';
+import { buildManagerSystemPrompt } from './prompt.js';
+import { createRunnerHost, WITHHELD_ENV_KEYS, type RunnerHost } from './runner.js';
 
 // 歯の状態を、セッションを起こす時点の実効の値で担当・作業者のプロンプトへ渡す（#5017）
 
@@ -82,8 +77,8 @@ async function open(env: NodeJS.ProcessEnv, profileScript?: string): Promise<Opt
 
 const appendOf = (options: Options): string =>
   String((options.systemPrompt as { append?: unknown }).append);
-const workerPromptOf = (options: Options): string =>
-  String(((options.agents ?? {})[WORKER_AGENT_NAME] as { prompt?: unknown }).prompt);
+// 経緯: 作業者のプロンプト（agents[worker].prompt）にも同じ歯の節が載ることを `buildWorkerPrompt` と突き合わせていた。
+// 作業者の定義を渡さなくなった（標準のサブエージェント。2026-12-24）ので、突き合わせは担当だけに絞った。担当への保証は変えていない
 
 // 環境変数の値を出す形の歯（#6864）は既定で on なので、下の各ケースの期待値には `env: true` が入る（閉じたケースだけ env も閉じて省く）
 const managerPrompt = (bashGuards?: {
@@ -94,7 +89,6 @@ const managerPrompt = (bashGuards?: {
 }): string =>
   buildManagerSystemPrompt({
     managerId: 'mgr-1',
-    workerName: WORKER_AGENT_NAME,
     ...(bashGuards === undefined ? {} : { bashGuards }),
   });
 
@@ -103,14 +97,13 @@ describe('歯が断る形を担当・作業者のプロンプトへ渡す（#501
     const options = await open({ [BASH_SHAPE_GUARD_ENV]: 'on' });
     const guards = { shape: true, wait: true, env: true };
     expect(appendOf(options)).toBe(managerPrompt(guards));
-    expect(workerPromptOf(options)).toBe(buildWorkerPrompt(guards));
+    expect(Object.hasOwn(options, 'agents')).toBe(false);
   });
 
   it('形の歯が既定（off）で待ちの歯が ask なら、待ちの節と分類器の節が載り、形の一覧は載らない', async () => {
     const options = await open({});
     const guards = { shape: false, wait: true, shapeOff: true, env: true };
     expect(appendOf(options)).toBe(managerPrompt(guards));
-    expect(workerPromptOf(options)).toBe(buildWorkerPrompt(guards));
     expect(appendOf(options)).toContain('# 分類器に止められやすい Bash の形');
     expect(appendOf(options)).not.toContain('# この器で断られる Bash の形');
   });
@@ -127,7 +120,6 @@ describe('歯が断る形を担当・作業者のプロンプトへ渡す（#501
     const options = await open({ [BASH_GUARD_ENV]: 'off', [BASH_ENV_GUARD_ENV]: 'off' });
     const guards = { shape: false, wait: false, shapeOff: true };
     expect(appendOf(options)).toBe(managerPrompt(guards));
-    expect(workerPromptOf(options)).toBe(buildWorkerPrompt(guards));
     expect(appendOf(options)).not.toContain('この器で断られる');
     expect(appendOf(options)).toContain('# 分類器に止められやすい Bash の形');
   });
@@ -135,15 +127,11 @@ describe('歯が断る形を担当・作業者のプロンプトへ渡す（#501
   it('プロファイルで形の歯を on にすると載る（runner の env は未設定）', async () => {
     const options = await open({ [BASH_GUARD_ENV]: 'off' }, `export ${BASH_SHAPE_GUARD_ENV}=on`);
     expect(appendOf(options)).toBe(managerPrompt({ shape: true, wait: false, env: true }));
-    expect(workerPromptOf(options)).toBe(
-      buildWorkerPrompt({ shape: true, wait: false, env: true }),
-    );
   });
 
   it('形の歯の値が不正で判定が投げても、セッションは開き、歯の形の一覧は載せない（off として扱う）', async () => {
     const options = await open({ [BASH_GUARD_ENV]: 'off', [BASH_SHAPE_GUARD_ENV]: 'yes' });
     const guards = { shape: false, wait: false, shapeOff: true, env: true };
     expect(appendOf(options)).toBe(managerPrompt(guards));
-    expect(workerPromptOf(options)).toBe(buildWorkerPrompt(guards));
   });
 });

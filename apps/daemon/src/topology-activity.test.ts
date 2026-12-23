@@ -156,12 +156,14 @@ describe('mapJournalEntry（日誌1件 → 線の変化）', () => {
     }
   });
 
-  it('subagent_type が無い起こし方は作業者層の既定名（worker）で数える。Bash 等は数えない', () => {
+  // 反転（PR W）: 以前は既定名 worker で数えていた。alteroid 独自の worker 定義を外したので、
+  // subagent_type 省略時の既定は Claude Code 標準の general-purpose。数える保証（Bash 等は数えない）は同じ。
+  it('subagent_type が無い起こし方は標準の既定名（general-purpose）で数える。Bash 等は数えない', () => {
     expect(
       mapJournalEntry(
         entry('tool_use', { actor: 'manager:m1', tool: 'Agent', input: { prompt: 'x' } }),
       ).links[0]?.key,
-    ).toBe('manager:m1~worker:worker');
+    ).toBe('manager:m1~worker:general-purpose');
     expect(
       mapJournalEntry(entry('tool_use', { actor: 'manager:m1', tool: 'Bash', input: {} })),
     ).toEqual({ links: [], workers: [] });
@@ -206,18 +208,18 @@ describe('createTopologyActivityTracker', () => {
   it('作業者は managerId × agentType で束ね、lastTool は新しい側の道具', () => {
     const tracker = createTopologyActivityTracker();
     tracker.record(entry('tool_use', { actor: 'manager:m1', tool: 'Agent', input: {} }));
-    expect(tracker.workersOf('m1')).toEqual([{ managerId: 'm1', agentType: 'worker' }]);
+    expect(tracker.workersOf('m1')).toEqual([{ managerId: 'm1', agentType: 'general-purpose' }]);
     tracker.record(
-      entry('tool_use', { actor: 'worker:m1:worker', tool: 'Read', input: {}, at: T1 }),
+      entry('tool_use', { actor: 'worker:m1:general-purpose', tool: 'Read', input: {}, at: T1 }),
     );
     tracker.record(
-      entry('tool_use', { actor: 'worker:m1:worker', tool: 'Edit', input: {}, at: T2 }),
+      entry('tool_use', { actor: 'worker:m1:general-purpose', tool: 'Edit', input: {}, at: T2 }),
     );
     tracker.record(
-      entry('tool_use', { actor: 'worker:m1:worker', tool: 'Grep', input: {}, at: T1 }),
+      entry('tool_use', { actor: 'worker:m1:general-purpose', tool: 'Grep', input: {}, at: T1 }),
     );
     expect(tracker.workersOf('m1')).toEqual([
-      { managerId: 'm1', agentType: 'worker', lastTool: 'Edit', lastToolAt: T2 },
+      { managerId: 'm1', agentType: 'general-purpose', lastTool: 'Edit', lastToolAt: T2 },
     ]);
     expect(tracker.workersOf('m2')).toEqual([]);
   });

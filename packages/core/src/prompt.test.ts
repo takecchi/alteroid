@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { describeDenialStreakForManager } from './classifier-denial-streak.js';
 import { renderMemoryDocuments } from './memory.js';
+import * as promptModule from './prompt.js';
 import {
   buildCloneSystemPrompt,
   buildDailyReportPrompt,
@@ -9,63 +10,64 @@ import {
   buildManagerSystemPrompt,
   buildSelfInitiativePrompt,
   buildTimerPrompt,
-  buildWorkerPrompt,
   PROMPT_CHARACTER_BUDGET,
 } from './prompt.js';
 import { READING, readingRef, SELF_INITIATIVE_INSTRUCTIONS } from './turn-readings.js';
 import { matchesManagerScratchDirName } from './unpushed-work.js';
 
-describe('マネージャーのシステムプロンプト — 委譲の指針', () => {
-  const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test', workerName: 'worker' });
-
-  it('「原則として作業者へ委ねる」を方針として書いている（許可の文体で終わらせない）', () => {
-    expect(prompt).toContain('原則として作業者へ出す');
+// 元の名前は「マネージャーのシステムプロンプト — 委譲の指針」。かつては「# 作業者」の節が「重い実作業は原則として作業者へ出す」「作業者が1体も立たないのは正しい動作」
+// 「画面操作・撮影・PR の確かめ方の通しは作業者へ」などを書き、各 it がその文言を縛っていた。
+// 反転（2026-12-24）: マネージャーを人間が使う Claude Code に寄せる決定で、サブエージェントへ出すかは alteroid から促さず、マネージャーが自分で決める。
+// 保証していること: append に「作業者へ出せ／任せろ」の類の文も、alteroid 独自の作業者の名前の差し込みも無い（語の検査）。識別子の差し込みは残る。
+describe('マネージャーのシステムプロンプト — 委譲を促さない', () => {
+  const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test' });
+  // peer・managerTools・歯の節を全部足した最大の形でも同じことを言う
+  const maximal = buildManagerSystemPrompt({
+    managerId: 'mgr-test',
+    peer: { models: ['gpt-5.5'] },
+    managerTools: true,
+    reportAttach: true,
+    bashGuards: { shape: true, wait: true, env: true },
   });
 
-  it('能力の制限として書いていない — 自分でやってよいことが本文にある', () => {
-    expect(prompt).toContain('能力の制限ではない');
-    expect(prompt).toContain('自分で実装できる');
-  });
-
-  it('「全部を下へ投げろ」になっていない — 作業者が立たないのも正しい動作だと書いてある', () => {
-    expect(prompt).toContain('全部を下へ投げることも求めていない');
-    expect(prompt).toContain('1体も立たないのは正しい動作');
-  });
-
-  it('品質の判定が仕事の中身であるものは自分で持つ — 線を「重さ」だけで引いていない', () => {
-    expect(prompt).toContain('出力の良し悪しをあなたが後から安く確かめられる仕事');
-    expect(prompt).toContain('判定と仕上げはあなたが持つ');
-    expect(prompt).not.toContain('成果は変わらない');
-  });
-
-  it('画面操作・撮影・PR の確かめ方の通しを、手順の決まった検証の目安として作業者へ寄せる（命令の文体にしない）', () => {
-    const line = prompt.split('\n').find((l) => l.startsWith('- 目安:'));
-    expect(line).toBeDefined();
-    for (const example of [
-      '画面を何度も操作して確かめる',
-      '撮影する',
-      'PR 本文の確かめ方を手順どおりに通す',
-    ]) {
-      expect(line).toContain(example);
+  it('「# 作業者」の節が無い', () => {
+    for (const text of [prompt, maximal]) {
+      expect(text).not.toContain('# 作業者');
+      expect(text).not.toContain('サブエージェントを使える');
     }
-    expect(line).toContain('手順の決まった検証');
-    expect(line).toContain('結果の判定を持つ');
-    expect(line).not.toMatch(/\*\*|すること|しなければ/);
   });
 
-  it('作業者の名前と このセッションの識別子 が差し込まれる', () => {
-    const other = buildManagerSystemPrompt({ managerId: 'mgr-abc', workerName: 'w2' });
+  it('作業者へ委ねる・出す・任せる、自分で実装するな、の類の文が無い', () => {
+    for (const text of [prompt, maximal]) {
+      for (const phrase of [
+        '作業者へ出す',
+        '作業者へ委ね',
+        '作業者に任せ',
+        '作業者へ寄せ',
+        '下へ投げ',
+        '原則として作業者',
+        '作業者が1体も立たない',
+        '実作業は',
+        '自分で実装する',
+        'サブエージェントへ出',
+        'サブエージェントに任せ',
+      ]) {
+        expect(text).not.toContain(phrase);
+      }
+    }
+  });
+
+  it('alteroid 独自の作業者の名前（`worker` サブエージェント）を差し込まない', () => {
+    for (const text of [prompt, maximal]) {
+      expect(text).not.toContain('`worker` サブエージェント');
+      expect(text).not.toContain('worker サブエージェント');
+    }
+  });
+
+  it('このセッションの識別子が差し込まれる', () => {
+    const other = buildManagerSystemPrompt({ managerId: 'mgr-abc' });
     expect(other).toContain('mgr-abc');
-    expect(other).toContain('`w2` サブエージェント');
     expect(other).not.toContain('mgr-test');
-    expect(other).not.toContain('`worker` サブエージェント');
-  });
-
-  it('委譲の対象を実装だけに狭めていない（AGENTS.md 地雷8）', () => {
-    for (const kind of ['調査', 'レビュー']) {
-      expect(prompt).toContain(kind);
-    }
-    expect(prompt).toContain('実装に限らず');
   });
 
   it('ユーザーを人間と同じ相手として扱わせる — 相手がクローンだとは明かさない', () => {
@@ -76,10 +78,9 @@ describe('マネージャーのシステムプロンプト — 委譲の指針',
 
   it('どの組み合わせの節を足しても「クローン」という語がマネージャーに届かない', () => {
     const variants = [
-      buildManagerSystemPrompt({ managerId: 'mgr-test', workerName: 'worker' }),
+      buildManagerSystemPrompt({ managerId: 'mgr-test' }),
       buildManagerSystemPrompt({
         managerId: 'mgr-test',
-        workerName: 'worker',
         peer: { models: ['gpt-5.5'] },
         managerTools: true,
         reportAttach: true,
@@ -198,11 +199,12 @@ describe('人間に直された判断を基準として記憶へ移す（#5125 c
 });
 
 describe('分類器に止められた後の巻き添え — 読むだけは道具へ（#5138）', () => {
-  const manager = buildManagerSystemPrompt({ managerId: 'mgr-test', workerName: 'worker' });
-  const worker = buildWorkerPrompt();
+  // 経緯: 担当（マネージャー）と作業者（`buildWorkerPrompt`）の両方を `[manager, worker]` で検査していた。
+  // 作業者のプロンプトは alteroid が持たなくなった（標準のサブエージェント。2026-12-24）ので、担当だけを検査する。担当への保証は変えていない
+  const manager = buildManagerSystemPrompt({ managerId: 'mgr-test' });
 
-  it('⭐ 担当と作業者の両方に、読むだけの照会は Read・Grep・Glob で行うよう書いてある', () => {
-    for (const prompt of [manager, worker]) {
+  it('⭐ 担当に、読むだけの照会は Read・Grep・Glob で行うよう書いてある', () => {
+    for (const prompt of [manager]) {
       expect(prompt).toContain(
         'ファイルの中身を読む・語を探す・ファイルを探すのは、Bash ではなく `Read`・`Grep`・`Glob` の道具を使うこと。',
       );
@@ -210,7 +212,7 @@ describe('分類器に止められた後の巻き添え — 読むだけは道�
   });
 
   it('形の歯を開けていない器では、Bash の書き方（包まない等）を載せない（運用スタイルを要件にしない）', () => {
-    for (const prompt of [manager, worker]) {
+    for (const prompt of [manager]) {
       expect(prompt).not.toContain('包まない');
       expect(prompt).not.toContain('`bash -c "…"`');
     }
@@ -222,17 +224,13 @@ describe('分類器に止められた後の巻き添え — 読むだけは道�
     expect(manager.indexOf(line)).toBeLessThan(
       manager.indexOf('# auto mode の分類器に止められたとき'),
     );
-    const workerClassifier = worker.indexOf('**分類器は、この会話の文脈全体を見て判断する。**');
-    expect(workerClassifier).toBeGreaterThan(-1);
-    expect(worker.indexOf(line)).toBeGreaterThan(-1);
-    expect(worker.indexOf(line)).toBeLessThan(workerClassifier);
   });
 
   it('止められた操作は回り込まないことを、回り込みに数えるもの・数えないものの線とともに言っている', () => {
     // 経緯: もとは「言い換え・別の道具・別の手段で回り込まない」「道具へ寄せるのは巻き添えの照会の話であって、止められた操作の話ではない」を固定していた。
     // それだと止められたのが読みそのもののとき、道具へ移すのも回り込みに読め、作業者は Bash の言い換え（grep → git grep）へ流れた。
     // 2026-11-22 の運用の判断で、作業ツリーの読み・探しを道具へ移すのは回り込みに数えない線へ反転した。
-    for (const prompt of [manager, worker]) {
+    for (const prompt of [manager]) {
       expect(prompt).toContain('止められた操作を回り込んで通さないこと。');
       expect(prompt).toContain('止められた Bash の読みを別の Bash コマンドへ言い換えること');
       expect(prompt).toContain(
@@ -257,49 +255,42 @@ describe('分類器に止められた後の巻き添え — 読むだけは道�
   });
 });
 
-describe('作業者のシステムプロンプト', () => {
-  it('仕事の型を実装専用に狭めていない（AGENTS.md 地雷8）', () => {
-    const prompt = buildWorkerPrompt();
-    expect(prompt).toContain('実装に限らない');
-  });
-
-  it('握り潰さずに上へ返す経路があることを書いている', () => {
-    expect(buildWorkerPrompt()).toContain('握り潰さず');
+// 元の名前は「作業者のシステムプロンプト」（仕事の型を実装専用に狭めていない／握り潰さずに上へ返す経路を書いている、を `buildWorkerPrompt` の本文で縛っていた）。
+// 反転（2026-12-24）: 作業者は Claude Code 標準のサブエージェントで、alteroid は作業者のプロンプトを持たない。
+// 保証していること: 作業者のプロンプトを作る口が無い（標準の定義を alteroid の文で上書きしない）。仕事の型を狭める文を書く場所が無いので AGENTS.md 地雷8 は構造で守られる。
+describe('作業者のシステムプロンプトを alteroid は持たない', () => {
+  it('prompt モジュールに作業者のプロンプトを作る口が無い', () => {
+    expect(Object.keys(promptModule).filter((name) => /worker/i.test(name))).toEqual([]);
   });
 });
 
 describe('作業ツリーの指示文書への到達経路', () => {
   it('マネージャーに、作業ツリー直下の指示文書の所在を告げている', () => {
-    const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test', workerName: 'worker' });
+    const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test' });
     expect(prompt).toContain('AGENTS.md');
     expect(prompt).toContain('CLAUDE.md');
     expect(prompt).toContain('そのリポジトリの指示である');
   });
 
-  it('作業者にも同じことを告げている（こちらは他に到達経路が無い）', () => {
-    const prompt = buildWorkerPrompt();
-    expect(prompt).toContain('AGENTS.md');
-    expect(prompt).toContain('CLAUDE.md');
-    expect(prompt).toContain('そのリポジトリの指示である');
-  });
+  // 経緯: 「作業者にも同じことを告げている（他に到達経路が無い）」を縛っていた。標準のサブエージェントは Claude Code 自身が指示文書を載せるので、alteroid は告げない
 });
 
 describe('器が共有であることの告知', () => {
   it('マネージャーに、`cwd` が自分専用ではないという事実を告げている', () => {
-    const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test', workerName: 'worker' });
+    const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test' });
     expect(prompt).toContain('他のマネージャーと共有');
     expect(prompt).toContain('あなた専用のディレクトリではない');
   });
 
   it('事実の隣に「`cwd` そのものを作業ツリーにしない」という行動を書いている', () => {
     // 長い一文の丸ごと一致で見ない: 1文字直すだけで壊れ、Markdown の折り返しを跨ぐと当たらない。
-    const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test', workerName: 'worker' });
+    const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test' });
     expect(prompt).toContain('そのものを使わない');
     expect(prompt).toContain('自分専用のディレクトリ');
   });
 
   it('`cwd` の下へ作ると入れ子になることと、落ちるのが相手側であることを告げている', () => {
-    const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test', workerName: 'worker' });
+    const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test' });
     expect(prompt).toContain('入れ子');
     expect(prompt).toContain('あなたの側は最後まで緑');
   });
@@ -312,7 +303,7 @@ describe('器が共有であることの告知', () => {
   }
 
   it('置き場所を `/tmp/mgr-<自分の委譲 id の先頭8桁>` と名指しし、複数なら `-<何か>` を付けると書いている（#1266）', () => {
-    const prompt = buildManagerSystemPrompt({ managerId: REAL_ID, workerName: 'worker' });
+    const prompt = buildManagerSystemPrompt({ managerId: REAL_ID });
     expect(prompt).toContain('/tmp/mgr-7305184d');
     expect(prompt).toContain('/tmp/mgr-7305184d-<何か>');
     expect(prompt).toContain('デーモンが成果を探せる');
@@ -321,7 +312,7 @@ describe('器が共有であることの告知', () => {
   });
 
   it('⭐ プロンプトが例として書く置き場所は、未 push 観測の探索の規則に実際に当たる（#1266）', () => {
-    const prompt = buildManagerSystemPrompt({ managerId: REAL_ID, workerName: 'worker' });
+    const prompt = buildManagerSystemPrompt({ managerId: REAL_ID });
     const names = scratchNamesIn(prompt);
     // 空振りで緑にならないよう、素の名前・`-<何か>` 付き・例の3つ以上を要求する。
     expect(names.length).toBeGreaterThanOrEqual(3);
@@ -332,20 +323,20 @@ describe('器が共有であることの告知', () => {
 
   it('陰性対照: 実際に使われていた `/tmp/b-96878531-1834` の形や、別の委譲の名前は規則に当たらない', () => {
     expect(matchesManagerScratchDirName('b-96878531-1834', REAL_ID)).toBe(false);
-    const prompt = buildManagerSystemPrompt({ managerId: REAL_ID, workerName: 'worker' });
+    const prompt = buildManagerSystemPrompt({ managerId: REAL_ID });
     for (const name of scratchNamesIn(prompt)) {
       expect(matchesManagerScratchDirName(name, 'mgr-1cbff9a2-0000')).toBe(false);
     }
   });
 
   it('置き場所の指図は `/tmp/mgr-<id の先頭>` の1つだけで、他の具体のパスは書かない', () => {
-    const prompt = buildManagerSystemPrompt({ managerId: REAL_ID, workerName: 'worker' });
+    const prompt = buildManagerSystemPrompt({ managerId: REAL_ID });
     expect(prompt).not.toContain('/workspace');
   });
 
   it('具体のパスが、置き場所の1つを除いて現れない（`/tmp` 以外の根も含めて）', () => {
     // 列挙した接頭辞しか拾えない。列挙外（別の根・相対パス・`~` 展開）は通る。
-    const prompt = buildManagerSystemPrompt({ managerId: REAL_ID, workerName: 'worker' });
+    const prompt = buildManagerSystemPrompt({ managerId: REAL_ID });
     const withoutScratch = prompt.replaceAll(/\/tmp\/mgr-[0-9a-f]{8}(?:-[^\s`)]*)?/g, '');
     const paths =
       withoutScratch.match(/\/(?:tmp|workspace|home|root|var|usr|opt|mnt|srv|Users|data)\b/g) ?? [];
@@ -355,33 +346,27 @@ describe('器が共有であることの告知', () => {
 
 describe('バックグラウンドの完了を待つときの事実の告知（#357）', () => {
   it('マネージャーに、層が2つ在ることと、追えない側は前景で見ることを告げている', () => {
-    const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test', workerName: 'worker' });
+    const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test' });
     expect(prompt).toContain('層が2つ在り');
     expect(prompt).toContain('器が追っている処理の完了は、通知として届く');
     expect(prompt).toContain('器が追えない形へ逃した処理は、通知の対象ではない');
     expect(prompt).toContain('成果物が在るかを見て回る');
   });
 
-  it('作業者にも、層が2つ在ることを告げている', () => {
-    const prompt = buildWorkerPrompt();
-    expect(prompt).toContain('層が2つ在る');
-    expect(prompt).toContain('通知として届く');
-    expect(prompt).toContain('通知の対象ではない');
-  });
+  // 経緯: この節の「作業者にも同じことを告げている」系の歯は、`buildWorkerPrompt` の本文を縛っていた。
+  // 作業者のプロンプトは alteroid が持たなくなった（標準のサブエージェント。2026-12-24）ので、担当だけを検査する。担当への保証は変えていない。
 
   it('「通知は無い」という層を畳んだ全否定へ戻っていない', () => {
-    const manager = buildManagerSystemPrompt({ managerId: 'mgr-test', workerName: 'worker' });
-    const worker = buildWorkerPrompt();
-    for (const prompt of [manager, worker]) {
+    const manager = buildManagerSystemPrompt({ managerId: 'mgr-test' });
+    for (const prompt of [manager]) {
       expect(prompt).not.toContain('完了を知らせる通知は、この実行環境には無い');
       expect(prompt).not.toContain('完了を知らせる通知は無い');
     }
   });
 
   it('通知が来ないことを環境の性質として読ませない（追える形で起こしたかを先に見させる）', () => {
-    const manager = buildManagerSystemPrompt({ managerId: 'mgr-test', workerName: 'worker' });
-    const worker = buildWorkerPrompt();
-    for (const prompt of [manager, worker]) {
+    const manager = buildManagerSystemPrompt({ managerId: 'mgr-test' });
+    for (const prompt of [manager]) {
       expect(prompt).toContain('追える形で起こしたか');
     }
   });
@@ -390,43 +375,25 @@ describe('バックグラウンドの完了を待つときの事実の告知（#
     // 経緯: もとは作業者にも同じ許可と抜け道を求めていた。作業者がターンを閉じると最終の報告になるので
     // 許可そのものが作業者には当てはまらず、`SubagentStop` の起こし直し（`subagent_stall` の `woken`）を招いていた。
     // 作業者の側は下の歯で「許可を持たない・閉じると報告になる」へ反転した。
-    const manager = buildManagerSystemPrompt({ managerId: 'mgr-test', workerName: 'worker' });
+    const manager = buildManagerSystemPrompt({ managerId: 'mgr-test' });
     expect(manager).toContain('何の完了を待っているか');
     expect(manager).toContain('抜ける条件に入れ');
   });
 
-  it('作業者には「閉じてよい」の許可を渡さず、閉じると最終の報告になることと、前景で待ってから閉じることを告げている', () => {
-    const worker = buildWorkerPrompt();
-    expect(worker).not.toContain('ターンを閉じてよい');
-    expect(worker).toContain('ターンを閉じるとそれが最終の報告になる');
-    expect(worker).toContain('前景で完了を待ってから閉じる');
-  });
-
   it('マネージャーに、通知が実処理の完了と一致しないことがあるという事実を告げている', () => {
-    const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test', workerName: 'worker' });
-    expect(prompt).toContain('実処理の完了と一致しないことがある');
-  });
-
-  it('作業者にも同じ事実を告げている', () => {
-    const prompt = buildWorkerPrompt();
+    const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test' });
     expect(prompt).toContain('実処理の完了と一致しないことがある');
   });
 
   it('マネージャーに、プロセス一覧の0本が「まだ見えていない」ことがあるという事実を告げている', () => {
-    const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test', workerName: 'worker' });
+    const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test' });
     expect(prompt).toContain('まだ見えていない');
     expect(prompt).toContain('同じ場所で2本走る');
   });
 
-  it('作業者にも同じ事実を告げている', () => {
-    const prompt = buildWorkerPrompt();
-    expect(prompt).toContain('まだ見えていない');
-  });
-
   it('検証コマンドの具体の書式を書いていない（運用スタイルにしない）', () => {
-    const manager = buildManagerSystemPrompt({ managerId: 'mgr-test', workerName: 'worker' });
-    const worker = buildWorkerPrompt();
-    for (const prompt of [manager, worker]) {
+    const manager = buildManagerSystemPrompt({ managerId: 'mgr-test' });
+    for (const prompt of [manager]) {
       expect(prompt).not.toContain('grep');
       expect(prompt).not.toContain('timeout');
       expect(prompt).not.toContain('run.log');
@@ -434,29 +401,23 @@ describe('バックグラウンドの完了を待つときの事実の告知（#
   });
 
   it('通知が前後する原因の機構を断定していない（#357 コメント2の留保どおり）', () => {
-    const manager = buildManagerSystemPrompt({ managerId: 'mgr-test', workerName: 'worker' });
-    const worker = buildWorkerPrompt();
-    for (const prompt of [manager, worker]) {
+    const manager = buildManagerSystemPrompt({ managerId: 'mgr-test' });
+    for (const prompt of [manager]) {
       expect(prompt).not.toContain('二重');
     }
   });
 
   it('`Monitor` という道具名を名指しで禁じていない（repo からは挙動を確かめられない道具）', () => {
-    const manager = buildManagerSystemPrompt({ managerId: 'mgr-test', workerName: 'worker' });
-    const worker = buildWorkerPrompt();
+    const manager = buildManagerSystemPrompt({ managerId: 'mgr-test' });
     expect(manager).not.toContain('Monitor');
-    expect(worker).not.toContain('Monitor');
   });
 
   it('回数を書いていない（固定した数は固定した瞬間から腐るため）', () => {
-    const manager = buildManagerSystemPrompt({ managerId: 'mgr-test', workerName: 'worker' });
+    const manager = buildManagerSystemPrompt({ managerId: 'mgr-test' });
     // 見出しが消えると slice(-1) が末尾1文字になり、下の not.toMatch は空振りする。
     expect(manager).toContain('# バックグラウンドの完了を待つとき');
     const addedSection = manager.slice(manager.indexOf('# バックグラウンドの完了を待つとき'));
     expect(addedSection).not.toMatch(/\d+\s*(回|体)/);
-
-    const worker = buildWorkerPrompt();
-    expect(worker).not.toMatch(/\d+\s*(回|体)/);
   });
 });
 
@@ -708,7 +669,7 @@ describe('buildDistillPrompt — 定期の棚卸しと、引き直した2つの�
 
 describe('auto-memory についての事実の告知（#1189）', () => {
   it('マネージャーに、既定で閉じていることと、開いても届かないことを告げている', () => {
-    const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test', workerName: 'worker' });
+    const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test' });
     expect(prompt).toContain('auto-memory');
     expect(prompt).toContain('既定で閉じてある');
     // マネージャーには相手を「クローン」と呼ばない（P1 / #5469）。作業者の文言は下のとおり据え置き
@@ -717,18 +678,12 @@ describe('auto-memory についての事実の告知（#1189）', () => {
     );
   });
 
-  it('作業者にも同じ事実を告げている', () => {
-    const prompt = buildWorkerPrompt();
-    expect(prompt).toContain('auto-memory');
-    expect(prompt).toContain('既定で閉じてある');
-    expect(prompt).toContain(
-      'ここで書いた記憶はクローンにも次の器にも届かない。学びは報告に書くこと。',
-    );
-  });
+  // 経緯: 「作業者にも同じ事実を告げている」を `buildWorkerPrompt` の本文で縛っていた。作業者のプロンプトは alteroid が持たなくなった（2026-12-24）。
+  // auto-memory は #1237 で閉じた設定（settings.autoMemoryEnabled）自体が子の CLI 全体に掛かるので、事実の告知が無くても閉じていること自体は変わらない
 });
 
 describe('peer（Codex）に頼めることの案内（#4125）', () => {
-  const base = { managerId: 'mgr-test', workerName: 'worker' };
+  const base = { managerId: 'mgr-test' };
 
   it('peer を出さないセッションのプロンプトは1文字も変わらない', () => {
     const plain = buildManagerSystemPrompt(base);
@@ -761,9 +716,8 @@ describe('peer（Codex）に頼めることの案内（#4125）', () => {
   });
 
   it('禁止・叱責の文体になっていない（読む側は次の担当であって、悪いことをした人ではない）', () => {
-    const manager = buildManagerSystemPrompt({ managerId: 'mgr-test', workerName: 'worker' });
-    const worker = buildWorkerPrompt();
-    for (const prompt of [manager, worker]) {
+    const manager = buildManagerSystemPrompt({ managerId: 'mgr-test' });
+    for (const prompt of [manager]) {
       // 目印が消えると slice(-1) が末尾1文字になり、下の not.toContain は空振りする。
       expect(prompt).toContain('auto-memory');
       const section = prompt.slice(prompt.indexOf('auto-memory'));
@@ -774,39 +728,28 @@ describe('peer（Codex）に頼めることの案内（#4125）', () => {
   });
 });
 
-describe('読み込みの節約の規則（#5323）— マネージャーと作業者の層だけ', () => {
-  const manager = buildManagerSystemPrompt({ managerId: 'mgr-test', workerName: 'worker' });
-  const worker = buildWorkerPrompt();
+// 経緯: 「マネージャーと作業者の層だけ」だった。作業者のプロンプトは alteroid が持たなくなった（2026-12-24）ので、
+// 作業者の報告の形（`buildWorkerPrompt` の本文）・作業者の Bash の絞り・マネージャーが知る「作業者の報告の形」の歯は外した。マネージャーとクローンへの保証は変えていない
+describe('読み込みの節約の規則（#5323）— マネージャーの層だけ', () => {
+  const manager = buildManagerSystemPrompt({ managerId: 'mgr-test' });
   const clone = buildCloneSystemPrompt({ memory: renderMemoryDocuments([]) });
 
-  it('作業者: 報告は結論先頭・長い根拠はファイル・在りかを書く・3,000 字', () => {
-    expect(worker).toContain('結論・PR 番号・SHA・残りを先に書く');
-    expect(worker).toContain('/tmp/mgr-<識別子>/');
-    expect(worker).toContain('3,000 字');
-    expect(worker).toContain('ファイルの在りかは報告に必ず書く');
+  it('作業者の報告の形を append で縛らない（標準のサブエージェントの定義を alteroid の文で上書きしない）', () => {
+    expect(manager).not.toContain('作業者の最終の報告は');
   });
 
-  it('マネージャー: 作業者の報告の形を知っている', () => {
-    expect(manager).toContain('作業者の最終の報告は、結論・PR 番号・SHA・残りを先に');
-  });
-
-  it('AGENTS.md と CLAUDE.md が同一なら片方だけ読む（両層）', () => {
-    for (const prompt of [manager, worker]) {
+  it('AGENTS.md と CLAUDE.md が同一なら片方だけ読む', () => {
+    for (const prompt of [manager]) {
       expect(prompt).toContain('同一内容');
       expect(prompt).toContain('片方だけ読む');
     }
   });
 
-  it('Output too large の退避ファイルは全文を読み戻さない（両層）', () => {
-    for (const prompt of [manager, worker]) {
+  it('Output too large の退避ファイルは全文を読み戻さない', () => {
+    for (const prompt of [manager]) {
       expect(prompt).toContain('Output too large');
       expect(prompt).toContain('全文を Read で読み戻さず');
     }
-  });
-
-  it('作業者の Bash は出力を絞る', () => {
-    expect(worker).toContain('--reporter=dot');
-    expect(worker).toContain('git diff --stat');
   });
 
   it('クローンのプロンプトには入っていない', () => {

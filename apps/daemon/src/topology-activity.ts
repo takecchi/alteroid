@@ -2,7 +2,7 @@ import {
   parsePeerActor,
   PEER_MCP_SERVER_NAME,
   qualifiedToolName,
-  WORKER_AGENT_NAME,
+  DEFAULT_SUBAGENT_TYPE,
   type JournalEntry,
   type WorkerToolEvent,
 } from '@alteroid/core';
@@ -165,7 +165,7 @@ function peerModelOf(input: unknown): string | undefined {
 }
 
 function dispatchedAgentType(input: unknown): string {
-  return stringField(input, 'subagent_type') ?? WORKER_AGENT_NAME;
+  return stringField(input, 'subagent_type') ?? DEFAULT_SUBAGENT_TYPE;
 }
 
 // 上限を超えた分だけ、`stampOf` の小さい（古い）ものから消す

@@ -762,6 +762,8 @@ const managerDenialSchema = z.object({
 // 指定（設定・runner の環境変数・委譲ごとの指定）と SDK が報告した実際の id、食い違い。作業者の実際の id は取れない（`reportedNote` に理由）
 const layerModelStatusSchema = z.object({
   requested: z.string().optional(),
+  // 作業者の層だけ。人間がどこにも置いていない（マネージャーのモデルを継ぐ）。`requested` が無いのは名乗りを受けていないからではない
+  inheritsManager: z.literal(true).optional(),
   origin: z.enum(['setting', 'runner', 'delegation']),
   reported: z.string().optional(),
   reportedNote: z.string().optional(),
@@ -1607,6 +1609,8 @@ const modelSettingEnvDefaultSchema = z.object({
     .array(z.object({ runnerId: z.string(), label: z.string(), model: z.string() }))
     .optional(),
   note: z.string().optional(),
+  // worker 層だけ。どの runner も作業者のモデルを名乗らない（＝人間がどこにも置いていない。マネージャーのモデルを継ぐ）
+  inheritsManager: z.literal(true).optional(),
 });
 
 // いま新しく起こしたら何で起きるか（効き始めは `appliesFrom`）。clone は設定 > 環境変数 > 組み込み。manager / worker は設定が無ければ runner の環境変数（値はデーモンに無い）なので `model` は省き、`note` に書く

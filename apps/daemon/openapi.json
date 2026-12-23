@@ -6416,6 +6416,10 @@
                                   "requested": {
                                     "type": "string"
                                   },
+                                  "inheritsManager": {
+                                    "type": "boolean",
+                                    "const": true
+                                  },
                                   "origin": {
                                     "type": "string",
                                     "enum": ["setting", "runner", "delegation"]
@@ -6438,6 +6442,10 @@
                                 "properties": {
                                   "requested": {
                                     "type": "string"
+                                  },
+                                  "inheritsManager": {
+                                    "type": "boolean",
+                                    "const": true
                                   },
                                   "origin": {
                                     "type": "string",
@@ -6889,6 +6897,10 @@
                                   "requested": {
                                     "type": "string"
                                   },
+                                  "inheritsManager": {
+                                    "type": "boolean",
+                                    "const": true
+                                  },
                                   "origin": {
                                     "type": "string",
                                     "enum": ["setting", "runner", "delegation"]
@@ -6911,6 +6923,10 @@
                                 "properties": {
                                   "requested": {
                                     "type": "string"
+                                  },
+                                  "inheritsManager": {
+                                    "type": "boolean",
+                                    "const": true
                                   },
                                   "origin": {
                                     "type": "string",
@@ -32125,6 +32141,10 @@
                                   "requested": {
                                     "type": "string"
                                   },
+                                  "inheritsManager": {
+                                    "type": "boolean",
+                                    "const": true
+                                  },
                                   "origin": {
                                     "type": "string",
                                     "enum": ["setting", "runner", "delegation"]
@@ -32147,6 +32167,10 @@
                                 "properties": {
                                   "requested": {
                                     "type": "string"
+                                  },
+                                  "inheritsManager": {
+                                    "type": "boolean",
+                                    "const": true
                                   },
                                   "origin": {
                                     "type": "string",
@@ -33257,6 +33281,10 @@
                                 "requested": {
                                   "type": "string"
                                 },
+                                "inheritsManager": {
+                                  "type": "boolean",
+                                  "const": true
+                                },
                                 "origin": {
                                   "type": "string",
                                   "enum": ["setting", "runner", "delegation"]
@@ -33279,6 +33307,10 @@
                               "properties": {
                                 "requested": {
                                   "type": "string"
+                                },
+                                "inheritsManager": {
+                                  "type": "boolean",
+                                  "const": true
                                 },
                                 "origin": {
                                   "type": "string",
@@ -39108,6 +39140,10 @@
                               },
                               "note": {
                                 "type": "string"
+                              },
+                              "inheritsManager": {
+                                "type": "boolean",
+                                "const": true
                               }
                             },
                             "required": ["envKey"],
@@ -39476,6 +39512,10 @@
                               },
                               "note": {
                                 "type": "string"
+                              },
+                              "inheritsManager": {
+                                "type": "boolean",
+                                "const": true
                               }
                             },
                             "required": ["envKey"],
@@ -39849,6 +39889,10 @@
                               },
                               "note": {
                                 "type": "string"
+                              },
+                              "inheritsManager": {
+                                "type": "boolean",
+                                "const": true
                               }
                             },
                             "required": ["envKey"],

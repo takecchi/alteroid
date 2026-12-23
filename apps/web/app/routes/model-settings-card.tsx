@@ -363,7 +363,10 @@ function LayerRow({
         </p>
       ) : setting === null || setting === undefined ? (
         <p className="mt-1 font-mono text-xs break-all">
-          未設定 — 環境変数の既定 {layer.envDefault.model ?? '（取れない）'}
+          未設定 —{' '}
+          {layer.envDefault.model === undefined && layer.envDefault.inheritsManager === true
+            ? '指定なし（マネージャーのモデルを継ぐ）'
+            : `環境変数の既定 ${layer.envDefault.model ?? '（取れない）'}`}
         </p>
       ) : (
         <div className="mt-1">

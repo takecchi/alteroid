@@ -4,7 +4,6 @@ import { join } from 'node:path';
 
 import type {
   query as sdkQuery,
-  AgentDefinition,
   CanUseTool,
   HookCallbackMatcher,
   Options,
@@ -22,8 +21,6 @@ import { clearRecentTracesForTesting, recentDroppedTraces } from './dropped-reco
 import { gitChildEnv } from './git-child-env.test-support.js';
 import {
   MANAGER_MODEL,
-  WORKER_AGENT_NAME,
-  WORKER_MODEL,
   WITHHELD_ENV_KEYS,
   createManagerPool,
   guardArchiveRemoval,
@@ -31,6 +28,7 @@ import {
   type ManagerPool,
   type RunnerFleetOverview,
 } from './manager.js';
+import { WORKER_MODEL_UNSET_LABEL } from './model-status-format.js';
 import { fakeRunnerClient, FakeRunnerClientBase } from './runner-client.test-support.js';
 import {
   MANAGER_MODEL_ENV_KEY,
@@ -319,21 +317,19 @@ describe('マネージャー', () => {
     expect(options.model).toBe(MANAGER_MODEL);
     expect(MANAGER_MODEL).toBe('opus');
 
-    const worker = (options.agents ?? {})[WORKER_AGENT_NAME] as AgentDefinition;
-    expect(worker.model).toBe(WORKER_MODEL);
-    expect(WORKER_MODEL).toBe('sonnet');
+    // 反転（2026-12-24）: かつては agents[worker].model === 'sonnet' で作業者の帯を固定していた。
+    // 作業者は標準のサブエージェント（定義を渡さない）で、帯の対応は「マネージャー = 既定 Opus・作業者 = 指定なし（マネージャーを継ぐ）」
+    expect(Object.hasOwn(options, 'agents')).toBe(false);
+    expect(Object.hasOwn(options.env ?? {}, 'CLAUDE_CODE_SUBAGENT_MODEL')).toBe(false);
 
     expect(options.tools).toBeUndefined();
     // かつては `toBeUndefined()`。同梱の CLI は preset のままだと Grep / Glob を外すので、名指しして戻す。
     // 絞る欄（`tools` / `disallowedTools`）は今も空で、足したのは道具を戻す名指しだけ（`real-cli-search-tools.test.ts`）
     expect(options.allowedTools).toEqual(SEARCH_TOOLS_OPT_IN);
     expect(options.disallowedTools).toBeUndefined();
-    expect(worker.tools).toBeUndefined();
-    expect(worker.disallowedTools).toBeUndefined();
 
     expect(options.maxTurns).toBeUndefined();
     expect(options.maxBudgetUsd).toBeUndefined();
-    expect(worker.maxTurns).toBeUndefined();
 
     expect(options.permissionMode).toBe('auto');
     expect(typeof options.canUseTool).toBe('function');
@@ -350,8 +346,9 @@ describe('マネージャー', () => {
     for (const env of [{}, { [MANAGER_MODEL_ENV_KEY]: '' }, { [MANAGER_MODEL_ENV_KEY]: '   ' }]) {
       expect(resolveManagerModel(env)).toBe(MANAGER_MODEL);
     }
+    // 反転（2026-12-24）: 作業者の層に既定の帯は無い。置かれていなければ「指定なし」（undefined。0 や偽の値を作らない）
     for (const env of [{}, { [WORKER_MODEL_ENV_KEY]: '' }, { [WORKER_MODEL_ENV_KEY]: '   ' }]) {
-      expect(resolveWorkerModel(env)).toBe(WORKER_MODEL);
+      expect(resolveWorkerModel(env)).toBeUndefined();
     }
 
     // 空文字は既定へ落とす: compose の `${VAR:-}` で未設定の変数が空文字として届き、
@@ -379,11 +376,11 @@ describe('マネージャー', () => {
       }),
     ).toEqual([
       { key: MANAGER_MODEL_ENV_KEY, value: 'fable', fallback: MANAGER_MODEL },
-      { key: WORKER_MODEL_ENV_KEY, value: 'haiku', fallback: WORKER_MODEL },
+      { key: WORKER_MODEL_ENV_KEY, value: 'haiku', fallback: WORKER_MODEL_UNSET_LABEL },
     ]);
   });
 
-  it('差し替えた帯が、実際に SDK へ渡るマネージャーと作業者の両方に効く', async () => {
+  it('差し替えた帯が、実際に SDK へ渡るマネージャーに効き、作業者は CLAUDE_CODE_SUBAGENT_MODEL で効く', async () => {
     const s = setup({
       PATH: '/usr/bin',
       [MANAGER_MODEL_ENV_KEY]: 'fable',
@@ -394,23 +391,23 @@ describe('マネージャー', () => {
     const { options } = s.sessions[0] as FakeSession;
     expect(options.model).toBe('fable');
 
-    const worker = (options.agents ?? {})[WORKER_AGENT_NAME] as AgentDefinition;
-    expect(worker.model).toBe('haiku');
+    expect(options.env?.CLAUDE_CODE_SUBAGENT_MODEL).toBe('haiku');
+    expect(Object.hasOwn(options, 'agents')).toBe(false);
 
     await s.pool.stop();
   });
 
-  it('マネージャーだけ差し替えても、作業者は巻き添えで動かない', async () => {
-    // 作業者の `model` を省略しない: SDK の既定は親の継承で、マネージャーの差し替えが作業者まで動かすため。
+  // 元の名前は「マネージャーだけ差し替えても、作業者は巻き添えで動かない」（作業者を Sonnet に固定する根拠）。
+  // 反転（2026-12-24）: 作業者は標準のサブエージェントでマネージャーを継ぐ。worker 層を置かない限り何も固定しない（固定すると、Opus のマネージャーの下で実際に手を動かすモデルだけが下がる）
+  it('マネージャーだけ差し替えると、作業者の指定は置かれない（作業者はマネージャーを継ぐ）', async () => {
     const s = setup({ PATH: '/usr/bin', [MANAGER_MODEL_ENV_KEY]: 'fable' });
     await s.pool.start({ request: 'ログイン周りを直して' });
 
     const { options } = s.sessions[0] as FakeSession;
     expect(options.model).toBe('fable');
 
-    const worker = (options.agents ?? {})[WORKER_AGENT_NAME] as AgentDefinition;
-    expect(worker.model).toBe(WORKER_MODEL);
-    expect(worker.model).toBe('sonnet');
+    expect(Object.hasOwn(options, 'agents')).toBe(false);
+    expect(Object.hasOwn(options.env ?? {}, 'CLAUDE_CODE_SUBAGENT_MODEL')).toBe(false);
 
     await s.pool.stop();
   });
@@ -836,14 +833,17 @@ describe('マネージャー', () => {
     const session = s.sessions[0] as FakeSession;
 
     await session.usedTool('Edit');
-    await session.usedTool('Bash', { agent_id: 'agent-1', agent_type: WORKER_AGENT_NAME });
+    // 経緯: かつては alteroid 独自の `worker` の定義の agent_type で縛っていた。標準のサブエージェント（general-purpose・Explore）でも、名札は agent_type をそのまま運ぶ
+    await session.usedTool('Bash', { agent_id: 'agent-1', agent_type: 'general-purpose' });
+    await session.usedTool('Read', { agent_id: 'agent-2', agent_type: 'Explore' });
 
     const entries = (await s.stores.journal.list({ types: ['tool_use'] })) as {
       actor: string;
       tool: string;
     }[];
     expect(entries.map((entry) => [entry.actor, entry.tool])).toEqual([
-      [`worker:${managerId}:${WORKER_AGENT_NAME}`, 'Bash'],
+      [`worker:${managerId}:Explore`, 'Read'],
+      [`worker:${managerId}:general-purpose`, 'Bash'],
       [`manager:${managerId}`, 'Edit'],
     ]);
 

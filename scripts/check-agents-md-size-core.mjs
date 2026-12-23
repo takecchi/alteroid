@@ -140,6 +140,18 @@ export const BUDGET_HISTORY = [
       '余白はゼロのまま（上げ幅は超えた分だけ）。',
     ref: 'https://github.com/takecchi/alteroid/issues/7026',
   },
+  {
+    date: '2026-12-24',
+    bytes: 63980,
+    lines: 390,
+    why:
+      '#7031: 作業者を Claude Code 標準のサブエージェントにした（モデルは指定なし＝マネージャーを継ぐ）のに合わせ、' +
+      '「層」の表の作業者の行（「コストと文脈のために切り出した…（Sonnet）」→「マネージャーが呼んだ Claude Code 標準の' +
+      'サブエージェント…（モデルは指定なし＝マネージャーを継ぐ）」）と、「やってはいけない設計」の表の「安いモデルに寄せる」の行の' +
+      '作業者の帯（Sonnet → 指定なし）を書き換えた分（+14 B）。オーナーの指示（2026-12-24、クローン経由）。' +
+      '(a) 層の定義と既定の対応は毎回の判断に要る。書き換えた行の周りに消せる古い文言は無かった。余白はゼロのまま。',
+    ref: 'https://github.com/takecchi/alteroid/issues/7031',
+  },
 ];
 
 export const AGENTS_MD_MAX_BYTES = BUDGET_HISTORY[BUDGET_HISTORY.length - 1].bytes;

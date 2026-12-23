@@ -380,7 +380,7 @@ describe('初出の permission_denied の欄（live と result）', () => {
         ],
         [
           "tu-a2",
-          "worker:mgr-1:worker",
+          "worker:mgr-1:general-purpose",
         ],
         [
           "tu-a3",
