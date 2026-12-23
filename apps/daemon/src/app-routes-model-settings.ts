@@ -4,6 +4,7 @@ import {
   MODEL_SETTING_LAYERS,
   MODEL_SETTINGS_APPLIES_FROM,
   WORKER_MODEL_ENV_KEY,
+  WORKER_MODEL_UNSET_LABEL,
   builtinOnlyModelCandidates,
   decideCloneModel,
   isModelSettingLayer,
@@ -77,13 +78,20 @@ function envDefaultOf(
     };
   }
   const reported: { runnerId: string; label: string; model: string }[] = [];
+  let managerNamed = false;
   for (const entry of deps.runners?.entries() ?? []) {
     if (entry.runnerId === undefined) continue;
     const models = deps.clone.managers.runnerReportedModels(entry.runnerId);
+    if (models?.manager !== undefined) managerNamed = true;
     const model = layer === 'manager' ? models?.manager : models?.worker;
     if (model !== undefined) reported.push({ runnerId: entry.runnerId, label: entry.label, model });
   }
-  return reported.length === 0 ? { envKey, note: unreportedNote(layer) } : { envKey, reported };
+  if (reported.length > 0) return { envKey, reported };
+  // 作業者の層は既定を持たない: マネージャーを名乗る runner が作業者を名乗らないのは、人間がどこにも置いていないから（偽の値も 0 も作らない）
+  if (layer === 'worker' && managerNamed) {
+    return { envKey, note: WORKER_MODEL_UNSET_LABEL, inheritsManager: true };
+  }
+  return { envKey, note: unreportedNote(layer) };
 }
 
 function describeEnvDefault(envDefault: View['layers'][number]['envDefault']): string {
@@ -91,6 +99,7 @@ function describeEnvDefault(envDefault: View['layers'][number]['envDefault']): s
   if (envDefault.reported !== undefined) {
     return `環境変数の既定（${envDefault.reported.map((r) => `${r.label || r.runnerId}: ${r.model}`).join('、')}）`;
   }
+  if (envDefault.inheritsManager === true) return WORKER_MODEL_UNSET_LABEL;
   return '環境変数の既定（値は不明）';
 }
 
@@ -121,7 +130,9 @@ function effectiveOf(
     source: 'runner_env',
     note:
       read.state === 'ok'
-        ? `指定が無いので runner の環境変数 ${ENV_KEY_OF[layer]}（無ければ組み込みの既定）で起きる。値は runner が名乗ったもの（envDefault）`
+        ? layer === 'worker'
+          ? `指定が無いので runner の環境変数 ${ENV_KEY_OF[layer]} で起きる。それも無ければ ${WORKER_MODEL_UNSET_LABEL}（Claude Code 標準）。値は runner が名乗ったもの（envDefault）`
+          : `指定が無いので runner の環境変数 ${ENV_KEY_OF[layer]}（無ければ組み込みの既定）で起きる。値は runner が名乗ったもの（envDefault）`
         : `指定が読めない（${read.reason}）ので runner の環境変数で起こす`,
   };
 }

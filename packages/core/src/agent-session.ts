@@ -162,14 +162,16 @@ export interface AgentManagerSessionSpec {
   permissionMode: PermissionModeName;
   strictApprovals?: boolean;
   systemPromptAppend: string;
-  workerAgentName: string;
-  workerPrompt: string;
-  workerModel: string;
+  /**
+   * サブエージェント（作業者）の層に人間が置いたモデル。省けば何も渡さず、provider の標準（マネージャーのモデルを継ぐ）に任せる。
+   * 作業者の定義・プロンプトは持たない: 作業者は provider 標準のサブエージェントが生まれる物である。
+   */
+  workerModel?: string;
   cwd: string;
   env: NodeJS.ProcessEnv;
   managerAutoMemoryEnabled: boolean;
   /**
-   * 応答の言語（#4977）。省けば何も渡さない。段落は `systemPromptAppend` / `workerPrompt` に既に入っており、
+   * 応答の言語（#4977）。省けば何も渡さない。段落は `systemPromptAppend` に既に入っており、
    * これは provider 自身の言語の設定へ写すためだけに持つ（Claude は `Settings.language`。Codex は対応する口が無いので写さない）。
    */
   reportLanguage?: ReportLanguageMode;

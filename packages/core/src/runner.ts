@@ -147,6 +147,7 @@ import {
 } from './runner-mcp-config-sweep.js';
 import { mcpServerNames, mcpServersFingerprintOf, parseMcpServers } from './mcp-servers.js';
 import type { McpServers } from './mcp-servers.js';
+import { WORKER_MODEL_UNSET_LABEL } from './model-status-format.js';
 import { resolveModelTier } from './model-tier.js';
 import { placedEnvValue } from './placed-env.js';
 import type { AgentClonePlugin } from './agent-clone-session.js';
@@ -167,7 +168,6 @@ import { createRecentMap } from './recent.js';
 import { scanPeerWorkdir } from './peer-workdir-scan.js';
 import {
   buildManagerSystemPrompt,
-  buildWorkerPrompt,
   managerScratchDirOf,
   type BashGuardsInPrompt,
 } from './prompt.js';
@@ -336,7 +336,6 @@ import {
 import { StaleUntrackedNotices } from './runner-stale-untracked.js';
 import {
   ONE_SHOT_ALLOW_TTL_MS,
-  WORKER_AGENT_NAME,
   actorOf,
   brief,
   digestOf,
@@ -365,9 +364,6 @@ export { reportText };
 // 既定を動かさない: 変更には人間の承認が要るため（AGENTS.md 地雷5）
 export const MANAGER_MODEL = 'opus';
 
-// 省略しない: SDK の既定はマネージャーの継承になるため
-export const WORKER_MODEL = 'sonnet';
-
 export const MANAGER_MODEL_ENV_KEY = 'ALTEROID_MANAGER_MODEL';
 export const WORKER_MODEL_ENV_KEY = 'ALTEROID_WORKER_MODEL';
 
@@ -375,8 +371,13 @@ export function resolveManagerModel(env: NodeJS.ProcessEnv = process.env): strin
   return resolveModelTier(env, MANAGER_MODEL_ENV_KEY, MANAGER_MODEL);
 }
 
-export function resolveWorkerModel(env: NodeJS.ProcessEnv = process.env): string {
-  return resolveModelTier(env, WORKER_MODEL_ENV_KEY, WORKER_MODEL);
+/**
+ * 人間が worker 層を置いた値。置かれていなければ `undefined`（指定なし）。
+ * 組み込みの既定を持たない: 作業者を Sonnet などへ固定すると、マネージャーが Opus でも実際に手を動かすモデルだけが下がる（2026-12-24 のオーナーの決定）。
+ * 0 や偽の値を作らない: 「指定なし」と「Sonnet」は別の状態で、下流（表示・`CLAUDE_CODE_SUBAGENT_MODEL`）が見分けるため。
+ */
+export function resolveWorkerModel(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return placedEnvValue(env, WORKER_MODEL_ENV_KEY) ?? undefined;
 }
 
 // 既定と同じ値が置かれた場合も含める: 答えるのは差し替えの承認が置かれているかで、値の比較ではないため
@@ -386,7 +387,7 @@ export function placedManagerModels(
   return (
     [
       { key: MANAGER_MODEL_ENV_KEY, fallback: MANAGER_MODEL },
-      { key: WORKER_MODEL_ENV_KEY, fallback: WORKER_MODEL },
+      { key: WORKER_MODEL_ENV_KEY, fallback: WORKER_MODEL_UNSET_LABEL },
     ] as const
   ).flatMap(({ key, fallback }) => {
     const value = placedEnvValue(env, key);
@@ -395,7 +396,7 @@ export function placedManagerModels(
 }
 
 // 既存の `import { … } from './runner.js'`（試験・manager.ts・index.ts）を壊さない再 export。本体は runner-actor-keys.ts
-export { ONE_SHOT_ALLOW_TTL_MS, WORKER_AGENT_NAME, brief } from './runner-actor-keys.js';
+export { ONE_SHOT_ALLOW_TTL_MS, DEFAULT_SUBAGENT_TYPE, brief } from './runner-actor-keys.js';
 
 // 既存の `import { … } from './runner.js'`（試験・manager.ts）を壊さない再 export。本体は runner-decide-answer.ts
 export { decideAnswer, hasNegationMarker, inferDecision } from './runner-decide-answer.js';
@@ -3997,7 +3998,6 @@ class RunnerSession {
         // 置かれたモデルを peer に効かせない: ホストの provider のものなので、名指しが無ければ各 provider の既定に任せるため
         model: parts.model ?? resolveManagerModel({}),
         modelPlaced: parts.model !== undefined,
-        workerModel: resolveWorkerModel({}),
         // `strictApprovals` を載せない: 載せると構えが `default` / `untrusted` に締まるため
         permissionMode: binding.session.#permissionMode,
         // peer の生ログを預けない: マネージャーの生ログと混ぜないため
@@ -4141,7 +4141,6 @@ class RunnerSession {
       systemPromptAppend: withReportLanguageParagraph(
         buildManagerSystemPrompt({
           managerId: this.#id,
-          workerName: WORKER_AGENT_NAME,
           ...(peerEntry === undefined
             ? {}
             : { peer: peerModels === undefined ? {} : { models: peerModels } }),
@@ -4153,12 +4152,12 @@ class RunnerSession {
         }),
         reportLanguage,
       ),
-      workerAgentName: WORKER_AGENT_NAME,
-      // 作業者にも足す: 作業者は担当の system prompt を継がないため
-      workerPrompt: withReportLanguageParagraph(buildWorkerPrompt(bashGuards), reportLanguage),
       ...(reportLanguage === 'off' ? {} : { reportLanguage }),
-      // 省略しない: SDK の既定は親の継承で、省くとマネージャーを差し替えた人が作業者まで巻き添えで動かすため
-      workerModel: this.#models?.worker ?? resolveWorkerModel(this.#env),
+      // 人間が置いたときだけ渡す（設定画面・CLI の worker 層が先、無ければ `ALTEROID_WORKER_MODEL`）。置かれていなければ省く: 作業者は Claude Code 標準のサブエージェントで、モデルはマネージャーを継ぐ
+      ...(() => {
+        const worker = this.#models?.worker ?? resolveWorkerModel(this.#env);
+        return worker === undefined ? {} : { workerModel: worker };
+      })(),
       cwd: this.#cwd,
       env: childEnv,
       managerAutoMemoryEnabled: resolveManagerAutoMemoryEnabled(this.#env),

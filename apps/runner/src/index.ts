@@ -37,6 +37,7 @@ import {
   applyRunnerKeepAlive,
   resolveManagerModel,
   resolveWorkerModel,
+  WORKER_MODEL_UNSET_LABEL,
   WITHHELD_ENV_KEYS,
   writeStderrSync,
   type RunnerChildUser,
@@ -643,7 +644,7 @@ export async function main(): Promise<void> {
                 : `${delegationSubreaper} -s`
             }`
       }` +
-      ` / 帯: ${managerModel} → ${workerModel}）\n`,
+      ` / 帯: マネージャー ${managerModel} / 作業者 ${workerModel ?? WORKER_MODEL_UNSET_LABEL}）\n`,
   );
 }
 

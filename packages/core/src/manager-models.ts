@@ -1,4 +1,5 @@
 import { ANTHROPIC_ROUTE_NONE_LINE } from './anthropic-route-env.js';
+import { WORKER_MODEL_UNSET_LABEL } from './model-status-format.js';
 import type { ManagerPool } from './manager.js';
 import {
   describeManagerModelStatus,
@@ -42,7 +43,10 @@ export const MODEL_UNKNOWN_LABEL = '不明（名乗りを受けていない）';
 
 export function describeManagerModels(models: ManagerModels): string {
   if (models.modelStatus !== undefined) return describeManagerModelStatus(models.modelStatus);
-  return `マネージャー ${models.managerModel ?? '不明'} / 作業者 ${models.workerModel ?? '不明'}`;
+  // マネージャーを名乗る runner が作業者を名乗らないのは「人間がどこにも置いていない」。名乗りを受けていない「不明」とは別
+  const worker =
+    models.workerModel ?? (models.managerModel === undefined ? '不明' : WORKER_MODEL_UNSET_LABEL);
+  return `マネージャー ${models.managerModel ?? '不明'} / 作業者 ${worker}`;
 }
 
 interface RunnerModelSource extends ManagerModelSource {

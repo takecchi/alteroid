@@ -62,7 +62,8 @@ interface RunnerAppDeps {
   taskBreakdownReader: TaskBreakdownReader;
   // hello で名乗るモデル（既定の帯で埋めず、起動の側が env から決めた値を載せる）。
   managerModel: string;
-  workerModel: string;
+  // 人間が置いたときだけ。無ければ hello に載せない（JSON が欄ごと落とす）: 「指定なし（マネージャーを継ぐ）」であって、偽の値で埋めない。
+  workerModel: string | undefined;
   /** resume の本文を1本の文字列で読む上限（既定は V8 の上限）。試験だけが小さくする: 5 億字を超える本文を作らずに、切って読む道を通すため。 */
   resumeBodyMaxStringChars?: number;
 }

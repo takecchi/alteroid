@@ -52,10 +52,14 @@ function layerStatus(input: {
   runnerModel: string | undefined;
   reported: string | undefined;
   reportedNote: string;
+  inheritsManager?: boolean;
 }): LayerModelStatus {
   const requested = input.placed ?? input.runnerModel;
   return {
     ...(requested === undefined ? {} : { requested }),
+    ...(requested === undefined && input.inheritsManager === true
+      ? { inheritsManager: true as const }
+      : {}),
     origin: input.placed === undefined ? 'runner' : 'setting',
     ...(input.reported === undefined
       ? { reportedNote: input.reportedNote }
@@ -85,6 +89,8 @@ export function managerModelStatusOf(input: {
       runnerModel: runnerModels?.worker,
       reported: undefined,
       reportedNote: WORKER_REPORTED_NOTE,
+      // マネージャーを名乗る runner は作業者も名乗る版（従来）。作業者だけ無いのは「人間がどこにも置いていない」
+      inheritsManager: runnerModels?.manager !== undefined,
     }),
   };
 }

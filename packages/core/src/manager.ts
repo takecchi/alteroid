@@ -247,7 +247,7 @@ import type { PendingToolUse } from './turn-end-probe.js';
  * （north_star 禁止2）なので実行環境を分ける。記録を書けるのは、鍵を持つデーモンだけ。
  */
 
-export { MANAGER_MODEL, WORKER_MODEL, WORKER_AGENT_NAME, WITHHELD_ENV_KEYS } from './runner.js';
+export { MANAGER_MODEL, DEFAULT_SUBAGENT_TYPE, WITHHELD_ENV_KEYS } from './runner.js';
 
 export interface ManagerStartInput {
   request: string;
