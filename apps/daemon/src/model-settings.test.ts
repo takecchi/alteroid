@@ -141,16 +141,35 @@ describe('GET /model-settings/models', () => {
     });
   });
 
-  it('取れなかったときは理由を返し、一覧の欄を作らない', async () => {
+  it('口が unavailable を返したときは、その理由をそのまま返し、一覧の欄を作らない（古い形の応答）', async () => {
     expect(
       await candidates(() => Promise.resolve({ state: 'unavailable', reason: '鍵が無い' })),
     ).toEqual({ state: 'unavailable', reason: '鍵が無い' });
+  });
+
+  // 反転: 以前は未配線・throw のとき `state: 'unavailable'` を返した。組み込みの候補を必ず出すようになり、
+  // 取れなかった理由は `unavailableSources` へ残る（理由が消えていないことは同じ）。
+  it('未配線・取得が throw のときも、組み込みの候補を ok で返し、sdk と models_api の両方に理由を残す', async () => {
+    const builtinIds = [
+      'claude-opus-5-6',
+      'claude-opus-5-5',
+      'claude-fable-5-2',
+      'claude-sonnet-5-6',
+      'claude-sonnet-5-5',
+      'claude-haiku-5-5',
+    ];
     for (const read of [
       await candidates(() => Promise.reject(new Error('boom'))),
       await candidates(),
     ]) {
-      expect(read).toMatchObject({ state: 'unavailable', reason: expect.any(String) });
-      expect(read).not.toHaveProperty('models');
+      expect(read).toMatchObject({ state: 'ok', layers: ['clone', 'manager', 'worker'] });
+      const models = read.models as { id: string; sources: string[] }[];
+      expect(models.map((m) => m.id)).toEqual(builtinIds);
+      expect(models.every((m) => m.sources.join() === 'builtin')).toBe(true);
+      const missing = read.unavailableSources as { source: string; reason: string }[];
+      expect(missing.map((m) => m.source)).toEqual(['sdk', 'models_api']);
+      expect(missing[0]?.reason).toBe(missing[1]?.reason);
+      expect(missing[0]?.reason.length).toBeGreaterThan(0);
     }
   });
 

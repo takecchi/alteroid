@@ -1,12 +1,14 @@
 import { z } from 'zod';
 
 import { ANTHROPIC_ENDPOINT_KEY_ENV_NAMES } from './anthropic-route-env.js';
+import { BUILTIN_MODEL_CANDIDATES } from './builtin-model-candidates.js';
 import { parseModelSettingValue } from './model-settings.js';
 import { modelFamilyOf } from './token-model-scope.js';
 import { describeProbeError, runUsageProbe, type UsageProbeQuery } from './usage-probe.js';
 
-// 出所。`usage_ledger` だけは「いま使える」と報告されたものではなく、この器で実際に使われた記録
-export const modelCandidateSourceSchema = z.enum(['sdk', 'models_api', 'usage_ledger']);
+// 出所。`usage_ledger` は「いま使える」と報告されたものではなく、この器で実際に使われた記録。
+// `builtin` も同じく報告ではなく、alteroid が組み込みで持つ候補（使えるかは保存時に確かめる）
+export const modelCandidateSourceSchema = z.enum(['sdk', 'models_api', 'usage_ledger', 'builtin']);
 export type ModelCandidateSource = z.infer<typeof modelCandidateSourceSchema>;
 
 export const modelCandidateSchema = z.object({
@@ -151,9 +153,32 @@ function mergeCandidate(before: ModelCandidate, added: ModelCandidate): ModelCan
   };
 }
 
+const builtinModels = (): ModelCandidate[] =>
+  BUILTIN_MODEL_CANDIDATES.map(({ id, displayName }) => ({
+    id,
+    sources: ['builtin'],
+    displayName,
+  }));
+
 /**
- * SDK と Models API の一覧を、id の重複を1つにして合流させる。
+ * 一覧をどこにも聞けなかった（鍵が無い・口が未配線・取得が失敗した）ときの答え。
+ * `unavailable` を返さず組み込みの候補を出す: 人間が選ぶ候補が空になるのを避けるため。取れなかった理由は SDK・Models API の両方へ残す。
+ */
+export function builtinOnlyModelCandidates(reason: string): ModelCandidatesRead {
+  return {
+    state: 'ok',
+    models: builtinModels(),
+    unavailableSources: [
+      { source: 'sdk', reason },
+      { source: 'models_api', reason },
+    ],
+  };
+}
+
+/**
+ * SDK と Models API の一覧に組み込みの候補を足し、id の重複を1つにして合流させる。
  * 台帳は Models API から取れなかったときだけ読む: 記録に在る id は提供が終わっていることがあり、いまの一覧が取れているなら足す理由が無いため。
+ * 組み込みは常に最後に足す: 表示名は報告された行を優先し、同じ id なら出所だけを足すため。
  */
 export async function collectModelCandidates(readers: {
   sdk: () => Promise<ModelSourceRead>;
@@ -171,6 +196,7 @@ export async function collectModelCandidates(readers: {
     ['models_api', modelsApi],
   ];
   if (modelsApi.state !== 'ok') reads.push(['usage_ledger', await guarded(readers.usageLedger)]);
+  reads.push(['builtin', { state: 'ok', models: builtinModels() }]);
 
   const merged = new Map<string, ModelCandidate>();
   const unavailableSources: UnavailableModelSource[] = [];
@@ -184,11 +210,6 @@ export async function collectModelCandidates(readers: {
       merged.set(model.id, before === undefined ? model : mergeCandidate(before, model));
     }
   }
-  if (merged.size === 0) {
-    return {
-      state: 'unavailable',
-      reason: unavailableSources.map(({ source, reason }) => `${source}: ${reason}`).join(' / '),
-    };
-  }
+  // 組み込みが常に載るので、合流の結果が空になることは無い（取れなかった出所は `unavailableSources` に残る）
   return { state: 'ok', models: [...merged.values()], unavailableSources };
 }

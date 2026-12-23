@@ -20,7 +20,9 @@ export {
   runModelTrial,
   type ModelTrialResult,
 } from './model-trial.js';
+export { BUILTIN_MODEL_CANDIDATES } from './builtin-model-candidates.js';
 export {
+  builtinOnlyModelCandidates,
   collectModelCandidates,
   modelCandidateSchema,
   modelCandidatesFrom,

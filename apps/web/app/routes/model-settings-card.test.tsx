@@ -255,6 +255,31 @@ describe('選べるモデルの一覧', () => {
     expect(screen.getByText(/Models API: 403 scope/)).toBeTruthy();
   });
 
+  it('組み込みの候補は出所「組み込みの一覧」と書き、取れなかった SDK・Models API の理由を出し、手入力の口も残す', async () => {
+    candidates = {
+      ...LISTED,
+      models: [{ id: 'claude-haiku-5-5', sources: ['builtin'], displayName: 'Claude Haiku 5.5' }],
+      unavailableSources: [
+        { source: 'sdk', reason: '鍵が無い' },
+        { source: 'models_api', reason: '鍵が無い' },
+      ],
+    };
+    renderCard();
+    await screen.findByText(APPLIES_FROM);
+    await pickManager('claude-haiku-5-5');
+
+    expect([...managerSelect().options].map((option) => option.text)).toEqual([
+      '未設定（環境変数の既定に戻す）',
+      'claude-haiku-5-5 — Claude Haiku 5.5',
+      '一覧に無い id を手で入力する…',
+    ]);
+    expect(
+      screen.getByText(/出所: 組み込みの一覧（alteroid が持つ。使えるかは保存時に確かめる）/),
+    ).toBeTruthy();
+    expect(screen.getByText(/SDK: 鍵が無い/)).toBeTruthy();
+    expect(screen.getByText(/Models API: 鍵が無い/)).toBeTruthy();
+  });
+
   it('取れたら、候補から選んで保存できる', async () => {
     candidates = LISTED;
     putReply = (body) => {

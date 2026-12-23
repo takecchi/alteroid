@@ -196,6 +196,34 @@ describe('alteroid model models', () => {
     expect(lines).toContain('  manager: claude-opus-5-5（一覧に無い）');
   });
 
+  it('組み込みの候補は出所「組み込みの一覧」で出し、SDK と同じ id は出所を並べ、取れなかった出所の理由も出す', async () => {
+    const BUILTIN = '組み込みの一覧（alteroid が持つ。使えるかは保存時に確かめる）';
+    setReply('GET', '/model-settings/models', {
+      status: 200,
+      body: {
+        ...listed,
+        models: [
+          { id: 'claude-opus-5-6', sources: ['sdk', 'builtin'] },
+          { id: 'claude-haiku-5-5', sources: ['builtin'], displayName: 'Claude Haiku 5.5' },
+        ],
+        unavailableSources: [
+          { source: 'sdk', reason: '鍵が無い' },
+          { source: 'models_api', reason: '鍵が無い' },
+        ],
+      },
+    });
+    setReply('GET', '/model-settings', { status: 200, body: view() });
+    const read = captureStdout();
+
+    await modelModelsCommand();
+
+    const lines = read().split('\n');
+    expect(lines).toContain(`  claude-opus-5-6  [SDK・${BUILTIN}]`);
+    expect(lines).toContain(`  claude-haiku-5-5  Claude Haiku 5.5  [${BUILTIN}]`);
+    expect(lines).toContain('⚠ SDK からは取れなかった: 鍵が無い');
+    expect(lines).toContain('⚠ Models API からは取れなかった: 鍵が無い');
+  });
+
   it('--json は応答をそのまま出す', async () => {
     setReply('GET', '/model-settings/models', { status: 200, body: listed });
     const read = captureStdout();
