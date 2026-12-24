@@ -10,6 +10,7 @@ import {
   buildManagerSystemPrompt,
   buildSelfInitiativePrompt,
   buildTimerPrompt,
+  managerScratchDirOf,
   PROMPT_CHARACTER_BUDGET,
 } from './prompt.js';
 import { READING, readingRef, SELF_INITIATIVE_INSTRUCTIONS } from './turn-readings.js';
@@ -253,72 +254,27 @@ describe('作業ツリーの指示文書への到達経路', () => {
   // 経緯: 「作業者にも同じことを告げている（他に到達経路が無い）」を縛っていた。標準のサブエージェントは Claude Code 自身が指示文書を載せるので、alteroid は告げない
 });
 
-describe('器が共有であることの告知', () => {
-  it('マネージャーに、`cwd` が自分専用ではないという事実を告げている', () => {
-    const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test' });
-    expect(prompt).toContain('他のマネージャーと共有');
-    expect(prompt).toContain('あなた専用のディレクトリではない');
-  });
-
-  it('事実の隣に「`cwd` そのものを作業ツリーにしない」という行動を書いている', () => {
-    // 長い一文の丸ごと一致で見ない: 1文字直すだけで壊れ、Markdown の折り返しを跨ぐと当たらない。
-    const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test' });
-    expect(prompt).toContain('そのものを使わない');
-    expect(prompt).toContain('自分専用のディレクトリ');
-  });
-
-  it('`cwd` の下へ作ると入れ子になることと、落ちるのが相手側であることを告げている', () => {
-    const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test' });
-    expect(prompt).toContain('入れ子');
-    expect(prompt).toContain('あなたの側は最後まで緑');
-  });
-
+// 経緯: 「器が共有であることの告知」「置き場所を `/tmp/mgr-<先頭8桁>` と名指しする」を append の文言で縛っていた（#1266）。
+// 作業場は runner が担当の cwd として最初から用意する（#7036。`runner-manager-scratch-cwd.test.ts` が縛る）ので、append に節は無い。
+// 未 push の探索の規則（`matchesManagerScratchDirName`）に当たる名前であることは、runner 側の試験が `managerScratchDirOf` の値で縛る
+describe('作業ディレクトリの節は append に無い（#7036）', () => {
   const REAL_ID = 'mgr-7305184d-0a1b-4c2d-8e3f-123456789abc';
 
-  function scratchNamesIn(prompt: string): string[] {
-    const filled = prompt.replaceAll('<何か>', 'x');
-    return [...filled.matchAll(/\/tmp\/([^\s`)/]+)/g)].map((m) => m[1] ?? '');
-  }
-
-  it('置き場所を `/tmp/mgr-<自分の委譲 id の先頭8桁>` と名指しし、複数なら `-<何か>` を付けると書いている（#1266）', () => {
+  it('cwd が共有だという告知も、作業場を自分で作る指図も載せない', () => {
     const prompt = buildManagerSystemPrompt({ managerId: REAL_ID });
-    expect(prompt).toContain('/tmp/mgr-7305184d');
-    expect(prompt).toContain('/tmp/mgr-7305184d-<何か>');
-    expect(prompt).toContain('デーモンが成果を探せる');
-    expect(prompt).toContain('区切りごとに外へ保存');
-    expect(prompt).toContain('git なら push');
+    expect(prompt).not.toContain('作業ディレクトリについて');
+    expect(prompt).not.toContain('他のマネージャーと共有');
+    expect(prompt).not.toContain('あなた専用のディレクトリではない');
+    expect(prompt).not.toContain('そのものを使わない');
+    expect(prompt).not.toContain('/tmp/mgr-7305184d');
+    expect(prompt).not.toContain('入れ子');
   });
 
-  it('⭐ プロンプトが例として書く置き場所は、未 push 観測の探索の規則に実際に当たる（#1266）', () => {
-    const prompt = buildManagerSystemPrompt({ managerId: REAL_ID });
-    const names = scratchNamesIn(prompt);
-    // 空振りで緑にならないよう、素の名前・`-<何か>` 付き・例の3つ以上を要求する。
-    expect(names.length).toBeGreaterThanOrEqual(3);
-    for (const name of names) {
-      expect(matchesManagerScratchDirName(name, REAL_ID), name).toBe(true);
-    }
-  });
-
-  it('陰性対照: 実際に使われていた `/tmp/b-96878531-1834` の形や、別の委譲の名前は規則に当たらない', () => {
-    expect(matchesManagerScratchDirName('b-96878531-1834', REAL_ID)).toBe(false);
-    const prompt = buildManagerSystemPrompt({ managerId: REAL_ID });
-    for (const name of scratchNamesIn(prompt)) {
-      expect(matchesManagerScratchDirName(name, 'mgr-1cbff9a2-0000')).toBe(false);
-    }
-  });
-
-  it('置き場所の指図は `/tmp/mgr-<id の先頭>` の1つだけで、他の具体のパスは書かない', () => {
-    const prompt = buildManagerSystemPrompt({ managerId: REAL_ID });
-    expect(prompt).not.toContain('/workspace');
-  });
-
-  it('具体のパスが、置き場所の1つを除いて現れない（`/tmp` 以外の根も含めて）', () => {
-    // 列挙した接頭辞しか拾えない。列挙外（別の根・相対パス・`~` 展開）は通る。
-    const prompt = buildManagerSystemPrompt({ managerId: REAL_ID });
-    const withoutScratch = prompt.replaceAll(/\/tmp\/mgr-[0-9a-f]{8}(?:-[^\s`)]*)?/g, '');
-    const paths =
-      withoutScratch.match(/\/(?:tmp|workspace|home|root|var|usr|opt|mnt|srv|Users|data)\b/g) ?? [];
-    expect(paths).toEqual([]);
+  it('作業場の名前の規則は、runner が cwd にする値（`managerScratchDirOf`）に当たる', () => {
+    const name = managerScratchDirOf(REAL_ID).slice('/tmp/'.length);
+    expect(name).toBe('mgr-7305184d');
+    expect(matchesManagerScratchDirName(name, REAL_ID)).toBe(true);
+    expect(matchesManagerScratchDirName(name, 'mgr-1cbff9a2-0000')).toBe(false);
   });
 });
 

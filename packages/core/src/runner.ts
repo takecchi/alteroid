@@ -1763,10 +1763,46 @@ class Host implements RunnerHost {
   }
 
   // 実在しない `cwd` を `query()` へそのまま渡さない: 移送先の器に無いと SDK が `chdir` で `ENOENT` になり、libc 不一致に見える形でセッションが開けなくなるため
-  #resolveCwd(cwd: string): string {
+  #resolveCwd(managerId: string, cwd: string, mode: 'start' | 'resume'): string {
+    // 子を別の uid で起こす構成（本番の runner）でだけ行う: 同じ uid で動く構成は人間の手元で、作業場を勝手に作らない（`#prepareClaudeTmpDir` と同じ線）
+    if (this.#childUser === undefined) return this.#resolveSharedCwd(cwd);
+    const scratch = managerScratchDirOf(managerId, this.#managerScratchRoot);
+    // resume で台帳の cwd が自分の作業場なら、器が替わって `/tmp` が空でも作り直して同じ場所へ戻す（無いまま共有の `workspacePath` へ落とすと、同じ担当が別の cwd で開く）
+    if (mode === 'resume' && cwd === scratch) {
+      return this.#ensureScratchCwd(managerId, scratch) ?? this.#resolveSharedCwd(cwd);
+    }
+    const resolved = this.#resolveSharedCwd(cwd);
+    // start で共有の既定（`workspacePath`）に落ちる回だけ、担当専用の作業場を cwd にする（#7036）。
+    // 呼び出し側が実在する別の cwd を名指したときはそれを守る（特定のリポジトリで始める担当を、勝手に作業場へ動かさない）。
+    // resume は台帳の値をそのまま使う: 既に走っていた担当（作業場の導入前）の cwd と、SDK の記録の鍵（projectKey）を動かさないため
+    if (mode === 'start' && resolved === this.workspacePath) {
+      return this.#ensureScratchCwd(managerId, scratch) ?? resolved;
+    }
+    return resolved;
+  }
+
+  #resolveSharedCwd(cwd: string): string {
     if (cwd.length === 0) return this.workspacePath;
     if (!this.#cwdExistsFn(cwd)) return this.workspacePath;
     return cwd;
+  }
+
+  /** 担当の作業場を（無ければ）作って返す。作れなければ note を残して undefined（呼び出し側が共有の cwd のまま開く）。作ったときは子の uid へ渡す: runner の持ち物のままだと担当が書けないため。 */
+  #ensureScratchCwd(managerId: string, scratch: string): string | undefined {
+    try {
+      const created = mkdirSync(scratch, { recursive: true });
+      if (created !== undefined && this.#childUser !== undefined) {
+        chownSync(scratch, this.#childUser.uid, this.#childUser.gid);
+      }
+      return scratch;
+    } catch (error) {
+      this.#emit({
+        type: 'note',
+        managerId,
+        text: `担当の作業場 ${scratch} を作れなかったので、共有の cwd のまま開く: ${reasonOf(error)}`,
+      });
+      return undefined;
+    }
   }
 
   #create(
@@ -1775,6 +1811,7 @@ class Host implements RunnerHost {
     cwd: string,
     agentToken: string | undefined,
     models: PlacedModels | undefined,
+    mode: 'start' | 'resume',
   ): RunnerSession {
     const sessionGeneration = randomUUID();
     // セッションごとに持つ（host の集合に直接足さない）: 終わり方が分かるのは閉じた後で、それまでは守る側のままにするため
@@ -1784,7 +1821,7 @@ class Host implements RunnerHost {
       onCloseRescue: (rescue) => trackUntilSettled(this.#closeRescues, rescue),
       managerId,
       request,
-      cwd: this.#resolveCwd(cwd),
+      cwd: this.#resolveCwd(managerId, cwd, mode),
       emit: (event) => this.#emit(withSessionGeneration(event, sessionGeneration)),
       ...definedProps({
         childUser: this.#childUser,
@@ -1924,6 +1961,7 @@ class Host implements RunnerHost {
       command.cwd,
       command.agentToken?.value,
       command.models,
+      'start',
     );
     try {
       session.acceptLease(command.lease);
@@ -2014,6 +2052,7 @@ class Host implements RunnerHost {
         command.cwd,
         command.agentToken?.value,
         command.models,
+        'resume',
       );
       let parked: ParkedPeers | undefined;
       try {

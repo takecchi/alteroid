@@ -419,6 +419,8 @@ describe('runner: peer の承認をクローンへ上げる', () => {
       queryFn: sdk.fn,
       env: options.env ?? {},
       childUser: options.childUser ?? { uid: 1000, gid: 1000 },
+      // 担当の作業場（#7036: 子を降ろす構成では cwd になる）を本物の /tmp に作らない。peer の作業場（`workdirRoot`）とは別の根にする: 同じ名前になると、先に作られた側が子の uid へ渡せたかの試験の前提が崩れる
+      managerScratchRoot: makeTempDirSync('alteroid-manager-scratch-'),
       spawnAgentProcessFn: () =>
         approvingAppServer(decisions, toolItems, starts, options.gate, options.command),
       ...vessels(),
