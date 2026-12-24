@@ -112,7 +112,9 @@ const externalOutputs = (
   );
 
 describe('runner: MCP alteroid-manager の output_record（#2987）', () => {
-  it('ソケットを渡せば、資格が無くても道具とプロンプトの案内を出す', async () => {
+  // 元の名前は「…道具とプロンプトの案内を出す」（`JSON.stringify(sdk.options())` に道具名が入ることで、append の案内を見ていた）。
+  // 反転（#7034）: append の案内は外した。道具が出ること（と案内が append に載らないこと）を縛る
+  it('ソケットを渡せば、資格が無くても道具を出す（append に案内は載せない）', async () => {
     const tools = capturingToolsHost();
     const { host, sdk } = hostWith({ host: tools, childEntry: '/app/relay.js' });
     await host.start({ managerId: 'mgr-1', request: 'やって', cwd: '/work' });
@@ -127,7 +129,12 @@ describe('runner: MCP alteroid-manager の output_record（#2987）', () => {
         ALTEROID_CLONE_TOOL_RELAY_TOKEN: 'tok-1',
       },
     });
-    expect(JSON.stringify(sdk.options())).toContain(OUTPUT_RECORD_TOOL_NAME);
+    const client = await connect(tools.factory()!());
+    expect((await client.listTools()).tools.map((t) => t.name)).toContain(OUTPUT_RECORD_TOOL_NAME);
+    expect(String((sdk.options().systemPrompt as { append?: unknown }).append)).not.toContain(
+      OUTPUT_RECORD_TOOL_NAME,
+    );
+    await client.close();
     await host.shutdown();
     expect(tools.closed()).toBe(1);
   });
@@ -222,7 +229,9 @@ describe('runner: MCP alteroid-manager の output_record（#2987）', () => {
     const toolNames = async (client: Client): Promise<string[]> =>
       (await client.listTools()).tools.map((t) => t.name);
 
-    it('出し箱があれば道具とプロンプトの案内を出し、名指しした作業場のファイルを出し箱へ写す', async () => {
+    // 元の名前は「…道具とプロンプトの案内を出し…」（append に `report_attach` の名前と「`cp` で出し箱へ写さないこと」が載ることを縛っていた）。
+    // 反転（#7034）: append の案内は外し、同じ中身は道具の説明へ寄せた。append に載らないことと、道具の説明に在ることを縛る
+    it('出し箱があれば道具を出し（案内は append ではなく道具の説明）、名指しした作業場のファイルを出し箱へ写す', async () => {
       const outboxRoot = makeTempDirSync('alteroid-attach-outbox-');
       const scratchRoot = makeTempDirSync('alteroid-attach-tmp-');
       const tools = capturingToolsHost();
@@ -232,14 +241,27 @@ describe('runner: MCP alteroid-manager の output_record（#2987）', () => {
       );
       await host.start({ managerId: 'mgr-abcd1234-xyz', request: 'やって', cwd: '/work' });
       const prompt = appendOf(sdk.options());
-      expect(prompt).toContain(`\`${REPORT_ATTACH_TOOL_NAME}\``);
-      expect(prompt).toContain('`cp` で出し箱へ写さないこと');
+      expect(prompt).not.toContain(REPORT_ATTACH_TOOL_NAME);
+      expect(prompt).not.toContain('成果物のファイルを報告に添える');
 
       const scratch = join(scratchRoot, 'mgr-abcd1234');
       mkdirSync(scratch);
       writeFileSync(join(scratch, 'out.txt'), 'hello');
       const client = await connect(tools.factory()!());
       expect(await toolNames(client)).toContain(REPORT_ATTACH_TOOL_NAME);
+      const description =
+        (await client.listTools()).tools.find((t) => t.name === REPORT_ATTACH_TOOL_NAME)
+          ?.description ?? '';
+      for (const part of [
+        '絶対パスで名指し',
+        '`cp` で出し箱へ写さない',
+        '作業場',
+        '`..` や symlink を含むパス・ハードリンク・空のファイルは断られる',
+        '出し箱からは消える',
+        '個数と合計には上限があり',
+      ]) {
+        expect(description).toContain(part);
+      }
 
       const result = (await client.callTool({
         name: REPORT_ATTACH_TOOL_NAME,
@@ -262,7 +284,8 @@ describe('runner: MCP alteroid-manager の output_record（#2987）', () => {
       await host.shutdown();
     });
 
-    it('出し箱を用意できない構成では、道具も案内も出さず、従来の `cp` の文のまま', async () => {
+    // 元の名前は「…従来の `cp` の文のまま」（append の出し箱の文 `$ALTEROID_OUTBOX` の直下へ写すこと、を縛っていた）。#7034 で出し箱の文は外した
+    it('出し箱を用意できない構成では、道具も出さず、append にも出し箱の文は載らない', async () => {
       const blocker = join(makeTempDirSync('alteroid-attach-blocker-'), 'file');
       writeFileSync(blocker, 'x');
       const tools = capturingToolsHost();
@@ -273,40 +296,41 @@ describe('runner: MCP alteroid-manager の output_record（#2987）', () => {
       await host.start({ managerId: 'mgr-1', request: 'やって', cwd: '/work' });
       const prompt = appendOf(sdk.options());
       expect(prompt).not.toContain(REPORT_ATTACH_TOOL_NAME);
-      expect(prompt).toContain('`$ALTEROID_OUTBOX` の直下へ写すこと');
+      expect(prompt).not.toContain('ALTEROID_OUTBOX');
       const client = await connect(tools.factory()!());
       expect(await toolNames(client)).not.toContain(REPORT_ATTACH_TOOL_NAME);
       await client.close();
       await host.shutdown();
     });
 
-    it('プロンプトの文は reportAttach の有無で切り替わり、立てなければ従来と1文字も変わらない', () => {
-      const base = buildManagerSystemPrompt({ managerId: 'mgr-1' });
-      const toolsOnly = buildManagerSystemPrompt({
-        managerId: 'mgr-1',
-        managerTools: true,
-      });
-      const withAttach = buildManagerSystemPrompt({
-        managerId: 'mgr-1',
-        managerTools: true,
-        reportAttach: true,
-      });
-      expect(base).toContain('`$ALTEROID_OUTBOX` の直下へ写すこと');
-      expect(toolsOnly).toContain('`$ALTEROID_OUTBOX` の直下へ写すこと');
-      expect(toolsOnly).not.toContain(REPORT_ATTACH_TOOL_NAME);
-      expect(withAttach).toContain(`\`${REPORT_ATTACH_TOOL_NAME}\``);
-      expect(withAttach).not.toContain('`$ALTEROID_OUTBOX` の直下へ写すこと');
+    // 元は「プロンプトの文は reportAttach の有無で切り替わり、立てなければ従来と1文字も変わらない」。切り替える入力（`reportAttach`）ごと #7034 で無くなった
+    it('append はどの構成でも出し箱・report_attach の文を持たない', () => {
+      const prompt = buildManagerSystemPrompt({ managerId: 'mgr-1' });
+      expect(prompt).not.toContain('ALTEROID_OUTBOX');
+      expect(prompt).not.toContain(REPORT_ATTACH_TOOL_NAME);
     });
   });
 
-  it('プロンプトの案内は manager-tools.ts の名前と一致し、立てなければ1文字も増えない', () => {
-    const base = buildManagerSystemPrompt({ managerId: 'mgr-1' });
-    const withTools = buildManagerSystemPrompt({
-      managerId: 'mgr-1',
-      managerTools: true,
-    });
-    expect(withTools).toContain(`\`${MANAGER_TOOLS_MCP_SERVER_NAME}\``);
-    expect(withTools).toContain(`\`${OUTPUT_RECORD_TOOL_NAME}\``);
-    expect(base).not.toContain(OUTPUT_RECORD_TOOL_NAME);
+  // 元の名前は「プロンプトの案内は manager-tools.ts の名前と一致し、立てなければ1文字も増えない」。案内は #7034 で append から道具の説明・MCP の instructions へ寄せた
+  it('寄せ先: MCP の instructions と output_record の説明が、記録の要点（出すたびに1件・器が消えたあと辿れない・push は不要）を持つ', async () => {
+    const tools = capturingToolsHost();
+    const { host } = hostWith({ host: tools, childEntry: '/app/relay.js' });
+    await host.start({ managerId: 'mgr-1', request: 'やって', cwd: '/work' });
+    const client = await connect(tools.factory()!());
+    const instructions = client.getInstructions() ?? '';
+    expect(instructions).toContain(OUTPUT_RECORD_TOOL_NAME);
+    expect(instructions).toContain('出すたびに');
+    expect(instructions).toContain('1件ずつ');
+    const description =
+      (await client.listTools()).tools.find((t) => t.name === OUTPUT_RECORD_TOOL_NAME)
+        ?.description ?? '';
+    expect(description).toContain('出すたびに1回呼ぶ');
+    expect(description).toContain('器が消えたあとにユーザーが成果の在りかを辿れない');
+    expect(description).toContain('git に push したものは記録しなくてよい');
+    const prompt = buildManagerSystemPrompt({ managerId: 'mgr-1' });
+    expect(prompt).not.toContain(OUTPUT_RECORD_TOOL_NAME);
+    expect(prompt).not.toContain(MANAGER_TOOLS_MCP_SERVER_NAME);
+    await client.close();
+    await host.shutdown();
   });
 });

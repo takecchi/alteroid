@@ -4116,8 +4116,8 @@ class RunnerSession {
    * セッションを開く時点の歯の状態（#5017）。担当・作業者のプロンプトに、断られる形の一覧を載せるかを決める。
    * 判定が投げたら載せない: プロンプトを作れなくするより、載せないほうへ倒す。
    * 既知の限界: 開いた後に設定（プロファイルを含む）が変わっても、プロンプトは作り直さない。歯そのものは呼び出しのたびに読むので、断る・断らないは変わるが、告知の一覧は開いた時点のまま。
-   * 形の歯が off（判定が投げた場合も含む）なら `shapeOff` を立てる: 歯が断らない分、Claude Code の分類器に止められる形を先に知らせる。
-   * そのため常に値を返す（`undefined` を返して1文字も増やさないのは、プロンプトを作る側へ渡さないときだけ）。
+   * 常に値を返す（`undefined` を返して1文字も増やさないのは、プロンプトを作る側へ渡さないときだけ）。
+   * 形の歯が off のときに分類器向けの節（`shapeOff`）を載せていたのは外した（#7034。人間が使う Claude Code にも無い物のため）。
    */
   #sessionBashGuards(): BashGuardsInPrompt {
     const shape = ((): boolean => {
@@ -4136,7 +4136,7 @@ class RunnerSession {
         return true;
       }
     })();
-    return { shape, wait, ...(shape ? {} : { shapeOff: true }), ...(env ? { env: true } : {}) };
+    return { shape, wait, ...(env ? { env: true } : {}) };
   }
 
   // 開く時点と発言の観測の両方から呼ぶ。同じ値は1回だけ書く: 設定の誤りは1つで、日誌を2行にしないため
@@ -4167,7 +4167,6 @@ class RunnerSession {
     if (!forPeer) this.#tokenFingerprint = tokenFingerprintOf(childEnv);
     // 1回だけ呼ぶ: 呼ぶたびに使い捨ての token を発行するため。道具とプロンプトの案内は同じ判定から出す
     const peerEntry = forPeer ? undefined : this.#peerMcpEntry();
-    const peerModels = peerEntry === undefined ? undefined : this.#peer?.()?.models?.codex;
     // peer のセッションには出さない: 記録するのはマネージャー自身で、peer の成果はマネージャーが受け取ってから記録する
     const managerToolsEntry = forPeer ? undefined : this.#managerToolsMcpEntry();
     // 開くたびに読む（新規・resume・鍵の回転の起こし直しはどれも `#open` からここを通る）: system prompt は開く時点で決まるため
@@ -4184,13 +4183,6 @@ class RunnerSession {
       systemPromptAppend: withReportLanguageParagraph(
         buildManagerSystemPrompt({
           managerId: this.#id,
-          ...(peerEntry === undefined
-            ? {}
-            : { peer: peerModels === undefined ? {} : { models: peerModels } }),
-          ...(managerToolsEntry === undefined ? {} : { managerTools: true }),
-          ...(managerToolsEntry === undefined || this.#outboxDir === undefined
-            ? {}
-            : { reportAttach: true }),
           ...(bashGuards === undefined ? {} : { bashGuards }),
         }),
         reportLanguage,
