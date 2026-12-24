@@ -2963,10 +2963,13 @@ class RunnerSession {
     this.#id = options.managerId;
     this.#request = options.request;
     this.#cwd = options.cwd;
-    this.#emit = options.emit;
+    // 出口は1か所（#7032）: `note` の本文はここで伏せる。個々の `#note(...)` の呼び出し元（失敗の理由・パス・SDK の文言など、値が混ざりうる所）を数えて回ると漏れが出るため。伏せ済みの本文に重ねても同じ印になるだけで害は無い
+    // 運び先が別の経路（`external_output`・出し箱）は、その経路の出す所で伏せる
+    this.#emit = (event) =>
+      options.emit(event.type === 'note' ? this.#redactNoteEvent(event) : event);
     this.#workerTools = new WorkerToolWatch(
       options.managerId,
-      options.emit,
+      this.#emit,
       options.workerToolWatchClock,
     );
     this.#driver = new ClaudeManagerDriver(
@@ -3855,12 +3858,24 @@ class RunnerSession {
     const token = tools.host.register(
       () =>
         createManagerToolsMcpServer({
-          record: (input) =>
+          // マネージャーが書いた本文（`where`・`summary`）は平文でデーモンの記録へ残るので、子が持つ秘密の値は伏せて運ぶ（#7032）。
+          // `kind` も同じ関数を通す（自由文字列のため）。`at` は自前の時刻
+          record: (input) => {
+            const redactor = this.#secretValueRedactor();
             this.#emit({
               type: 'external_output',
               managerId: this.#id,
-              output: { ...input, at: new Date().toISOString() },
-            }),
+              output: {
+                ...input,
+                kind: redactor.redactText(input.kind),
+                where: redactor.redactText(input.where),
+                ...(input.summary === undefined
+                  ? {}
+                  : { summary: redactor.redactText(input.summary) }),
+                at: new Date().toISOString(),
+              },
+            });
+          },
           managerId: this.#id,
           // 出し箱が無い構成では道具を出さない（プロンプトも同じ判定で `cp` の案内のままにする）
           ...(this.#outboxDir === undefined
@@ -4582,19 +4597,39 @@ class RunnerSession {
         limits: readAttachmentLimits().limits,
         maxLargeFileBytes: this.#attachmentStageLimit,
       });
+      // 名前と理由は表示用だけを伏せる（#7032）: デーモンは `fileId` で開くので、名前を変えても取り出しは壊れない
+      const redactor = this.#secretValueRedactor();
       return {
-        ...(collected.files.length === 0 ? {} : { files: collected.files }),
-        ...(collected.rejectedFiles.length === 0 ? {} : { rejectedFiles: collected.rejectedFiles }),
+        ...(collected.files.length === 0
+          ? {}
+          : {
+              files: collected.files.map((file) => ({
+                ...file,
+                name: redactor.redactText(file.name),
+              })),
+            }),
+        ...(collected.rejectedFiles.length === 0
+          ? {}
+          : {
+              rejectedFiles: collected.rejectedFiles.map((file) => ({
+                name: redactor.redactText(file.name),
+                reason: redactor.redactText(file.reason),
+              })),
+            }),
       };
     } catch (error) {
       const reason = reasonOf(error);
       this.#note(`出し箱を取り込めなかった: ${reason}`);
+      const redactor = this.#secretValueRedactor();
       return {
         rejectedFiles: outboxCollectFailureRefusals(
           this.#outboxRoot,
           this.#id,
           `出し箱を取り込めなかった（${reason}）。ファイルは出し箱に残っている`,
-        ),
+        ).map((file) => ({
+          name: redactor.redactText(file.name),
+          reason: redactor.redactText(file.reason),
+        })),
       };
     }
   }
@@ -6193,6 +6228,18 @@ class RunnerSession {
   // `tool_use` の入力を生で運ばない: 生ログは伏せて残るのに、デーモンの日誌へ入る入力が平文だと、Bash の出力から写った値がそこに残るため
   #redactToolInput(input: unknown): unknown {
     return this.#secretValueRedactor().redactEntries([input])[0];
+  }
+
+  // `note` の本文と判断の根拠（日誌へ平文で残る）。他の欄は件数・真偽・伏せ済みの原文で、値は載らない
+  #redactNoteEvent(event: Extract<RunnerEvent, { type: 'note' }>): RunnerEvent {
+    const redactor = this.#secretValueRedactor();
+    return {
+      ...event,
+      text: redactor.redactText(event.text),
+      ...(event.decision === undefined
+        ? {}
+        : { decision: { grounds: redactor.redactText(event.decision.grounds) } }),
+    };
   }
 
   // 生の入力を保持しない（伏せ字済みの先頭だけ）: 忘れるまでの間ずっと鍵が入りうる文字列を抱え、`onForget` の日誌行へ滲み出る経路も増えるため
