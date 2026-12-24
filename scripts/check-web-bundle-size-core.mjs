@@ -43,7 +43,13 @@ export const SINGLE_CHUNK_MAX_BYTES = 262_144;
 // main（a5de98bb）の 1,368,661 B から 1,369,741 B になり 653 B 超えた。virtua の本体は日誌の画面で既に入っていて、journal のチャンク
 // から共有の lib チャンクへ移っただけ（lib +7,995 B / journal -7,922 B）。増えたのは chat-main +941 B（Virtualizer の組み込み・追従・
 // 先頭への追加の判定）と manifest +52 B・markdown +14 B（memo）。必要な分だけ +1 KiB（1_369_088 → 1_370_112）。実測 1,369,741 B、残り 371 B。
-export const TOTAL_MAX_BYTES = 1_370_112;
+// 2026-12-23、設定画面のモデルの指定を、SDK が報告した候補から選ぶ形にして（#7008 の続き）main（75768bb2）の 1,369,874 B から +2,123 B、
+// 1,371,997 B になり 1,885 B 超えた。main の残りは 238 B だった。新しい依存・新しいチャンクは無く、増えたのは settings（候補の選択・
+// 一覧に無い指定の表示・取れなかったときの手入力）と queries（読む hook）。必要な分だけ +2 KiB（1_370_112 → 1_372_160）。残り 163 B。
+// 2026-12-23、モデルの候補に出所を載せて（SDK・Models API・利用の台帳。#7008 の続き）、直前の行の実測 1,371,997 B から +507 B、1,372,504 B に
+// なり 344 B 超えた。新しい依存・新しいチャンクは無く、増えたのは settings（出所の表示・一部を取れなかったときの注記）。
+// 必要な分だけ +1 KiB（1_372_160 → 1_373_184）。残り 680 B。
+export const TOTAL_MAX_BYTES = 1_373_184;
 
 export function judgeBundleSize(files) {
   const sorted = [...files].sort((a, b) => b.bytes - a.bytes);

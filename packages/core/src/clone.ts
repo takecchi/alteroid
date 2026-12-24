@@ -289,6 +289,7 @@ import { CloneUsageLedger } from './clone-usage-ledger.js';
 import { TurnTimer } from './turn-timing.js';
 import { turnReachedModel } from './turn-reached-model.js';
 import type { AccountUsageState } from './usage-snapshot.js';
+import type { DelegationModelVerifier } from './delegation-model.js';
 import { CLONE_ACTOR_ID, CLONE_DISTILL_ACTOR_ID } from './usage.js';
 import {
   classifyFailedTurnUsageNotice,
@@ -662,6 +663,11 @@ export interface CloneOptions {
    * 鍵ごとの枠の最後の観測を読む口（#6633）。外さない: 人間が `GET /tokens` / Web / CLI で見られる鍵ごとの枠を、クローンだけ見られないのは能力の削除のため。
    */
   tokenLoads?: () => readonly { tokenId: string; state: AccountUsageState }[];
+  /**
+   * `manager_start` / `manager_send` の `model` を確かめる口（`createDelegationModelVerifier`。デーモンが候補の一覧・本物の1ターン・現役の鍵の識別を束ねて渡す）。
+   * 無ければ `model` の指定は断る（確認を飛ばさない）。蒸留のサイドクエリの context には渡さない（`managers` を渡さないのと同じ）。
+   */
+  delegationModelVerifier?: DelegationModelVerifier;
   // ここで `Scheduler` を作り直さない: デーモン側が組み立てるため
   scheduler?: () => ScheduleStatus[];
   onScheduledRunNotStarted?: (kind: string, delayMs?: number) => void;
@@ -1146,6 +1152,7 @@ class Clone implements CloneHost {
   readonly #accountUsage: (() => AccountUsageState) | undefined;
   readonly #tokenLoads:
     (() => readonly { tokenId: string; state: AccountUsageState }[]) | undefined;
+  readonly #delegationModelVerifier: DelegationModelVerifier | undefined;
   readonly #scheduler: (() => ScheduleStatus[]) | undefined;
   readonly #onScheduledRunNotStarted: ((kind: string, delayMs?: number) => void) | undefined;
   readonly #onScheduledRunClaimed: ((kind: string, at: string) => void) | undefined;
@@ -1196,6 +1203,7 @@ class Clone implements CloneHost {
       codexAuthService,
       accountUsage,
       tokenLoads,
+      delegationModelVerifier,
       scheduler,
       onScheduledRunNotStarted,
       onScheduledRunClaimed,
@@ -1267,6 +1275,7 @@ class Clone implements CloneHost {
     this.#withheldEnvKeys = withheldEnvKeys ?? [];
     this.#accountUsage = accountUsage;
     this.#tokenLoads = tokenLoads;
+    this.#delegationModelVerifier = delegationModelVerifier;
     this.#scheduler = scheduler;
     this.#onScheduledRunNotStarted = onScheduledRunNotStarted;
     this.#onScheduledRunClaimed = onScheduledRunClaimed;
@@ -4781,6 +4790,9 @@ class Clone implements CloneHost {
       ...(this.#profileService === undefined ? {} : { profile: this.#profileService }),
       ...(this.#accountUsage === undefined ? {} : { accountUsage: this.#accountUsage }),
       ...(this.#tokenLoads === undefined ? {} : { tokenLoads: this.#tokenLoads }),
+      ...(this.#delegationModelVerifier === undefined
+        ? {}
+        : { verifyDelegationModel: this.#delegationModelVerifier }),
       ...(this.#scheduler === undefined ? {} : { scheduler: this.#scheduler }),
       runtime: () => this.#runtimeFacts(),
       runnerModels: () => collectRunnerModelLines(this.#managers),

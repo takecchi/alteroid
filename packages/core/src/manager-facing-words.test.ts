@@ -18,9 +18,7 @@ function readSource(name: string): string {
 
 describe('マネージャーに届く文に「クローン」の語が残っていない（#5469 P1）', () => {
   it('システムプロンプト', () => {
-    expect(buildManagerSystemPrompt({ managerId: 'mgr-test', workerName: 'worker' })).not.toContain(
-      WORD,
-    );
+    expect(buildManagerSystemPrompt({ managerId: 'mgr-test' })).not.toContain(WORD);
   });
 
   it('本番デプロイ起動の拒否の理由', () => {

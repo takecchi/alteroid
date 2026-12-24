@@ -135,6 +135,7 @@ export const KEY = {
   chatQueue: (conversationId: string) => ({ type: 'chatQueue', conversationId }) as const,
   runners: { type: 'runners' } as const,
   modelSettings: { type: 'modelSettings' } as const,
+  modelCandidates: { type: 'modelCandidates' } as const,
   tokens: { type: 'tokens' } as const,
   access: { type: 'access' } as const,
   credentials: { type: 'credentials' } as const,
@@ -638,6 +639,16 @@ export function useRunners() {
 export function useModelSettings() {
   const api = useApi();
   return useSWR(KEY.modelSettings, () => api.api.GET('/model-settings').then(unwrap));
+}
+
+// 画面へ戻るたびに取り直さない: 1回ごとにデーモンが SDK の子プロセスを起こして聞くため
+export function useModelCandidates() {
+  const api = useApi();
+  return useSWR(KEY.modelCandidates, () => api.api.GET('/model-settings/models').then(unwrap), {
+    revalidateOnFocus: false,
+    revalidateOnReconnect: false,
+    shouldRetryOnError: false,
+  });
 }
 
 export function useTokens() {

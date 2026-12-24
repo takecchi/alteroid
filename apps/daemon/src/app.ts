@@ -13,6 +13,7 @@ import type {
   Stores,
   TokenPoolService,
   ManualTokenTry,
+  ModelCandidatesRead,
   ModelTrialResult,
   VacuumFullControl,
 } from '@alteroid/core';
@@ -123,6 +124,8 @@ export interface AppDeps {
   tokenTry?: ManualTokenTry;
   // 指定のモデルで本物の1ターンを1回試す口（`PUT /model-settings/:layer` の保存前の確認。`runModelTrial`）。無ければ確認は `unverified`（試せなかった）になり、`force` が無いと保存しない
   modelTrial?: (model: string) => Promise<ModelTrialResult>;
+  // 選べるモデルを SDK に聞く口（`GET /model-settings/models`）。無ければ「取れなかった」と理由を返す（空の一覧にしない）
+  modelCandidates?: () => Promise<ModelCandidatesRead>;
   // 鍵ごとの枠の観測（#6633）。無ければ `GET /tokens` は `loads` を載せない
   tokenLoads?: () => readonly { tokenId: string; state: AccountUsageState }[];
   // 無ければ `storage.state` は `unknown`: 確かめる手段が無いことを `ok` に化けさせない。毎リクエストでは叩かない。

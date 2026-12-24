@@ -22,7 +22,6 @@ import {
   buildManagerSessionOptions,
 } from './claude-provider.js';
 import { DEFAULT_PERMISSION_MODE } from './permission-mode.js';
-import { WORKER_AGENT_NAME } from './runner.js';
 
 const noopAuditHook: (record: AgentToolAuditRecord) => void = () => undefined;
 const noopAuditFailureHook: (record: AgentToolAuditFailureRecord) => void = () => undefined;
@@ -57,9 +56,6 @@ function managerOptions(): Options {
     model: 'opus',
     permissionMode: DEFAULT_PERMISSION_MODE,
     systemPromptAppend: '追記',
-    workerAgentName: WORKER_AGENT_NAME,
-    workerPrompt: '作業者のプロンプト',
-    workerModel: 'sonnet',
     cwd: '/work',
     env: {},
     sessionStore,
@@ -98,10 +94,9 @@ describe("skills: 'all' の字義（Options を組み立てる3つの口）", ()
     expect(managerOptions().skills).toBe('all');
   });
 
-  it('作業者（agents）側には skills キーを置かない', () => {
-    const worker = managerOptions().agents?.[WORKER_AGENT_NAME];
-
-    expect(worker).toBeDefined();
-    expect(worker !== undefined && 'skills' in worker).toBe(false);
+  // 元の名前は「作業者（agents）側には skills キーを置かない」（定義が在り、そこへ skills を置かないことを縛っていた）。
+  // 反転（2026-12-24）: 作業者の定義自体を渡さない。skills は親から標準のサブエージェントへ届く（alteroid が名前の配列で絞らない）
+  it('作業者の定義（agents）を渡さない', () => {
+    expect(managerOptions().agents).toBeUndefined();
   });
 });

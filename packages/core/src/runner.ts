@@ -147,6 +147,7 @@ import {
 } from './runner-mcp-config-sweep.js';
 import { mcpServerNames, mcpServersFingerprintOf, parseMcpServers } from './mcp-servers.js';
 import type { McpServers } from './mcp-servers.js';
+import { WORKER_MODEL_UNSET_LABEL } from './model-status-format.js';
 import { resolveModelTier } from './model-tier.js';
 import { placedEnvValue } from './placed-env.js';
 import type { AgentClonePlugin } from './agent-clone-session.js';
@@ -167,7 +168,6 @@ import { createRecentMap } from './recent.js';
 import { scanPeerWorkdir } from './peer-workdir-scan.js';
 import {
   buildManagerSystemPrompt,
-  buildWorkerPrompt,
   managerScratchDirOf,
   type BashGuardsInPrompt,
 } from './prompt.js';
@@ -336,7 +336,6 @@ import {
 import { StaleUntrackedNotices } from './runner-stale-untracked.js';
 import {
   ONE_SHOT_ALLOW_TTL_MS,
-  WORKER_AGENT_NAME,
   actorOf,
   brief,
   digestOf,
@@ -365,9 +364,6 @@ export { reportText };
 // 既定を動かさない: 変更には人間の承認が要るため（AGENTS.md 地雷5）
 export const MANAGER_MODEL = 'opus';
 
-// 省略しない: SDK の既定はマネージャーの継承になるため
-export const WORKER_MODEL = 'sonnet';
-
 export const MANAGER_MODEL_ENV_KEY = 'ALTEROID_MANAGER_MODEL';
 export const WORKER_MODEL_ENV_KEY = 'ALTEROID_WORKER_MODEL';
 
@@ -375,8 +371,13 @@ export function resolveManagerModel(env: NodeJS.ProcessEnv = process.env): strin
   return resolveModelTier(env, MANAGER_MODEL_ENV_KEY, MANAGER_MODEL);
 }
 
-export function resolveWorkerModel(env: NodeJS.ProcessEnv = process.env): string {
-  return resolveModelTier(env, WORKER_MODEL_ENV_KEY, WORKER_MODEL);
+/**
+ * 人間が worker 層を置いた値。置かれていなければ `undefined`（指定なし）。
+ * 組み込みの既定を持たない: 作業者を Sonnet などへ固定すると、マネージャーが Opus でも実際に手を動かすモデルだけが下がる（2026-12-24 のオーナーの決定）。
+ * 0 や偽の値を作らない: 「指定なし」と「Sonnet」は別の状態で、下流（表示・`CLAUDE_CODE_SUBAGENT_MODEL`）が見分けるため。
+ */
+export function resolveWorkerModel(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return placedEnvValue(env, WORKER_MODEL_ENV_KEY) ?? undefined;
 }
 
 // 既定と同じ値が置かれた場合も含める: 答えるのは差し替えの承認が置かれているかで、値の比較ではないため
@@ -386,7 +387,7 @@ export function placedManagerModels(
   return (
     [
       { key: MANAGER_MODEL_ENV_KEY, fallback: MANAGER_MODEL },
-      { key: WORKER_MODEL_ENV_KEY, fallback: WORKER_MODEL },
+      { key: WORKER_MODEL_ENV_KEY, fallback: WORKER_MODEL_UNSET_LABEL },
     ] as const
   ).flatMap(({ key, fallback }) => {
     const value = placedEnvValue(env, key);
@@ -395,7 +396,7 @@ export function placedManagerModels(
 }
 
 // 既存の `import { … } from './runner.js'`（試験・manager.ts・index.ts）を壊さない再 export。本体は runner-actor-keys.ts
-export { ONE_SHOT_ALLOW_TTL_MS, WORKER_AGENT_NAME, brief } from './runner-actor-keys.js';
+export { ONE_SHOT_ALLOW_TTL_MS, DEFAULT_SUBAGENT_TYPE, brief } from './runner-actor-keys.js';
 
 // 既存の `import { … } from './runner.js'`（試験・manager.ts）を壊さない再 export。本体は runner-decide-answer.ts
 export { decideAnswer, hasNegationMarker, inferDecision } from './runner-decide-answer.js';
@@ -686,6 +687,8 @@ export interface RunnerHost {
     synthetic?: boolean,
   ): Promise<boolean>;
   answer(managerId: string, answer: RunnerAnswerCommand): Promise<RunnerAnswerOutcome>;
+  /** 走っているセッションの以後のターンのモデルを切り替える。セッションが無ければ `false`。SDK が受け付けなければ投げる。 */
+  setModel(managerId: string, model: string): Promise<boolean>;
   /** `keepPeers`: 鍵の付け替えのための畳み。peer を閉じずに預け、同じ担当の resume で引き継ぐ（#4734）。 */
   stop(managerId: string, options?: { keepPeers?: boolean }): Promise<void>;
   list(): RunnerManagerState[];
@@ -2320,6 +2323,14 @@ class Host implements RunnerHost {
     return session.answer(answer);
   }
 
+  async setModel(managerId: string, model: string): Promise<boolean> {
+    const session = this.#sessions.get(managerId);
+    // 畳み中は切り替えない: 畳まれるセッションへ切り替えを「届けた」と言うと、次の resume が古いモデルへ戻るため
+    if (!session || session.stopping) return false;
+    await session.setModel(model);
+    return true;
+  }
+
   async stop(managerId: string, options: { keepPeers?: boolean } = {}): Promise<void> {
     // 鍵の付け替えのためでない停止（人間・クローンが止めた）では、前に預かった peer も閉じる（#4734）
     // 預けた peer を閉じ終えるのを待ってからセッションを止めない: 間に待ちが挟まると「止めると決めた」印が立つ前に子が終わり、止め方どおりの SIGTERM を異常終了と言うため（#4488）。止める指示を先に出し、閉じるのは並べて待つ
@@ -2729,7 +2740,8 @@ class RunnerSession {
   readonly #credentials: CredentialStore | undefined;
   readonly #agentToken: string | undefined;
   // セッションを作るときに凍る（`agentToken` と同じ）。鍵の回転の開き直しも同じ値で開く: 途中で設定を変えても走っているセッションは変わらない
-  readonly #models: PlacedModels | undefined;
+  // 例外はデーモンの `setModel`（委譲ごとの切り替え）だけ: 切り替えた後の開き直し（鍵の回転・手が空いて畳んだ CLI の起こし直し）が古いモデルへ戻らないよう、manager を書き換える
+  #models: PlacedModels | undefined;
   readonly #permissionMode: ManagerPermissionMode;
   readonly #bashGuard: BashGuardMode;
   readonly #bashGuardInspector: RunnerBashGuard;
@@ -2951,10 +2963,13 @@ class RunnerSession {
     this.#id = options.managerId;
     this.#request = options.request;
     this.#cwd = options.cwd;
-    this.#emit = options.emit;
+    // 出口は1か所（#7032）: `note` の本文はここで伏せる。個々の `#note(...)` の呼び出し元（失敗の理由・パス・SDK の文言など、値が混ざりうる所）を数えて回ると漏れが出るため。伏せ済みの本文に重ねても同じ印になるだけで害は無い
+    // 運び先が別の経路（`external_output`・出し箱）は、その経路の出す所で伏せる
+    this.#emit = (event) =>
+      options.emit(event.type === 'note' ? this.#redactNoteEvent(event) : event);
     this.#workerTools = new WorkerToolWatch(
       options.managerId,
-      options.emit,
+      this.#emit,
       options.workerToolWatchClock,
     );
     this.#driver = new ClaudeManagerDriver(
@@ -3042,6 +3057,7 @@ class RunnerSession {
       managerId: this.#id,
       wakeForFinishedBackgroundTaskOutputs: () => this.#wakeForFinishedBackgroundTaskOutputs(),
       deliverPeerNotices: () => this.#deliverPeerNotices(),
+      redactText: (text) => this.#secretValueRedactor().redactText(text),
     });
     this.#requestQueue = new RunnerRequestQueue({
       sdkSession: this.#sdkSession,
@@ -3214,6 +3230,22 @@ class RunnerSession {
       ...(answer.decision === undefined ? {} : { decision: answer.decision }),
     });
     return { delivered: true, decision: unreadable ? 'unreadable' : decision };
+  }
+
+  /**
+   * 以後のターンのマネージャーのモデルを切り替える。CLI が開いていれば SDK の `setModel` を呼び、受け付けられたときだけ `#models` を書き換える
+   * （先に書くと、SDK が断ったのに開き直しだけ新しいモデルになる）。CLI を畳んでいる間（手が空いた担当）は開き直しが `#models` を読むので書くだけでよい。
+   * 口を持たない駆動役（Codex・`setModel` の無い Query）は投げる: 黙って成功にすると、切り替えていないのに記録だけ新しいモデルになる。
+   */
+  async setModel(model: string): Promise<void> {
+    const query = this.#sdkSession.query;
+    if (query !== null) {
+      if (query.setModel === undefined) {
+        throw new Error('この担当の駆動役はモデルの切り替えの口を持たない（切り替えていない）');
+      }
+      await query.setModel(model);
+    }
+    this.#models = { ...this.#models, manager: model };
   }
 
   // 戻り値を3状態にしない: 他パッケージからも見える公開面へ波及するため（3状態は `#readTranscript` が持つ）
@@ -3826,12 +3858,24 @@ class RunnerSession {
     const token = tools.host.register(
       () =>
         createManagerToolsMcpServer({
-          record: (input) =>
+          // マネージャーが書いた本文（`where`・`summary`）は平文でデーモンの記録へ残るので、子が持つ秘密の値は伏せて運ぶ（#7032）。
+          // `kind` も同じ関数を通す（自由文字列のため）。`at` は自前の時刻
+          record: (input) => {
+            const redactor = this.#secretValueRedactor();
             this.#emit({
               type: 'external_output',
               managerId: this.#id,
-              output: { ...input, at: new Date().toISOString() },
-            }),
+              output: {
+                ...input,
+                kind: redactor.redactText(input.kind),
+                where: redactor.redactText(input.where),
+                ...(input.summary === undefined
+                  ? {}
+                  : { summary: redactor.redactText(input.summary) }),
+                at: new Date().toISOString(),
+              },
+            });
+          },
           managerId: this.#id,
           // 出し箱が無い構成では道具を出さない（プロンプトも同じ判定で `cp` の案内のままにする）
           ...(this.#outboxDir === undefined
@@ -3997,7 +4041,6 @@ class RunnerSession {
         // 置かれたモデルを peer に効かせない: ホストの provider のものなので、名指しが無ければ各 provider の既定に任せるため
         model: parts.model ?? resolveManagerModel({}),
         modelPlaced: parts.model !== undefined,
-        workerModel: resolveWorkerModel({}),
         // `strictApprovals` を載せない: 載せると構えが `default` / `untrusted` に締まるため
         permissionMode: binding.session.#permissionMode,
         // peer の生ログを預けない: マネージャーの生ログと混ぜないため
@@ -4012,7 +4055,7 @@ class RunnerSession {
             managerId: binding.session.#id,
             actor: peerActorOf(binding.session.#id, provider),
             tool: record.toolName ?? '(不明)',
-            input: record.toolInput,
+            input: binding.session.#redactToolInput(record.toolInput),
           });
           return { kind: 'continue' };
         },
@@ -4103,7 +4146,7 @@ class RunnerSession {
     this.#reportLanguageMisconfigNoted = message;
     this.#note(
       `報告の言語を掛けていない: ${message}。直すまで、英語の文の知らせも、` +
-        '担当・作業者のプロンプトへの言語の指示も掛けない（指示は直した後に開くセッションから入る）。#4965 #4977',
+        '担当のプロンプトへの言語の指示も掛けない（指示は直した後に開くセッションから入る）。#4965 #4977',
     );
   }
 
@@ -4141,7 +4184,6 @@ class RunnerSession {
       systemPromptAppend: withReportLanguageParagraph(
         buildManagerSystemPrompt({
           managerId: this.#id,
-          workerName: WORKER_AGENT_NAME,
           ...(peerEntry === undefined
             ? {}
             : { peer: peerModels === undefined ? {} : { models: peerModels } }),
@@ -4153,12 +4195,12 @@ class RunnerSession {
         }),
         reportLanguage,
       ),
-      workerAgentName: WORKER_AGENT_NAME,
-      // 作業者にも足す: 作業者は担当の system prompt を継がないため
-      workerPrompt: withReportLanguageParagraph(buildWorkerPrompt(bashGuards), reportLanguage),
       ...(reportLanguage === 'off' ? {} : { reportLanguage }),
-      // 省略しない: SDK の既定は親の継承で、省くとマネージャーを差し替えた人が作業者まで巻き添えで動かすため
-      workerModel: this.#models?.worker ?? resolveWorkerModel(this.#env),
+      // 人間が置いたときだけ渡す（設定画面・CLI の worker 層が先、無ければ `ALTEROID_WORKER_MODEL`）。置かれていなければ省く: 作業者は Claude Code 標準のサブエージェントで、モデルはマネージャーを継ぐ
+      ...(() => {
+        const worker = this.#models?.worker ?? resolveWorkerModel(this.#env);
+        return worker === undefined ? {} : { workerModel: worker };
+      })(),
       cwd: this.#cwd,
       env: childEnv,
       managerAutoMemoryEnabled: resolveManagerAutoMemoryEnabled(this.#env),
@@ -4555,19 +4597,39 @@ class RunnerSession {
         limits: readAttachmentLimits().limits,
         maxLargeFileBytes: this.#attachmentStageLimit,
       });
+      // 名前と理由は表示用だけを伏せる（#7032）: デーモンは `fileId` で開くので、名前を変えても取り出しは壊れない
+      const redactor = this.#secretValueRedactor();
       return {
-        ...(collected.files.length === 0 ? {} : { files: collected.files }),
-        ...(collected.rejectedFiles.length === 0 ? {} : { rejectedFiles: collected.rejectedFiles }),
+        ...(collected.files.length === 0
+          ? {}
+          : {
+              files: collected.files.map((file) => ({
+                ...file,
+                name: redactor.redactText(file.name),
+              })),
+            }),
+        ...(collected.rejectedFiles.length === 0
+          ? {}
+          : {
+              rejectedFiles: collected.rejectedFiles.map((file) => ({
+                name: redactor.redactText(file.name),
+                reason: redactor.redactText(file.reason),
+              })),
+            }),
       };
     } catch (error) {
       const reason = reasonOf(error);
       this.#note(`出し箱を取り込めなかった: ${reason}`);
+      const redactor = this.#secretValueRedactor();
       return {
         rejectedFiles: outboxCollectFailureRefusals(
           this.#outboxRoot,
           this.#id,
           `出し箱を取り込めなかった（${reason}）。ファイルは出し箱に残っている`,
-        ),
+        ).map((file) => ({
+          name: redactor.redactText(file.name),
+          reason: redactor.redactText(file.reason),
+        })),
       };
     }
   }
@@ -5511,7 +5573,9 @@ class RunnerSession {
       type: 'report',
       managerId: this.#id,
       ...(reportId === undefined ? {} : { reportId }),
-      text: said.length > 0 ? unreportedText(said, reason) : outboxOnlyUnreportedText(reason),
+      text: this.#secretValueRedactor().redactText(
+        said.length > 0 ? unreportedText(said, reason) : outboxOnlyUnreportedText(reason),
+      ),
       status,
       unreported: { reason },
       ...outbox,
@@ -6161,6 +6225,23 @@ class RunnerSession {
     return createSecretValueRedactor({ env, alwaysSecret: this.#credentials?.values() ?? {} });
   }
 
+  // `tool_use` の入力を生で運ばない: 生ログは伏せて残るのに、デーモンの日誌へ入る入力が平文だと、Bash の出力から写った値がそこに残るため
+  #redactToolInput(input: unknown): unknown {
+    return this.#secretValueRedactor().redactEntries([input])[0];
+  }
+
+  // `note` の本文と判断の根拠（日誌へ平文で残る）。他の欄は件数・真偽・伏せ済みの原文で、値は載らない
+  #redactNoteEvent(event: Extract<RunnerEvent, { type: 'note' }>): RunnerEvent {
+    const redactor = this.#secretValueRedactor();
+    return {
+      ...event,
+      text: redactor.redactText(event.text),
+      ...(event.decision === undefined
+        ? {}
+        : { decision: { grounds: redactor.redactText(event.decision.grounds) } }),
+    };
+  }
+
   // 生の入力を保持しない（伏せ字済みの先頭だけ）: 忘れるまでの間ずっと鍵が入りうる文字列を抱え、`onForget` の日誌行へ滲み出る経路も増えるため
   #capturePreToolInputHead(record: AgentPreToolRecord): void {
     if (record.toolUseId === undefined) return;
@@ -6207,7 +6288,7 @@ class RunnerSession {
       managerId: this.#id,
       actor: actorOf(this.#id, record),
       tool: record.toolName ?? '(不明)',
-      input: record.toolInput,
+      input: this.#redactToolInput(record.toolInput),
     });
 
     this.#recordBackgroundTaskOwner(record.toolResponse, record.agentId, record.toolInput);

@@ -1,4 +1,4 @@
-import type { CloneHost, ModelTrialResult, Stores } from '@alteroid/core';
+import type { CloneHost, ModelCandidatesRead, ModelTrialResult, Stores } from '@alteroid/core';
 import {
   MODEL_SETTINGS_APPLIES_FROM,
   captureStderr,
@@ -50,8 +50,13 @@ function fakeClone(): CloneHost {
   } as unknown as Partial<CloneHost>);
 }
 
-function buildApp(used: Stores = stores, env: NodeJS.ProcessEnv = {}) {
+function buildApp(
+  used: Stores = stores,
+  env: NodeJS.ProcessEnv = {},
+  modelCandidates?: () => Promise<ModelCandidatesRead>,
+) {
   return createApp({
+    ...(modelCandidates === undefined ? {} : { modelCandidates }),
     clone: fakeClone(),
     stores: used,
     token: 'test-token',
@@ -103,6 +108,82 @@ beforeEach(() => {
   stores = createMemoryStores();
   trialResult = { kind: 'ok' };
   trialCalls = [];
+});
+
+describe('GET /model-settings/models', () => {
+  const candidates = async (modelCandidates?: () => Promise<ModelCandidatesRead>) => {
+    const response = await buildApp(stores, {}, modelCandidates).request('/model-settings/models', {
+      headers: OPERATOR,
+    });
+    expect(response.status).toBe(200);
+    return (await response.json()) as Record<string, unknown>;
+  };
+
+  it('取れた一覧を、id・表示名・説明・出所と、取れなかった出所と、当てはまる層つきで返す', async () => {
+    const models = [
+      {
+        id: 'opus',
+        sources: ['sdk' as const],
+        resolvedModel: 'claude-opus-5-6',
+        displayName: 'Opus',
+        description: 'Opus 5.6',
+      },
+      { id: 'claude-opus-5-5', sources: ['usage_ledger' as const] },
+    ];
+    const unavailableSources = [{ source: 'models_api' as const, reason: '403' }];
+    expect(
+      await candidates(() => Promise.resolve({ state: 'ok', models, unavailableSources })),
+    ).toMatchObject({
+      state: 'ok',
+      layers: ['clone', 'manager', 'worker'],
+      models,
+      unavailableSources,
+    });
+  });
+
+  it('口が unavailable を返したときは、その理由をそのまま返し、一覧の欄を作らない（古い形の応答）', async () => {
+    expect(
+      await candidates(() => Promise.resolve({ state: 'unavailable', reason: '鍵が無い' })),
+    ).toEqual({ state: 'unavailable', reason: '鍵が無い' });
+  });
+
+  // 反転: 以前は未配線・throw のとき `state: 'unavailable'` を返した。組み込みの候補を必ず出すようになり、
+  // 取れなかった理由は `unavailableSources` へ残る（理由が消えていないことは同じ）。
+  it('未配線・取得が throw のときも、組み込みの候補を ok で返し、sdk と models_api の両方に理由を残す', async () => {
+    const builtinIds = [
+      'claude-opus-5-6',
+      'claude-opus-5-5',
+      'claude-fable-5-2',
+      'claude-sonnet-5-6',
+      'claude-sonnet-5-5',
+      'claude-haiku-5-5',
+    ];
+    for (const read of [
+      await candidates(() => Promise.reject(new Error('boom'))),
+      await candidates(),
+    ]) {
+      expect(read).toMatchObject({ state: 'ok', layers: ['clone', 'manager', 'worker'] });
+      const models = read.models as { id: string; sources: string[] }[];
+      expect(models.map((m) => m.id)).toEqual(builtinIds);
+      expect(models.every((m) => m.sources.join() === 'builtin')).toBe(true);
+      const missing = read.unavailableSources as { source: string; reason: string }[];
+      expect(missing.map((m) => m.source)).toEqual(['sdk', 'models_api']);
+      expect(missing[0]?.reason).toBe(missing[1]?.reason);
+      expect(missing[0]?.reason.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('一覧に無い id の指定も、断らず・消さずに返す', async () => {
+    const app = buildApp(stores, {}, () =>
+      Promise.resolve({
+        state: 'ok',
+        models: [{ id: 'opus', sources: ['sdk'] }],
+        unavailableSources: [],
+      }),
+    );
+    expect((await put(app, 'manager', { model: 'claude-opus-5-5' })).status).toBe(200);
+    expect(settingOf(await read(app), 'manager')?.model).toBe('claude-opus-5-5');
+  });
 });
 
 describe('GET /model-settings', () => {

@@ -15,6 +15,7 @@ import { stdout } from './terminal-out.js';
 // デーモンの応答の型から導く（型付きクライアントの `InferResponseType`）: 手で写さない。欄が増えたら tsc が教える
 // 型だけ: 実行時は `fetchDaemon` で撃つ（層の名前を検証せずそのまま path へ渡すため、`hc` の型付き path は使わない）
 type ModelSettingsView = InferResponseType<DaemonClient['model-settings']['$get'], 200>;
+type ModelCandidatesView = InferResponseType<DaemonClient['model-settings']['models']['$get'], 200>;
 type LayerView = ModelSettingsView['layers'][number];
 type UpdateView = InferResponseType<DaemonClient['model-settings'][':layer']['$put'], 200>;
 type Verification = UpdateView['verification'];
@@ -167,6 +168,71 @@ export async function modelShowCommand(options: ModelJsonOptions = {}): Promise<
   stdout.write(
     options.json === true ? `${JSON.stringify(view, null, 2)}\n` : `${renderModelSettings(view)}\n`,
   );
+}
+
+const CANDIDATE_SOURCE_LABEL: Readonly<Record<string, string>> = {
+  sdk: 'SDK',
+  models_api: 'Models API',
+  usage_ledger: '利用の台帳（いま使えるとは限らない）',
+  builtin: '組み込みの一覧（alteroid が持つ。使えるかは保存時に確かめる）',
+};
+
+const candidateSourceLabel = (source: string): string => CANDIDATE_SOURCE_LABEL[source] ?? source;
+
+export function renderModelCandidates(
+  read: Extract<ModelCandidatesView, { state: 'ok' }>,
+  settings: ModelSettingsView,
+): string {
+  const lines = [`選べるモデル（${read.layers.join(' / ')} で共通）`];
+  for (const model of read.models) {
+    const resolved = model.resolvedModel === undefined ? '' : `（いまは ${model.resolvedModel}）`;
+    const about = [model.displayName, model.description].filter((text) => text !== undefined);
+    lines.push(
+      `  ${model.id}${resolved}${about.length === 0 ? '' : `  ${about.join(' — ')}`}  [${model.sources.map(candidateSourceLabel).join('・')}]`,
+    );
+  }
+  for (const { source, reason } of read.unavailableSources) {
+    lines.push(`⚠ ${candidateSourceLabel(source)} からは取れなかった: ${redactError(reason)}`);
+  }
+  lines.push('', 'いまの指定');
+  for (const layer of settings.layers) {
+    const unlisted =
+      layer.setting !== undefined &&
+      layer.setting !== null &&
+      !read.models.some((model) => model.id === layer.setting?.model);
+    lines.push(
+      `  ${layer.layer}: ${layer.setting?.model ?? describeSetting(settings, layer)}${unlisted ? '（一覧に無い）' : ''}`,
+    );
+  }
+  lines.push(
+    '',
+    read.note,
+    '一覧に無い id も alteroid model set で指定できる（保存の前に確かめる）',
+  );
+  return lines.join('\n');
+}
+
+export async function modelModelsCommand(options: ModelJsonOptions = {}): Promise<void> {
+  const target = await resolveTarget();
+  if (target.note !== null) {
+    stdout.write(`${target.note}\n`);
+    return;
+  }
+  const response = await fetchDaemon(target, '/model-settings/models');
+  if (!response.ok) {
+    throw await describeFailure(response, target, '選べるモデルの一覧を読めませんでした');
+  }
+  const read = (await response.json()) as ModelCandidatesView;
+  if (options.json === true) stdout.write(`${JSON.stringify(read, null, 2)}\n`);
+  if (read.state !== 'ok') {
+    // 非0にする: スクリプトが「候補なし」と読まないため
+    throw new Error(
+      `選べるモデルの一覧を取れなかった（候補が無いのではない）: ${redactError(read.reason)}\n` +
+        'モデル id が分かっていれば、alteroid model set <layer> <model> でそのまま指定できる',
+    );
+  }
+  if (options.json === true) return;
+  stdout.write(`${renderModelCandidates(read, await readView(target))}\n`);
 }
 
 // 前の値: 指定が読めなかったことを、環境変数の既定とは言わない

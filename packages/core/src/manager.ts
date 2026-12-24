@@ -13,8 +13,12 @@ import { DAEMON_RUNNER_REGISTRY_SOURCE } from './daemon-self-notice.js';
 import type { DenialRenotifier } from './denial-renotify.js';
 import type { ModelSettingsRead } from './model-settings.js';
 import {
+  delegationModelRefusedMessage,
+  delegationModelSwitchRefusedMessage,
+  placedModelsOf,
   placementFromSettings,
   placementRefusedMessage,
+  withDelegationManagerModel,
   type ModelPlacement,
   type PlacedModels,
 } from './model-placement.js';
@@ -94,6 +98,7 @@ import {
   isRetryableRunnerError,
   listRunnerManagers,
   RUNNER_CAPABILITY_MANAGER_OUTBOX,
+  RUNNER_CAPABILITY_MANAGER_SET_MODEL,
   RUNNER_CAPABILITY_MODEL_PLACEMENT,
   RUNNER_CAPABILITY_MANAGER_PEERS,
   RunnerHttpError,
@@ -247,7 +252,7 @@ import type { PendingToolUse } from './turn-end-probe.js';
  * （north_star 禁止2）なので実行環境を分ける。記録を書けるのは、鍵を持つデーモンだけ。
  */
 
-export { MANAGER_MODEL, WORKER_MODEL, WORKER_AGENT_NAME, WITHHELD_ENV_KEYS } from './runner.js';
+export { MANAGER_MODEL, DEFAULT_SUBAGENT_TYPE, WITHHELD_ENV_KEYS } from './runner.js';
 
 export interface ManagerStartInput {
   request: string;
@@ -277,6 +282,12 @@ export interface ManagerStartInput {
    * 前任が終わっていないとき（running / waiting_human / 生きている done）は断る: 止めるのはクローンの判断で、黙って止めない。
    */
   supersedes?: string;
+  /**
+   * この委譲 1 本のマネージャーのモデル（`manager_start` の `model`）。Web/CLI の設定より優先し、台帳の `modelPlacement` に出所 `delegation` で残す。
+   * 候補の一覧に在るか・使えるかの確認は呼び出し元（道具）が済ませる。ここでは確かめない。省けば設定、無ければ runner の環境変数。
+   * `model-placement` を名乗らない runner には、環境変数へ黙って落とさず起こさない。
+   */
+  model?: string;
 }
 
 /**
@@ -872,7 +883,38 @@ export interface ManagerSendOptions {
    * 日誌の確認と実際に答えた確認がずれうる。
    */
   beforeAnswer?: (pending: { requestId: string; summary: string }) => Promise<void>;
+  /**
+   * この委譲のマネージャーのモデル（`manager_send` の `model`）。以後のターンがこのモデルになる。
+   * 止まっている委譲（resume で入り直す）は記録を書き換えて resume に載せる。走っている委譲（確認への回答を含む）は runner の `setModel` で切り替える
+   * （`manager-set-model` を名乗らない runner には、本文も届けずに断る）。省けば、その委譲に前回指定した値を保つ（記録のまま）。
+   * 候補の一覧に在るか・使えるかの確認は呼び出し元（道具）が済ませる。
+   */
+  model?: string;
 }
+
+/**
+ * `ManagerSendOptions.model` を処理した結果の、返り値の `detail` への足し書き。
+ * `always` は結果に関わらず足す（モデルを切り替えた・切り替えられなかった事実）。`undelivered` は本文が届かなかった回にだけ足す
+ * （指定は記録に残したので、次の再開から効く、という事実。届いた回に足すと、届いたことと指定の話が混ざる）。
+ */
+interface DelegationModelNote {
+  always?: string;
+  undelivered?: string;
+  /**
+   * 記録を書き換えただけで、まだ runner のセッションへは効いていない（止まっている委譲。resume が載せる）。
+   * resume が runner の生きた旧プロセスへ合流しただけだった回（`models` は新しいセッションを作るときしか読まれない）に、切り替えを打ち直すために持つ。
+   */
+  pendingResume?: { model: string; previous: ModelPlacement | undefined };
+}
+
+/** 委譲ごとのモデルの指定をどの経路で効かせるか。 */
+type DelegationModelRoute =
+  /** 確認への回答。runner がセッションを持っていなければ断る（回答の宛先が無い）。 */
+  | 'answer'
+  /** 台帳が `attached`。runner の `setModel` で切り替える。runner がセッションを持っていなければ、記録の書き換え（resume が載せる）へ落ちる。 */
+  | 'attached'
+  /** セッションが無い。記録を書き換えて resume に載せる。 */
+  | 'resume';
 
 /**
  * 記録が嘘をつかないためだけの値で、止まり方は誰が押しても同じ（1本の道を通る）。
@@ -2021,7 +2063,8 @@ class Pool implements ManagerPool {
         this.#postReport(managerId, text);
       },
       assignToken: (record, prior, container) => this.#assignToken(record, prior, container),
-      assertModelPlacement: (runner, placed) => this.#assertModelPlacement(runner, placed),
+      assertModelPlacement: (runner, placed, delegationModel) =>
+        this.#assertModelPlacement(runner, placed, delegationModel),
       rememberTokenIdentity: (managerId) => {
         this.#rememberTokenIdentity(managerId);
       },
@@ -2369,8 +2412,14 @@ class Pool implements ManagerPool {
 
     const { record, lease } = this.#newStartRecord(input, runner, managerId, cwd, now, at);
     // 設定の読みと能力の確認は台帳に跡を残す前に済ませる: 断るなら、起こさず台帳にも残さない
-    const placed = await this.#modelsToPlace(runner, managerId);
-    if (placed !== undefined) record.job.modelPlacement = { ...placed, placedAt: at };
+    const placed = await this.#modelsToPlace(runner, managerId, input.model);
+    if (placed !== undefined) {
+      record.job.modelPlacement = {
+        ...placed,
+        placedAt: at,
+        ...(input.model === undefined ? {} : { managerOrigin: 'delegation' as const }),
+      };
+    }
     const assigned = await this.#assignToken(record, undefined, runner.runnerId);
     this.#records.set(managerId, record);
     this.#rememberTokenIdentity(managerId);
@@ -2598,12 +2647,38 @@ class Pool implements ManagerPool {
     return sent;
   }
 
-  /** 届け方（`mode` ほか）は `SendDelivery`。 */
-  async #sendInFlight(
+  /**
+   * 届け方（`mode` ほか）は `SendDelivery`。
+   * `async` にしない（`#send` と同じ理由）: モデルの指定が無い送信は、今までと同じ promise をそのまま返す。
+   */
+  #sendInFlight(
     managerId: string,
     message: string,
     options: ManagerSendOptions,
     delivery: SendDelivery,
+  ): Promise<ManagerSendResult> {
+    if (options.model === undefined) {
+      return this.#sendCore(managerId, message, options, delivery, {});
+    }
+    const modelNote: DelegationModelNote = {};
+    return this.#sendCore(managerId, message, options, delivery, modelNote).then((result) => {
+      const delivered = result.outcome === 'delivered' || result.outcome === 'answered';
+      const notes = [
+        ...(modelNote.always === undefined ? [] : [modelNote.always]),
+        ...(delivered || modelNote.undelivered === undefined ? [] : [modelNote.undelivered]),
+      ];
+      return notes.length === 0
+        ? result
+        : { ...result, detail: `${result.detail}\n${notes.join('\n')}` };
+    });
+  }
+
+  async #sendCore(
+    managerId: string,
+    message: string,
+    options: ManagerSendOptions,
+    delivery: SendDelivery,
+    modelNote: DelegationModelNote,
   ): Promise<ManagerSendResult> {
     const { mode } = delivery;
     // 鍵の回転の起こし直しは alteroid だけで組んだ1通。`caller`（クローンの言葉）と `held-delivery`（預かったクローンの言葉の届け直し）は依頼者の言葉なので、先頭に alteroid の注記が付いても synthetic にしない
@@ -2635,6 +2710,18 @@ class Pool implements ManagerPool {
           '確認への回答（requestId / decision を付けた送信）には添付を載せられない。' +
           '何も送っていない。回答は添付なしで送り、添付は追加指示として別に送ること。',
       };
+    }
+    // 添付を押す前に断る: 断った回に、置き場へ残るファイルを作らないため
+    if (options.model !== undefined) {
+      const refusedModel = await this.#applyDelegationModel(
+        record,
+        runner,
+        managerId,
+        options.model,
+        pending ? 'answer' : record.attached ? 'attached' : 'resume',
+        modelNote,
+      );
+      if (refusedModel !== undefined) return refusedModel;
     }
     if (!pending && sendAttachments.length > 0) {
       const refusedAttachments = await this.#refuseOrStageAttachments(
@@ -2720,6 +2807,13 @@ class Pool implements ManagerPool {
       );
       if ('outcome' in reentry) return reentry;
       reentered = reentry.reentered;
+      // resume が生きた旧プロセスへ合流しただけの回は、`models` が読まれていない（新しいセッションを作るときしか読まない）: 切り替えを打ち直す
+      if (
+        modelNote.pendingResume !== undefined &&
+        this.#resumeCore.hasResumedIntoLiveProcess(managerId)
+      ) {
+        await this.#switchModelAfterLiveResume(record, runner, managerId, modelNote);
+      }
     }
 
     /*
@@ -6112,7 +6206,12 @@ class Pool implements ManagerPool {
    * 設定が置かれているのに runner が `model-placement` を名乗っていなければ投げる: 古い runner は欄を捨てて環境変数のモデルで走るので、黙って別のモデルへ落ちるため。
    * 設定が読めないときは起こすのを止めず環境変数で起こすが、日誌に残す（黙らない）。
    */
-  async #modelsToPlace(runner: RunnerClient, managerId: string): Promise<PlacedModels | undefined> {
+  async #modelsToPlace(
+    runner: RunnerClient,
+    managerId: string,
+    // 委譲ごとの指定（`manager_start` の `model`）。マネージャーの層だけ設定より優先する。作業者の層は設定のまま
+    delegationModel?: string,
+  ): Promise<PlacedModels | undefined> {
     let read: ModelSettingsRead;
     try {
       read = await this.#stores.modelSettings.read();
@@ -6120,25 +6219,190 @@ class Pool implements ManagerPool {
       read = { state: 'unreadable', reason: reasonOf(error) };
     }
     const placement = placementFromSettings(read);
-    if (placement.kind === 'none') return undefined;
     if (placement.kind === 'unreadable') {
+      // 委譲ごとの指定がある回も日誌に残す: 指定のない作業者の層は、設定が置かれていても環境変数で起きるため
       await this.#journal({
         type: 'decision',
-        decision: `[${managerId}] モデルの設定が読めなかったので、runner の環境変数のモデルで起こした`,
+        decision: `[${managerId}] モデルの設定が読めなかったので、${delegationModel === undefined ? 'runner の環境変数のモデルで起こした' : '作業者は runner の環境変数のモデルで起こした（マネージャーは委譲ごとの指定）'}`,
         grounds: `読めなかった理由: ${placement.reason}。設定が置かれていても、読めない間は反映されない`,
       });
-      return undefined;
     }
-    await this.#assertModelPlacement(runner, placement.placed);
-    return placement.placed;
+    const fromSettings = placement.kind === 'placed' ? placement.placed : undefined;
+    if (delegationModel !== undefined) {
+      const placed: PlacedModels = { ...fromSettings, manager: delegationModel };
+      await this.#assertModelPlacement(runner, placed, delegationModel);
+      return placed;
+    }
+    if (fromSettings === undefined) return undefined;
+    await this.#assertModelPlacement(runner, fromSettings);
+    return fromSettings;
   }
 
-  async #assertModelPlacement(runner: RunnerClient, placed: PlacedModels): Promise<void> {
+  /** 切り替えの口を名乗り、かつ持っている runner のときだけ、その口を返す（名乗りを確かめずに古い runner へ打つと、404 が「セッションが無い」と区別できない）。 */
+  async #setModelPortOf(
+    runner: RunnerClient,
+  ): Promise<((managerId: string, model: string) => Promise<boolean>) | undefined> {
+    const port = runner.setModel?.bind(runner);
+    if (port === undefined) return undefined;
+    const capable =
+      this.runnerHasCapability(runner.runnerId, RUNNER_CAPABILITY_MANAGER_SET_MODEL) ||
+      ((await this.#awaitHello(runner.runnerId)) &&
+        this.runnerHasCapability(runner.runnerId, RUNNER_CAPABILITY_MANAGER_SET_MODEL));
+    return capable ? port : undefined;
+  }
+
+  async #journalDelegationModel(managerId: string, model: string, how: string): Promise<void> {
+    await this.#journal({
+      type: 'decision',
+      decision: `[${managerId}] マネージャーのモデルを ${model} にした（${how}）`,
+      grounds:
+        'クローンが manager_send で、この委譲だけのモデルを指定した（候補の一覧にあり、本物の1ターンで使えると確かめた id）',
+    });
+  }
+
+  /**
+   * `manager_send` の `model` を効かせる。断るなら結果を返し（本文は届けない・記録は書き換えない）、通れば `undefined`。
+   * 走っているセッション（`answer` / `attached`）は runner の `setModel` で切り替え、成功してから記録を書く。止まっている委譲（`resume`）は記録を書き換えて resume に載せる。
+   * 同じ値の指定は何も切り替えない（出所だけ委譲ごとの指定にする）。
+   */
+  async #applyDelegationModel(
+    record: ManagerRecord,
+    runner: RunnerClient,
+    managerId: string,
+    model: string,
+    route: DelegationModelRoute,
+    note: DelegationModelNote,
+  ): Promise<ManagerSendResult | undefined> {
+    const current = record.job.modelPlacement;
+    if (current?.manager === model) {
+      if (current.managerOrigin !== 'delegation') {
+        record.job.modelPlacement = { ...current, managerOrigin: 'delegation' };
+        await this.#persist(record);
+      }
+      note.always = `（マネージャーのモデルは既に ${model}。切り替えていない）`;
+      return undefined;
+    }
+    const at = this.#nowIso();
+    if (route !== 'resume') {
+      const setModel = await this.#setModelPortOf(runner);
+      if (setModel === undefined) {
+        return {
+          outcome: 'unknown',
+          detail: delegationModelSwitchRefusedMessage(runner.runnerId, model),
+        };
+      }
+      let switched: boolean;
+      try {
+        switched = await setModel(managerId, model);
+      } catch (error) {
+        return {
+          outcome: 'unknown',
+          detail:
+            `マネージャーのモデルを ${model} へ切り替えられなかった（${reasonOf(error)}）。` +
+            '切り替えていないし、本文も届けていない。',
+        };
+      }
+      if (switched) {
+        record.job.modelPlacement = withDelegationManagerModel(current, model, at, 'switched');
+        await this.#persist(record);
+        await this.#journalDelegationModel(managerId, model, '走っているセッションを切り替えた');
+        note.always =
+          `マネージャーのモデルを ${model} へ切り替えた（以後のターンから。実際の id は次の init まで未観測で、` +
+          'manager_list の「実際」はそれまで空になる）';
+        note.undelivered = 'モデルの切り替えは済んでいる（本文だけが届いていない）';
+        return undefined;
+      }
+      if (route === 'answer') {
+        return {
+          outcome: 'unknown',
+          detail:
+            `runner がこの委譲のセッションを持っていないので、モデルを ${model} へ切り替えられなかった。` +
+            '確認への回答も届けていない。',
+        };
+      }
+      // runner がセッションを持っていない: 下の本文の送りが「無い」と見つけて resume へ落ちるので、記録の書き換えにする
+    }
+    try {
+      await this.#assertModelPlacement(
+        runner,
+        { ...placedModelsOf(current), manager: model },
+        model,
+      );
+    } catch (error) {
+      return {
+        outcome: 'unknown',
+        detail: `${reasonOf(error)}。モデルは変えていないし、本文も届けていない。`,
+      };
+    }
+    record.job.modelPlacement = withDelegationManagerModel(current, model, at, 'placed');
+    await this.#persist(record);
+    await this.#journalDelegationModel(managerId, model, '委譲の記録に残し、再開で載せる');
+    note.pendingResume = { model, previous: current };
+    note.always =
+      `マネージャーのモデル（${model}）を委譲の記録に残し、再開に載せた` +
+      '（再開できなかった回も記録は残り、次の再開から効く）。';
+    return undefined;
+  }
+
+  /** resume が生きた旧プロセスへ合流しただけだったので、`setModel` で打ち直す。切り替えられなければ記録を元へ戻し、そう言う（記録と実際を食い違わせない）。 */
+  async #switchModelAfterLiveResume(
+    record: ManagerRecord,
+    runner: RunnerClient,
+    managerId: string,
+    note: DelegationModelNote,
+  ): Promise<void> {
+    const pending = note.pendingResume;
+    if (pending === undefined) return;
+    let failure: string | undefined;
+    const setModel = await this.#setModelPortOf(runner);
+    if (setModel === undefined) {
+      failure = 'この runner は切り替えの口（manager-set-model）を名乗っていない';
+    } else {
+      try {
+        if (!(await setModel(managerId, pending.model))) {
+          failure = 'runner がこの委譲のセッションを持っていなかった';
+        }
+      } catch (error) {
+        failure = reasonOf(error);
+      }
+    }
+    if (failure === undefined) {
+      record.job.modelPlacement = withDelegationManagerModel(
+        pending.previous,
+        pending.model,
+        this.#nowIso(),
+        'switched',
+      );
+      note.always =
+        `マネージャーのモデルを ${pending.model} へ切り替えた（resume は runner の生きていたプロセスへ合流しただけだったので、` +
+        'setModel で切り替えた。以後のターンから）。';
+    } else {
+      if (pending.previous === undefined) delete record.job.modelPlacement;
+      else record.job.modelPlacement = pending.previous;
+      note.always =
+        `⚠ マネージャーのモデルを ${pending.model} へ切り替えられなかった（${failure}）。本文は生きていたプロセスへ届けたが、` +
+        'モデルは変わっていない。記録も元へ戻した。';
+    }
+    delete note.pendingResume;
+    await this.#persist(record);
+  }
+
+  /** `delegationModel` があるときは、設定向けの文言ではなく委譲ごとの指定向けの文言で断る（原因が違う）。 */
+  async #assertModelPlacement(
+    runner: RunnerClient,
+    placed: PlacedModels,
+    delegationModel?: string,
+  ): Promise<void> {
     const capable =
       this.runnerHasCapability(runner.runnerId, RUNNER_CAPABILITY_MODEL_PLACEMENT) ||
       ((await this.#awaitHello(runner.runnerId)) &&
         this.runnerHasCapability(runner.runnerId, RUNNER_CAPABILITY_MODEL_PLACEMENT));
-    if (!capable) throw new Error(placementRefusedMessage(runner.runnerId, placed));
+    if (capable) return;
+    throw new Error(
+      delegationModel === undefined
+        ? placementRefusedMessage(runner.runnerId, placed)
+        : delegationModelRefusedMessage(runner.runnerId, delegationModel),
+    );
   }
 
   /**

@@ -8,7 +8,8 @@ vi.mock('./target.js', async (importOriginal) => ({
     Promise.resolve({ baseUrl: 'http://127.0.0.1:4517', headers: {}, note: null, remote: false }),
 }));
 
-const { modelShowCommand, modelSetCommand, modelUnsetCommand } = await import('./model.js');
+const { modelModelsCommand, modelShowCommand, modelSetCommand, modelUnsetCommand } =
+  await import('./model.js');
 const { program } = await import('./index.js');
 const { renderManagerList } = await import('./chat.js');
 
@@ -156,6 +157,91 @@ describe('alteroid model show', () => {
     await modelShowCommand({ json: true });
 
     expect((JSON.parse(read()) as { appliesFrom: string }).appliesFrom).toBe(APPLIES_FROM);
+  });
+});
+
+describe('alteroid model models', () => {
+  const listed = {
+    state: 'ok',
+    layers: ['clone', 'manager', 'worker'],
+    models: [
+      {
+        id: 'opus',
+        sources: ['sdk'],
+        resolvedModel: 'claude-opus-5-6',
+        displayName: 'Opus',
+        description: 'Opus 5.6',
+      },
+      { id: 'claude-opus-5-6', sources: ['sdk', 'models_api'] },
+      { id: 'claude-sonnet-5-5', sources: ['usage_ledger'] },
+    ],
+    unavailableSources: [{ source: 'models_api', reason: '403 scope' }],
+    note: '3層で共通',
+  };
+
+  it('選べる id を表示名・説明・出所つきで並べ、取れなかった出所と、一覧に無いいまの指定はそう書く', async () => {
+    setReply('GET', '/model-settings/models', { status: 200, body: listed });
+    setReply('GET', '/model-settings', { status: 200, body: view() });
+    const read = captureStdout();
+
+    await modelModelsCommand();
+
+    const lines = read().split('\n');
+    expect(lines).toContain('選べるモデル（clone / manager / worker で共通）');
+    expect(lines).toContain('  opus（いまは claude-opus-5-6）  Opus — Opus 5.6  [SDK]');
+    expect(lines).toContain('  claude-opus-5-6  [SDK・Models API]');
+    expect(lines).toContain('  claude-sonnet-5-5  [利用の台帳（いま使えるとは限らない）]');
+    expect(lines).toContain('⚠ Models API からは取れなかった: 403 scope');
+    expect(lines).toContain('  clone: 未設定');
+    expect(lines).toContain('  manager: claude-opus-5-5（一覧に無い）');
+  });
+
+  it('組み込みの候補は出所「組み込みの一覧」で出し、SDK と同じ id は出所を並べ、取れなかった出所の理由も出す', async () => {
+    const BUILTIN = '組み込みの一覧（alteroid が持つ。使えるかは保存時に確かめる）';
+    setReply('GET', '/model-settings/models', {
+      status: 200,
+      body: {
+        ...listed,
+        models: [
+          { id: 'claude-opus-5-6', sources: ['sdk', 'builtin'] },
+          { id: 'claude-haiku-5-5', sources: ['builtin'], displayName: 'Claude Haiku 5.5' },
+        ],
+        unavailableSources: [
+          { source: 'sdk', reason: '鍵が無い' },
+          { source: 'models_api', reason: '鍵が無い' },
+        ],
+      },
+    });
+    setReply('GET', '/model-settings', { status: 200, body: view() });
+    const read = captureStdout();
+
+    await modelModelsCommand();
+
+    const lines = read().split('\n');
+    expect(lines).toContain(`  claude-opus-5-6  [SDK・${BUILTIN}]`);
+    expect(lines).toContain(`  claude-haiku-5-5  Claude Haiku 5.5  [${BUILTIN}]`);
+    expect(lines).toContain('⚠ SDK からは取れなかった: 鍵が無い');
+    expect(lines).toContain('⚠ Models API からは取れなかった: 鍵が無い');
+  });
+
+  it('--json は応答をそのまま出す', async () => {
+    setReply('GET', '/model-settings/models', { status: 200, body: listed });
+    const read = captureStdout();
+
+    await modelModelsCommand({ json: true });
+
+    expect(JSON.parse(read())).toEqual(listed);
+  });
+
+  it('取れなかったときは理由を出して失敗で終わる（--json は応答も出す）', async () => {
+    const body = { state: 'unavailable', reason: '鍵が無い' };
+    setReply('GET', '/model-settings/models', { status: 200, body });
+    const read = captureStdout();
+
+    await expect(modelModelsCommand()).rejects.toThrow(/取れなかった.*鍵が無い/);
+    expect(read()).toBe('');
+    await expect(modelModelsCommand({ json: true })).rejects.toThrow(/鍵が無い/);
+    expect(JSON.parse(read())).toEqual(body);
   });
 });
 
@@ -318,9 +404,9 @@ describe('alteroid model unset', () => {
 });
 
 describe('登録と委譲一覧', () => {
-  it('model show / set / unset が登録され、set は --force を受ける', () => {
+  it('model show / models / set / unset が登録され、set は --force を受ける', () => {
     const model = program.commands.find((c) => c.name() === 'model');
-    expect(model?.commands.map((c) => c.name())).toEqual(['show', 'set', 'unset']);
+    expect(model?.commands.map((c) => c.name())).toEqual(['show', 'models', 'set', 'unset']);
     const set = model?.commands.find((c) => c.name() === 'set');
     expect((set?.options ?? []).map((o) => o.long)).toContain('--force');
   });

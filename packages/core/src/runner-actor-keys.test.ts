@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { actorOf, digestOf, workerActorOf } from './runner-actor-keys.js';
-import { brief, ONE_SHOT_ALLOW_TTL_MS, WORKER_AGENT_NAME } from './runner.js';
+import { brief, DEFAULT_SUBAGENT_TYPE, ONE_SHOT_ALLOW_TTL_MS } from './runner.js';
 
 // 期待の値は「切り出し前の runner.ts の出力から生成した値」を目で読んで確かめたもの（仕様を先に書いたものではない）。
 // 生成に使った一時スクリプト: /tmp/mgr-3f15e37e-w128-tools/gen-values.mjs
@@ -55,17 +55,20 @@ describe('digestOf()', () => {
 });
 
 describe('workerActorOf() / actorOf()', () => {
-  it('workerActorOf: agentType が無いときは WORKER_AGENT_NAME', () => {
-    expect(workerActorOf('m1', undefined)).toBe('worker:m1:worker');
-    expect(workerActorOf('m1', undefined)).toBe(`worker:m1:${WORKER_AGENT_NAME}`);
+  // 元の名前は「agentType が無いときは WORKER_AGENT_NAME」（'worker:m1:worker'）。alteroid 独自の `worker` の定義をやめた（2026-12-24）ので、
+  // 型が読めないときの表示は標準の既定（general-purpose）へ反転した。型が在れば agentType をそのまま運ぶ（標準の Explore も同じ）。
+  it('workerActorOf: agentType が無いときは DEFAULT_SUBAGENT_TYPE、在ればそのまま', () => {
+    expect(workerActorOf('m1', undefined)).toBe('worker:m1:general-purpose');
+    expect(workerActorOf('m1', undefined)).toBe(`worker:m1:${DEFAULT_SUBAGENT_TYPE}`);
     expect(workerActorOf('m1', 'coder')).toBe('worker:m1:coder');
-    expect(workerActorOf('', undefined)).toBe('worker::worker');
+    expect(workerActorOf('m1', 'Explore')).toBe('worker:m1:Explore');
+    expect(workerActorOf('', undefined)).toBe('worker::general-purpose');
   });
 
   it('actorOf: agentId が無ければ manager（agentType があっても）、あれば worker（agentType の有無で名前が変わる）', () => {
     expect(actorOf('m1', {})).toBe('manager:m1');
     expect(actorOf('m1', { agentType: 'coder' })).toBe('manager:m1');
-    expect(actorOf('m1', { agentId: 'a1' })).toBe('worker:m1:worker');
+    expect(actorOf('m1', { agentId: 'a1' })).toBe('worker:m1:general-purpose');
     expect(actorOf('m1', { agentId: 'a1', agentType: 'coder' })).toBe('worker:m1:coder');
   });
 });
@@ -76,7 +79,7 @@ describe('定数', () => {
     expect(ONE_SHOT_ALLOW_TTL_MS).toBe(600000);
   });
 
-  it('WORKER_AGENT_NAME は worker', () => {
-    expect(WORKER_AGENT_NAME).toBe('worker');
+  it('DEFAULT_SUBAGENT_TYPE は Claude Code 標準の汎用のサブエージェント（alteroid 独自の名前ではない）', () => {
+    expect(DEFAULT_SUBAGENT_TYPE).toBe('general-purpose');
   });
 });

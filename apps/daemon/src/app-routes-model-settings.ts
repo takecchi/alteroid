@@ -4,12 +4,15 @@ import {
   MODEL_SETTING_LAYERS,
   MODEL_SETTINGS_APPLIES_FROM,
   WORKER_MODEL_ENV_KEY,
+  WORKER_MODEL_UNSET_LABEL,
+  builtinOnlyModelCandidates,
   decideCloneModel,
   isModelSettingLayer,
   noteDroppedRecord,
   parseModelSettingValue,
   placedCloneModel,
   resolveCloneModel,
+  type ModelCandidatesRead,
   type ModelSetting,
   type ModelSettingLayer,
   type ModelSettingsRead,
@@ -33,6 +36,7 @@ import {
   jsonResponse,
 } from './app-shared.js';
 import {
+  modelCandidatesResponseSchema,
   modelSettingsRefusedResponseSchema,
   modelSettingsResponseSchema,
   modelSettingsUpdateRequestSchema,
@@ -74,13 +78,20 @@ function envDefaultOf(
     };
   }
   const reported: { runnerId: string; label: string; model: string }[] = [];
+  let managerNamed = false;
   for (const entry of deps.runners?.entries() ?? []) {
     if (entry.runnerId === undefined) continue;
     const models = deps.clone.managers.runnerReportedModels(entry.runnerId);
+    if (models?.manager !== undefined) managerNamed = true;
     const model = layer === 'manager' ? models?.manager : models?.worker;
     if (model !== undefined) reported.push({ runnerId: entry.runnerId, label: entry.label, model });
   }
-  return reported.length === 0 ? { envKey, note: unreportedNote(layer) } : { envKey, reported };
+  if (reported.length > 0) return { envKey, reported };
+  // 作業者の層は既定を持たない: マネージャーを名乗る runner が作業者を名乗らないのは、人間がどこにも置いていないから（偽の値も 0 も作らない）
+  if (layer === 'worker' && managerNamed) {
+    return { envKey, note: WORKER_MODEL_UNSET_LABEL, inheritsManager: true };
+  }
+  return { envKey, note: unreportedNote(layer) };
 }
 
 function describeEnvDefault(envDefault: View['layers'][number]['envDefault']): string {
@@ -88,6 +99,7 @@ function describeEnvDefault(envDefault: View['layers'][number]['envDefault']): s
   if (envDefault.reported !== undefined) {
     return `環境変数の既定（${envDefault.reported.map((r) => `${r.label || r.runnerId}: ${r.model}`).join('、')}）`;
   }
+  if (envDefault.inheritsManager === true) return WORKER_MODEL_UNSET_LABEL;
   return '環境変数の既定（値は不明）';
 }
 
@@ -118,7 +130,9 @@ function effectiveOf(
     source: 'runner_env',
     note:
       read.state === 'ok'
-        ? `指定が無いので runner の環境変数 ${ENV_KEY_OF[layer]}（無ければ組み込みの既定）で起きる。値は runner が名乗ったもの（envDefault）`
+        ? layer === 'worker'
+          ? `指定が無いので runner の環境変数 ${ENV_KEY_OF[layer]} で起きる。それも無ければ ${WORKER_MODEL_UNSET_LABEL}（Claude Code 標準）。値は runner が名乗ったもの（envDefault）`
+          : `指定が無いので runner の環境変数 ${ENV_KEY_OF[layer]}（無ければ組み込みの既定）で起きる。値は runner が名乗ったもの（envDefault）`
         : `指定が読めない（${read.reason}）ので runner の環境変数で起こす`,
   };
 }
@@ -191,6 +205,21 @@ async function trialOf(deps: AppDeps, model: string): Promise<ModelTrialResult> 
   }
 }
 
+const CANDIDATES_NOTE =
+  '3層で共通（どの層も現役の同じ鍵で起き、一覧も保存前の確認も、その鍵でデーモンが聞く）。runner の版がデーモンと違う間は、runner の側で使えるモデルが違いうる';
+
+async function candidatesOf(deps: AppDeps): Promise<ModelCandidatesRead> {
+  // どの経路でも `unavailable` にせず、組み込みの候補を出す（取れなかった理由は `unavailableSources` に残す）
+  if (deps.modelCandidates === undefined) {
+    return builtinOnlyModelCandidates('モデルの一覧を聞く口がこの構成には配線されていない');
+  }
+  try {
+    return await deps.modelCandidates();
+  } catch (error) {
+    return builtinOnlyModelCandidates(`一覧の取得が失敗した（${kindOfError(error)}）`);
+  }
+}
+
 const layerParam = (raw: string): ModelSettingLayer | undefined =>
   isModelSettingLayer(raw) ? raw : undefined;
 
@@ -219,6 +248,39 @@ export function modelSettingsRoutes(deps: AppDeps) {
         },
       }),
       async (c) => c.json(modelSettingsResponseSchema.parse(await viewOf(deps))),
+    )
+
+    .get(
+      '/model-settings/models',
+      describeRoute({
+        tags: ['model-settings'],
+        summary: '選べるモデルの一覧を読む',
+        description:
+          '現役の認証トークンで、デーモンの SDK（`sdk`。帯の名前と、その解決先）と Models API（`models_api`。前の版も含む）に聞いて合流させる（推論は走らせない。同じ id は1件）。' +
+          'Models API から取れなかったときだけ、利用の台帳に直近で載ったモデル id（`usage_ledger`。いま使えるとは限らない）を足す。' +
+          'alteroid が組み込みで持つ候補（`builtin`。使えるかは報告されたものではない）は常に最後に足す。' +
+          '各候補の `sources` が出所、`unavailableSources` が取れなかった出所と理由。どの候補も、指定するときは `PUT` が同じ鍵で確かめる。' +
+          '鍵が無い・口が配線されていない・取得が失敗したときも、`state: "ok"` で組み込みの候補を返し、取れなかった理由は `unavailableSources` の `sdk` と `models_api` に残す' +
+          '（`state: "unavailable"` は古いデーモンが返す形として応答の型に残してある）。' +
+          '指定できる値をこの一覧へ絞るものではない（`PUT` は一覧に無い id も受け、保存の前に確かめる）。',
+        responses: {
+          200: jsonResponse(
+            '選べるモデル、または取れなかった理由。',
+            modelCandidatesResponseSchema,
+          ),
+          403: errorResponse(LOGGED_IN_WITHOUT_GRANT_DESCRIPTION),
+        },
+      }),
+      async (c) => {
+        const read = await candidatesOf(deps);
+        return c.json(
+          modelCandidatesResponseSchema.parse(
+            read.state === 'ok'
+              ? { ...read, layers: MODEL_SETTING_LAYERS, note: CANDIDATES_NOTE }
+              : read,
+          ),
+        );
+      },
     )
 
     .put(

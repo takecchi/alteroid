@@ -7,14 +7,9 @@ import { makeTempDirSync } from '../../../vitest.tmpdir.js';
 
 import { BASH_GUARD_ENV } from './bash-guard-mode.js';
 import { createProfileVessel } from './profile.js';
-import { buildManagerSystemPrompt, buildWorkerPrompt } from './prompt.js';
+import { buildManagerSystemPrompt } from './prompt.js';
 import { REPORT_LANGUAGE_ENV, REPORT_LANGUAGE_PROMPT_PARAGRAPH } from './report-language.js';
-import {
-  createRunnerHost,
-  WITHHELD_ENV_KEYS,
-  WORKER_AGENT_NAME,
-  type RunnerHost,
-} from './runner.js';
+import { createRunnerHost, WITHHELD_ENV_KEYS, type RunnerHost } from './runner.js';
 import type { RunnerEvent } from './runner-protocol.js';
 
 // ALTEROID_REPORT_LANGUAGE=ja のとき、担当・作業者のプロンプトに言語の段落を足し、SDK の settings.language を渡す（#4977）
@@ -103,14 +98,13 @@ async function open(
 
 const appendOf = (options: Options): string =>
   String((options.systemPrompt as { append?: unknown }).append);
-const workerPromptOf = (options: Options): string =>
-  String(((options.agents ?? {})[WORKER_AGENT_NAME] as { prompt?: unknown }).prompt);
+// 経緯: 作業者のプロンプト（agents[worker].prompt）にも言語の段落が入ることを検査していた。作業者の定義を渡さなくなった（標準のサブエージェント。2026-12-24）ので、
+// 担当だけを検査する。言語は SDK の settings.language（子の CLI 全体＝サブエージェントにも掛かる）も渡すので、段落が無くても言語の指定自体は届く
 
 // 形の歯は既定 off なので、runner 経由のプロンプトには「分類器に止められやすい形」の節が入る。環境変数の値を出す形の歯は既定 on なので、その節も入る（#6864）
 const SHAPE_OFF = { shape: false, wait: false, shapeOff: true, env: true } as const;
 const BASE_APPEND = buildManagerSystemPrompt({
   managerId: 'mgr-1',
-  workerName: WORKER_AGENT_NAME,
   bashGuards: SHAPE_OFF,
 });
 
@@ -125,9 +119,6 @@ describe('言語の指示を担当・作業者のプロンプトと SDK の sett
   it('ja のとき、担当の system prompt と作業者の指示の末尾に段落が入り、settings.language が japanese になる', async () => {
     const { options } = await open({ [REPORT_LANGUAGE_ENV]: 'ja' });
     expect(appendOf(options)).toBe(`${BASE_APPEND}\n\n${REPORT_LANGUAGE_PROMPT_PARAGRAPH}`);
-    expect(workerPromptOf(options)).toBe(
-      `${buildWorkerPrompt(SHAPE_OFF)}\n\n${REPORT_LANGUAGE_PROMPT_PARAGRAPH}`,
-    );
     expect(options.settings).toEqual({
       attribution: { commit: '', pr: '' },
       autoMemoryEnabled: false,
@@ -139,7 +130,6 @@ describe('言語の指示を担当・作業者のプロンプトと SDK の sett
     for (const env of [{}, { [REPORT_LANGUAGE_ENV]: 'off' }]) {
       const { options } = await open(env);
       expect(appendOf(options)).toBe(BASE_APPEND);
-      expect(workerPromptOf(options)).toBe(buildWorkerPrompt(SHAPE_OFF));
       expect(options.settings).toEqual({
         attribution: { commit: '', pr: '' },
         autoMemoryEnabled: false,
@@ -150,7 +140,6 @@ describe('言語の指示を担当・作業者のプロンプトと SDK の sett
   it('プロファイルで ja にすると効く（runner の env は未設定）', async () => {
     const { options } = await open({}, `export ${REPORT_LANGUAGE_ENV}=ja`);
     expect(appendOf(options)).toContain(REPORT_LANGUAGE_PROMPT_PARAGRAPH);
-    expect(workerPromptOf(options)).toContain(REPORT_LANGUAGE_PROMPT_PARAGRAPH);
     expect((options.settings as { language?: unknown }).language).toBe('japanese');
   });
 
@@ -160,21 +149,19 @@ describe('言語の指示を担当・作業者のプロンプトと SDK の sett
       `export ${REPORT_LANGUAGE_ENV}=off`,
     );
     expect(appendOf(options)).not.toContain(REPORT_LANGUAGE_PROMPT_PARAGRAPH);
-    expect(workerPromptOf(options)).not.toContain(REPORT_LANGUAGE_PROMPT_PARAGRAPH);
     expect(options.settings).not.toHaveProperty('language');
   });
 
   it('綴り違いでは足さず、セッションは開き、note に1回だけ残す', async () => {
     const { options, events } = await open({ [REPORT_LANGUAGE_ENV]: 'yes' });
     expect(appendOf(options)).toBe(BASE_APPEND);
-    expect(workerPromptOf(options)).toBe(buildWorkerPrompt(SHAPE_OFF));
     expect(options.settings).not.toHaveProperty('language');
     const misconfig = events.filter(
       (event) =>
         event.type === 'note' && event.text.includes('ALTEROID_REPORT_LANGUAGE の値が不正: yes'),
     );
     expect(misconfig.map((event) => (event as { text: string }).text)).toEqual([
-      expect.stringContaining('担当・作業者のプロンプトへの言語の指示も掛けない'),
+      expect.stringContaining('担当のプロンプトへの言語の指示も掛けない'),
     ]);
   });
 
@@ -182,7 +169,6 @@ describe('言語の指示を担当・作業者のプロンプトと SDK の sett
     const { options } = await open({ [REPORT_LANGUAGE_ENV]: 'ja' }, undefined, 'resume');
     expect(options.resume).toBe('sess-old');
     expect(appendOf(options)).toBe(`${BASE_APPEND}\n\n${REPORT_LANGUAGE_PROMPT_PARAGRAPH}`);
-    expect(workerPromptOf(options)).toContain(REPORT_LANGUAGE_PROMPT_PARAGRAPH);
     expect((options.settings as { language?: unknown }).language).toBe('japanese');
   });
 });

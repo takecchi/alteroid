@@ -6416,9 +6416,13 @@
                                   "requested": {
                                     "type": "string"
                                   },
+                                  "inheritsManager": {
+                                    "type": "boolean",
+                                    "const": true
+                                  },
                                   "origin": {
                                     "type": "string",
-                                    "enum": ["setting", "runner"]
+                                    "enum": ["setting", "runner", "delegation"]
                                   },
                                   "reported": {
                                     "type": "string"
@@ -6439,9 +6443,13 @@
                                   "requested": {
                                     "type": "string"
                                   },
+                                  "inheritsManager": {
+                                    "type": "boolean",
+                                    "const": true
+                                  },
                                   "origin": {
                                     "type": "string",
-                                    "enum": ["setting", "runner"]
+                                    "enum": ["setting", "runner", "delegation"]
                                   },
                                   "reported": {
                                     "type": "string"
@@ -6889,9 +6897,13 @@
                                   "requested": {
                                     "type": "string"
                                   },
+                                  "inheritsManager": {
+                                    "type": "boolean",
+                                    "const": true
+                                  },
                                   "origin": {
                                     "type": "string",
-                                    "enum": ["setting", "runner"]
+                                    "enum": ["setting", "runner", "delegation"]
                                   },
                                   "reported": {
                                     "type": "string"
@@ -6912,9 +6924,13 @@
                                   "requested": {
                                     "type": "string"
                                   },
+                                  "inheritsManager": {
+                                    "type": "boolean",
+                                    "const": true
+                                  },
                                   "origin": {
                                     "type": "string",
-                                    "enum": ["setting", "runner"]
+                                    "enum": ["setting", "runner", "delegation"]
                                   },
                                   "reported": {
                                     "type": "string"
@@ -32095,6 +32111,15 @@
                                 "format": "date-time",
                                 "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
                               },
+                              "managerOrigin": {
+                                "type": "string",
+                                "enum": ["delegation"]
+                              },
+                              "managerSwitchedAt": {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                              },
                               "reportedManager": {
                                 "type": "string",
                                 "minLength": 1
@@ -32116,9 +32141,13 @@
                                   "requested": {
                                     "type": "string"
                                   },
+                                  "inheritsManager": {
+                                    "type": "boolean",
+                                    "const": true
+                                  },
                                   "origin": {
                                     "type": "string",
-                                    "enum": ["setting", "runner"]
+                                    "enum": ["setting", "runner", "delegation"]
                                   },
                                   "reported": {
                                     "type": "string"
@@ -32139,9 +32168,13 @@
                                   "requested": {
                                     "type": "string"
                                   },
+                                  "inheritsManager": {
+                                    "type": "boolean",
+                                    "const": true
+                                  },
                                   "origin": {
                                     "type": "string",
-                                    "enum": ["setting", "runner"]
+                                    "enum": ["setting", "runner", "delegation"]
                                   },
                                   "reported": {
                                     "type": "string"
@@ -33218,6 +33251,15 @@
                               "format": "date-time",
                               "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
                             },
+                            "managerOrigin": {
+                              "type": "string",
+                              "enum": ["delegation"]
+                            },
+                            "managerSwitchedAt": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                            },
                             "reportedManager": {
                               "type": "string",
                               "minLength": 1
@@ -33239,9 +33281,13 @@
                                 "requested": {
                                   "type": "string"
                                 },
+                                "inheritsManager": {
+                                  "type": "boolean",
+                                  "const": true
+                                },
                                 "origin": {
                                   "type": "string",
-                                  "enum": ["setting", "runner"]
+                                  "enum": ["setting", "runner", "delegation"]
                                 },
                                 "reported": {
                                   "type": "string"
@@ -33262,9 +33308,13 @@
                                 "requested": {
                                   "type": "string"
                                 },
+                                "inheritsManager": {
+                                  "type": "boolean",
+                                  "const": true
+                                },
                                 "origin": {
                                   "type": "string",
-                                  "enum": ["setting", "runner"]
+                                  "enum": ["setting", "runner", "delegation"]
                                 },
                                 "reported": {
                                   "type": "string"
@@ -39090,6 +39140,10 @@
                               },
                               "note": {
                                 "type": "string"
+                              },
+                              "inheritsManager": {
+                                "type": "boolean",
+                                "const": true
                               }
                             },
                             "required": ["envKey"],
@@ -39231,6 +39285,129 @@
         }
       }
     },
+    "/model-settings/models": {
+      "get": {
+        "operationId": "getModelSettingsModels",
+        "tags": ["model-settings"],
+        "summary": "選べるモデルの一覧を読む",
+        "description": "現役の認証トークンで、デーモンの SDK（`sdk`。帯の名前と、その解決先）と Models API（`models_api`。前の版も含む）に聞いて合流させる（推論は走らせない。同じ id は1件）。Models API から取れなかったときだけ、利用の台帳に直近で載ったモデル id（`usage_ledger`。いま使えるとは限らない）を足す。alteroid が組み込みで持つ候補（`builtin`。使えるかは報告されたものではない）は常に最後に足す。各候補の `sources` が出所、`unavailableSources` が取れなかった出所と理由。どの候補も、指定するときは `PUT` が同じ鍵で確かめる。鍵が無い・口が配線されていない・取得が失敗したときも、`state: \"ok\"` で組み込みの候補を返し、取れなかった理由は `unavailableSources` の `sdk` と `models_api` に残す（`state: \"unavailable\"` は古いデーモンが返す形として応答の型に残してある）。指定できる値をこの一覧へ絞るものではない（`PUT` は一覧に無い id も受け、保存の前に確かめる）。",
+        "responses": {
+          "200": {
+            "description": "選べるモデル、または取れなかった理由。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "const": "ok"
+                        },
+                        "layers": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": ["clone", "manager", "worker"]
+                          }
+                        },
+                        "models": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "sources": {
+                                "minItems": 1,
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": ["sdk", "models_api", "usage_ledger", "builtin"]
+                                }
+                              },
+                              "resolvedModel": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "displayName": {
+                                "type": "string"
+                              },
+                              "description": {
+                                "type": "string"
+                              }
+                            },
+                            "required": ["id", "sources"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "unavailableSources": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "source": {
+                                "type": "string",
+                                "enum": ["sdk", "models_api", "usage_ledger", "builtin"]
+                              },
+                              "reason": {
+                                "type": "string"
+                              }
+                            },
+                            "required": ["source", "reason"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "note": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["state", "layers", "models", "unavailableSources", "note"],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "const": "unavailable"
+                        },
+                        "reason": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["state", "reason"],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "alteroid を使う許可が無い（ログインしているが `access grant` されていない）。資格そのものが無い場合は 401。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/model-settings/{layer}": {
       "put": {
         "operationId": "putModelSettingsByLayer",
@@ -39335,6 +39512,10 @@
                               },
                               "note": {
                                 "type": "string"
+                              },
+                              "inheritsManager": {
+                                "type": "boolean",
+                                "const": true
                               }
                             },
                             "required": ["envKey"],
@@ -39708,6 +39889,10 @@
                               },
                               "note": {
                                 "type": "string"
+                              },
+                              "inheritsManager": {
+                                "type": "boolean",
+                                "const": true
                               }
                             },
                             "required": ["envKey"],

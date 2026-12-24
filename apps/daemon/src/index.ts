@@ -18,6 +18,7 @@ import {
   DAEMON_TOKEN_POOL_REOPENED_SOURCE,
   DEFAULT_PERMISSION_MODE,
   applyAppScopedEnvVars,
+  builtinOnlyModelCandidates,
   seedDefaultEnvVars,
   createClone,
   createLocalRunner,
@@ -51,6 +52,9 @@ import {
   probeTokenCandidate,
   runTokenTrial,
   runModelTrial,
+  createDelegationModelVerifier,
+  type ModelCandidatesRead,
+  type ModelTrialResult,
   installUncaughtNet,
   placedClonePermissionMode,
   placedEnvValue,
@@ -107,6 +111,7 @@ import {
   createTokenAssignmentBook,
   type TokenEvacuation,
 } from './token-assignment.js';
+import { listModelCandidates } from './list-model-candidates.js';
 import { startManagerPolling } from './manager-poller.js';
 import { readArchiveFoldConfig, startArchiveFolding } from './archive-folder.js';
 import { readJournalRetentionConfig } from './journal-retention-config.js';
@@ -879,7 +884,52 @@ export async function main(): Promise<void> {
       noteDroppedRecord('クローンへの鍵の割り当て', CLONE_ASSIGNMENT_UNIT, error);
     });
 
+  const activeTokenValue = async (): Promise<string | undefined> => {
+    const active = await stores.tokens.readActive().catch(() => null);
+    if (active?.tokenId === undefined) return undefined;
+    return (await stores.tokens.list()).find((token) => token.id === active.tokenId)?.value;
+  };
+
+  // 現役の鍵で、指定のモデルの本物の1ターンを試す。鍵が無ければ試せなかった（`unverified`）と言う: 別の経路へ黙って倒さない。
+  // Web/CLI の口（createApp）と、クローンの委譲ごとのモデル指定の確認（delegationModelVerifier）が同じものを使う。
+  const modelTrial = async (model: string): Promise<ModelTrialResult> => {
+    const token = await activeTokenValue();
+    if (token === undefined) {
+      return { kind: 'unverified', reason: '試しに使える現役の認証トークンがプールに無い' };
+    }
+    return runModelTrial(query, {
+      token,
+      cwd: paths.root,
+      model,
+      withheldEnvKeys: storage.withheldEnvKeys,
+    });
+  };
+  const modelCandidates = async (): Promise<ModelCandidatesRead> => {
+    const token = await activeTokenValue();
+    if (token === undefined) {
+      return builtinOnlyModelCandidates('一覧を聞くための現役の認証トークンがプールに無い');
+    }
+    return listModelCandidates({
+      query,
+      token,
+      usage: stores.usage,
+      cwd: paths.root,
+      withheldEnvKeys: storage.withheldEnvKeys,
+    });
+  };
+  // 鍵の識別は秘密の値でなく、プールの鍵の id と世代。鍵が回れば覚えを捨てる。
+  const delegationModelVerifier = createDelegationModelVerifier({
+    candidates: modelCandidates,
+    trial: modelTrial,
+    keyIdentity: async () => {
+      const active = await stores.tokens.readActive().catch(() => null);
+      if (active?.tokenId === undefined) return undefined;
+      return `${active.tokenId}:${String(active.generation)}`;
+    },
+  });
+
   const clone = createClone({
+    delegationModelVerifier,
     childEnvBase: bootEnvSnapshot,
     stores,
     // 上限は env から読み直さず置き場の構成から渡す: 道具・担い手のプールが読み直すと枠が開くため。
@@ -1413,23 +1463,8 @@ export async function main(): Promise<void> {
     codexAuth: codexAuthService,
     tokens: tokenPoolService,
     tokenTry: manualTokenTry,
-    // 現役の鍵で、指定のモデルの本物の1ターンを試す。鍵が無ければ試せなかった（`unverified`）と言う: 別の経路へ黙って倒さない
-    modelTrial: async (model) => {
-      const active = await stores.tokens.readActive().catch(() => null);
-      const row =
-        active?.tokenId === undefined
-          ? undefined
-          : (await stores.tokens.list()).find((token) => token.id === active.tokenId);
-      if (row?.value === undefined) {
-        return { kind: 'unverified', reason: '試しに使える現役の認証トークンがプールに無い' };
-      }
-      return runModelTrial(query, {
-        token: row.value,
-        cwd: paths.root,
-        model,
-        withheldEnvKeys: storage.withheldEnvKeys,
-      });
-    },
+    modelTrial,
+    modelCandidates,
     tokenLoads: () => tokenLoadBook.snapshot(),
     clearSessionLog: storage.clearSessionLog,
     vacuumFull: storage.vacuumFull,

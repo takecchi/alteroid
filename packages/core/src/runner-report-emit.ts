@@ -39,6 +39,8 @@ interface RunnerReportEmitterPorts {
   wakeForFinishedBackgroundTaskOutputs: () => void;
   /** `RunnerSession#deliverPeerNotices`（確認待ちの間に溜めた peer の知らせを届ける）。同期。 */
   deliverPeerNotices: () => void;
+  /** 報告の本文（`text`・`fullText`）から、子が持つ秘密の値を伏せる。`RunnerSession#secretValueRedactor().redactText`。 */
+  redactText: (text: string) => string;
 }
 
 /** `RunnerSession#applyTurnEnded` の前半が算出した、報告の組み立てに要る値。評価順は前半の側で決まっており、ここでは並べ替えない。 */
@@ -69,6 +71,7 @@ export class RunnerReportEmitter {
   readonly #id: RunnerReportEmitterPorts['managerId'];
   readonly #wakeForFinishedBackgroundTaskOutputs: RunnerReportEmitterPorts['wakeForFinishedBackgroundTaskOutputs'];
   readonly #deliverPeerNotices: RunnerReportEmitterPorts['deliverPeerNotices'];
+  readonly #redactText: RunnerReportEmitterPorts['redactText'];
 
   constructor(ports: RunnerReportEmitterPorts) {
     this.#sdkSession = ports.sdkSession;
@@ -78,6 +81,7 @@ export class RunnerReportEmitter {
     this.#id = ports.managerId;
     this.#wakeForFinishedBackgroundTaskOutputs = ports.wakeForFinishedBackgroundTaskOutputs;
     this.#deliverPeerNotices = ports.deliverPeerNotices;
+    this.#redactText = ports.redactText;
   }
 
   emit(
@@ -130,9 +134,10 @@ export class RunnerReportEmitter {
       type: 'report',
       managerId: this.#id,
       reportId: event.id,
-      text: outcome.text,
+      // 生ログは伏せて残るのに、報告の本文が平文でデーモンの `lastReport` へ残るのを防ぐ
+      text: this.#redactText(outcome.text),
       ...('fullText' in outcome && outcome.fullText !== undefined
-        ? { fullText: outcome.fullText }
+        ? { fullText: this.#redactText(outcome.fullText) }
         : {}),
       status: this.#sdkSession.status,
       ...(failure === undefined

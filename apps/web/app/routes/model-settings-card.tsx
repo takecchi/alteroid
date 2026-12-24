@@ -1,10 +1,26 @@
 import { useState } from 'react';
 
 import { useAction } from '~/lib/use-action';
-import { Badge, Button, Card, CardHeader, ErrorNote, Input, Spinner, WarnNote } from '@alteroid/ui';
-import { useModelSettings, useResetModelSetting, useSetModelSetting } from '@alteroid/swr';
+import {
+  Badge,
+  Button,
+  Card,
+  CardHeader,
+  ErrorNote,
+  Input,
+  Select,
+  Spinner,
+  WarnNote,
+} from '@alteroid/ui';
+import {
+  useModelCandidates,
+  useModelSettings,
+  useResetModelSetting,
+  useSetModelSetting,
+} from '@alteroid/swr';
 import { formatDateTime, redactError } from '@alteroid/logic';
 import type {
+  ModelCandidatesState,
   ModelSettingRefused,
   ModelSettingsLayer,
   ModelSettingsPeers,
@@ -188,10 +204,118 @@ function OutcomeView({
   );
 }
 
-function LayerRow({ layer, unreadable }: { layer: ModelSettingsLayer; unreadable: boolean }) {
+type Listed = Extract<ModelCandidatesState, { state: 'ok' }>;
+type Candidate = Listed['models'][number];
+type Missing = Listed['unavailableSources'][number];
+
+const SOURCE_LABELS: Record<string, string> = {
+  sdk: 'SDK',
+  models_api: 'Models API',
+  usage_ledger: '利用の台帳（いま使えるとは限らない）',
+  builtin: '組み込みの一覧（alteroid が持つ。使えるかは保存時に確かめる）',
+};
+
+type Candidates =
+  | { kind: 'loading' }
+  | { kind: 'ok'; models: Candidate[]; missing: Missing[] }
+  | { kind: 'unavailable'; reason: string };
+
+// 値を作らない: 知らない形の応答（版のずれ）も「候補なし」にせず、取れなかったに倒して手入力を残す
+function candidatesOf(data: ModelCandidatesState | undefined, error: unknown): Candidates {
+  if (data?.state === 'ok') {
+    return { kind: 'ok', models: data.models, missing: data.unavailableSources };
+  }
+  if (data?.state === 'unavailable') {
+    return { kind: 'unavailable', reason: redactError(data.reason) };
+  }
+  if (data !== undefined) return { kind: 'unavailable', reason: '応答の形が読めない' };
+  if (error === undefined) return { kind: 'loading' };
+  const text = error instanceof Error ? error.message : String(error);
+  return { kind: 'unavailable', reason: redactError(text) };
+}
+
+const UNSET = '';
+// モデルの指定に空白は使えない（API が断る）ので、空白を含む値は本物の id と衝突しない
+const MANUAL = ' manual';
+const UNREADABLE = ' unreadable';
+
+function candidateLabel(candidate: Candidate): string {
+  const resolved =
+    candidate.resolvedModel === undefined ? '' : `（いまは ${candidate.resolvedModel}）`;
+  const name = candidate.displayName === undefined ? '' : ` — ${candidate.displayName}`;
+  const past = candidate.sources.every((source) => source === 'usage_ledger')
+    ? '（利用の台帳から）'
+    : '';
+  return `${candidate.id}${resolved}${name}${past}`;
+}
+
+function ModelSelect({
+  label,
+  value,
+  current,
+  candidates,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  current: string;
+  candidates: Candidates;
+  onChange: (value: string) => void;
+}) {
+  const models = candidates.kind === 'ok' ? candidates.models : [];
+  const currentIsListed =
+    current === UNSET || current === UNREADABLE || models.some((one) => one.id === current);
+  const chosen = models.find((one) => one.id === value);
+  return (
+    <div className="min-w-0 flex-1">
+      <Select
+        className="font-mono text-xs"
+        aria-label={`${label}のモデルを選ぶ`}
+        value={value}
+        disabled={candidates.kind === 'loading'}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        {current === UNREADABLE ? (
+          <option value={UNREADABLE}>（いまの指定は読めない）</option>
+        ) : null}
+        <option value={UNSET}>未設定（環境変数の既定に戻す）</option>
+        {currentIsListed ? null : (
+          <option value={current}>
+            {current}
+            {candidates.kind === 'ok' ? '（いまの指定。一覧に無い）' : ''}
+          </option>
+        )}
+        {models.map((candidate) => (
+          <option key={candidate.id} value={candidate.id}>
+            {candidateLabel(candidate)}
+          </option>
+        ))}
+        <option value={MANUAL}>一覧に無い id を手で入力する…</option>
+      </Select>
+      {chosen === undefined ? null : (
+        <p className={`mt-0.5 ${SMALL_NOTE} break-words`}>
+          {chosen.description === undefined ? '' : `${chosen.description} / `}
+          出所: {chosen.sources.map((source) => SOURCE_LABELS[source] ?? source).join('・')}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function LayerRow({
+  layer,
+  unreadable,
+  candidates,
+}: {
+  layer: ModelSettingsLayer;
+  unreadable: boolean;
+  candidates: Candidates;
+}) {
   const setModel = useSetModelSetting();
   const resetModel = useResetModelSetting();
   const [draft, setDraft] = useState('');
+  // undefined は「選び直していない」: いまの指定に付いていくので、CLI など外で変わっても古い値を見せない
+  const [choice, setChoice] = useState<string | undefined>(undefined);
   const [outcome, setOutcome] = useState<Outcome | undefined>(undefined);
   const { busy, failure, run } = useAction();
   const label = LAYER_LABELS[layer.layer] ?? layer.layer;
@@ -210,9 +334,22 @@ function LayerRow({ layer, unreadable }: { layer: ModelSettingsLayer; unreadable
         warning: result.saved.warning,
       });
       setDraft('');
+      setChoice(undefined);
     });
 
+  const reset = () =>
+    run(async () => {
+      await resetModel(layer.layer);
+      setOutcome({ kind: 'reset' });
+      setChoice(undefined);
+    });
+
+  const current = unreadable ? UNREADABLE : (setting?.model ?? UNSET);
+  const selected = choice ?? current;
+  const selectable = candidates.kind !== 'unavailable';
+  const manual = !selectable || selected === MANUAL;
   const trimmed = draft.trim();
+  const unchanged = manual ? trimmed === '' : selected === current;
   return (
     <li className="border-b border-border px-4 py-3 last:border-b-0" aria-label={label}>
       <div className="flex flex-wrap items-center gap-2">
@@ -226,7 +363,10 @@ function LayerRow({ layer, unreadable }: { layer: ModelSettingsLayer; unreadable
         </p>
       ) : setting === null || setting === undefined ? (
         <p className="mt-1 font-mono text-xs break-all">
-          未設定 — 環境変数の既定 {layer.envDefault.model ?? '（取れない）'}
+          未設定 —{' '}
+          {layer.envDefault.model === undefined && layer.envDefault.inheritsManager === true
+            ? '指定なし（マネージャーのモデルを継ぐ）'
+            : `環境変数の既定 ${layer.envDefault.model ?? '（取れない）'}`}
         </p>
       ) : (
         <div className="mt-1">
@@ -244,35 +384,45 @@ function LayerRow({ layer, unreadable }: { layer: ModelSettingsLayer; unreadable
         className="mt-2 flex flex-wrap items-center gap-1.5"
         onSubmit={(event) => {
           event.preventDefault();
-          if (busy || trimmed === '') return;
-          void save(trimmed, false);
+          if (busy || unchanged) return;
+          if (manual) void save(trimmed, false);
+          else if (selected === UNSET) void reset();
+          else void save(selected, false);
         }}
       >
-        <Input
-          className="min-w-0 flex-1 font-mono text-xs"
-          value={draft}
-          aria-label={`${label}のモデル`}
-          placeholder="帯の名前（opus など）でも、版まで含むモデル id でも"
-          onChange={(event) => setDraft(event.target.value)}
-        />
-        <Button size="sm" type="submit" loading={busy} disabled={trimmed === ''}>
+        {selectable ? (
+          <ModelSelect
+            label={label}
+            value={selected}
+            current={current}
+            candidates={candidates}
+            onChange={setChoice}
+          />
+        ) : null}
+        {manual ? (
+          <Input
+            className="min-w-0 flex-1 font-mono text-xs"
+            value={draft}
+            aria-label={`${label}のモデル`}
+            placeholder="帯の名前（opus など）でも、版まで含むモデル id でも"
+            onChange={(event) => setDraft(event.target.value)}
+          />
+        ) : null}
+        <Button size="sm" type="submit" loading={busy} disabled={unchanged}>
           保存
         </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          type="button"
-          disabled={busy || (!unreadable && (setting === null || setting === undefined))}
-          aria-label={`${label}の指定を外して既定へ戻す`}
-          onClick={() =>
-            void run(async () => {
-              await resetModel(layer.layer);
-              setOutcome({ kind: 'reset' });
-            })
-          }
-        >
-          既定へ戻す
-        </Button>
+        {selectable ? null : (
+          <Button
+            size="sm"
+            variant="ghost"
+            type="button"
+            disabled={busy || current === UNSET}
+            aria-label={`${label}の指定を外して既定へ戻す`}
+            onClick={() => void reset()}
+          >
+            既定へ戻す
+          </Button>
+        )}
       </form>
       <ErrorNote error={failure} className="mt-2" />
       {outcome === undefined ? null : (
@@ -337,6 +487,8 @@ function isReadableState(data: ModelSettingsState): boolean {
 
 export function ModelSettingsCard() {
   const { data, error, isLoading } = useModelSettings();
+  const listed = useModelCandidates();
+  const candidates = candidatesOf(listed.data, listed.error);
 
   return (
     <Card>
@@ -364,12 +516,28 @@ export function ModelSettingsCard() {
               。指定なしとは言えない（既定へ倒れた、とも言えない）。
             </WarnNote>
           )}
+          {candidates.kind === 'unavailable' ? (
+            <WarnNote small className="m-4">
+              選べるモデルの一覧を取れなかった（候補が無いのではない）: {candidates.reason}
+              。モデル id は手で入力できる。
+            </WarnNote>
+          ) : null}
+          {candidates.kind === 'ok' && candidates.missing.length > 0 ? (
+            <WarnNote small className="m-4">
+              一覧の一部を取れなかった:{' '}
+              {candidates.missing
+                .map(({ source, reason }) => `${SOURCE_LABELS[source] ?? source}: ${reason}`)
+                .map(redactError)
+                .join(' / ')}
+            </WarnNote>
+          ) : null}
           <ul>
             {data.layers.map((layer) => (
               <LayerRow
                 key={layer.layer}
                 layer={layer}
                 unreadable={data.settingsUnreadable !== undefined}
+                candidates={candidates}
               />
             ))}
           </ul>
