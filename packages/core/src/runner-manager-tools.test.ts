@@ -16,7 +16,7 @@ import {
   RESCUE_RESTORE_TOOL_NAME,
   type ManagerToolsSocketHost,
 } from './manager-tools.js';
-import { buildManagerSystemPrompt } from './prompt.js';
+import { buildManagerSystemPrompt, MANAGER_OUTBOX_ONLY_LINE } from './prompt.js';
 import type { RunnerEvent } from './runner-protocol.js';
 import { RUNNER_CAPABILITIES, runnerEventSchema } from './runner-protocol.js';
 import { createRunnerHost, type RunnerManagerToolsOptions } from './runner.js';
@@ -303,11 +303,25 @@ describe('runner: MCP alteroid-manager の output_record（#2987）', () => {
       await host.shutdown();
     });
 
-    // 元は「プロンプトの文は reportAttach の有無で切り替わり、立てなければ従来と1文字も変わらない」。切り替える入力（`reportAttach`）ごと #7034 で無くなった
-    it('append はどの構成でも出し箱・report_attach の文を持たない', () => {
+    // 出し箱は在るが道具（manager-tools）が無い構成: 報告の配達の口なので、寄せ先の道具の説明が無いこのときだけ 1 文を載せる（#7034）
+    it('出し箱は在るが report_attach の道具が無い構成では、append に出し箱の 1 文だけが載る', async () => {
+      const outboxRoot = makeTempDirSync('alteroid-attach-outbox-only-');
+      const { host, sdk } = hostWith(undefined, { outboxRoot });
+      await host.start({ managerId: 'mgr-1', request: 'やって', cwd: '/work' });
+      const prompt = appendOf(sdk.options());
+      expect(prompt).toContain(MANAGER_OUTBOX_ONLY_LINE);
+      expect(prompt).not.toContain(REPORT_ATTACH_TOOL_NAME);
+      await host.shutdown();
+    });
+
+    // 元は「プロンプトの文は reportAttach の有無で切り替わり、立てなければ従来と1文字も変わらない」。切り替える入力は #7034 で出し箱だけの構成の `outboxOnly` になった
+    it('outboxOnly を立てなければ、append は出し箱・report_attach の文を持たない', () => {
       const prompt = buildManagerSystemPrompt({ managerId: 'mgr-1' });
       expect(prompt).not.toContain('ALTEROID_OUTBOX');
       expect(prompt).not.toContain(REPORT_ATTACH_TOOL_NAME);
+      expect(buildManagerSystemPrompt({ managerId: 'mgr-1', outboxOnly: true })).toContain(
+        MANAGER_OUTBOX_ONLY_LINE,
+      );
     });
   });
 

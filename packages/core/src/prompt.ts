@@ -528,6 +528,11 @@ ${digest}`,
  */
 interface ManagerSystemPromptInput {
   managerId: string;
+  /**
+   * 出し箱（`ALTEROID_OUTBOX`）は在るが `report_attach` の道具が無い構成（manager-tools のソケットが開けない・中継の子が見つからない）で真。
+   * このときだけ出し箱の告知を1文載せる: 報告の配達の口で、道具の説明に寄せる先が無いため（#7034）。
+   */
+  outboxOnly?: boolean;
   /** どの歯が開いているか。偽か省略なら、その歯の節は1文字も増えない。 */
   bashGuards?: BashGuardsInPrompt;
 }
@@ -580,8 +585,12 @@ export function managerScratchDirOf(managerId: string, root = '/tmp'): string {
   return `${root}/${managerId.slice(0, MANAGER_SCRATCH_ID_PREFIX_LENGTH)}`;
 }
 
+export const MANAGER_OUTBOX_ONLY_LINE =
+  '- 成果物のファイルを報告に添えたければ、環境変数 `ALTEROID_OUTBOX` の直下へ写すこと。ターンの終わりの報告で届き、出し箱からは消える。';
+
 export function buildManagerSystemPrompt({
   managerId,
+  outboxOnly,
   bashGuards,
 }: ManagerSystemPromptInput): string {
   const scratchDir = managerScratchDirOf(managerId);
@@ -590,7 +599,7 @@ export function buildManagerSystemPrompt({
 あなたに話しかけている「ユーザー」は、Claude Code を使う人間と同じ相手である。いつもどおり人間のユーザーとして扱う。
 
 - **ユーザーへ届くのはターンの最後の発言だけである**（途中で喋った本文は生ログと \`manager_report\` に残り、ユーザーが見たいときに引く）。結論・質問・残っていることは、最後の発言に全部書くこと。
-- このセッションの識別子は ${managerId} である。
+- このセッションの識別子は ${managerId} である。${outboxOnly === true ? `\n${MANAGER_OUTBOX_ONLY_LINE}` : ''}
 
 # 作業ディレクトリについて
 

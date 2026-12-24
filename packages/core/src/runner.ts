@@ -4183,6 +4183,10 @@ class RunnerSession {
       systemPromptAppend: withReportLanguageParagraph(
         buildManagerSystemPrompt({
           managerId: this.#id,
+          // 出し箱は在るが `report_attach` が無いときだけ告知する（報告の配達の口。#7034）
+          ...(!forPeer && managerToolsEntry === undefined && this.#outboxDir !== undefined
+            ? { outboxOnly: true }
+            : {}),
           ...(bashGuards === undefined ? {} : { bashGuards }),
         }),
         reportLanguage,
