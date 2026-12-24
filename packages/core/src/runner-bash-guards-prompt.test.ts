@@ -62,25 +62,32 @@ async function open(env: NodeJS.ProcessEnv): Promise<Options> {
 const appendOf = (options: Options): string =>
   String((options.systemPrompt as { append?: unknown }).append);
 
-const managerPrompt = (bashGuards: { classifier?: boolean; env?: boolean }): string =>
-  buildManagerSystemPrompt({ managerId: 'mgr-1', bashGuards });
-
-describe('歯・分類器の節を担当のプロンプトへ渡す（#5017・#7035）', () => {
-  it('既定では、分類器の節と環境変数の歯の節が載る', async () => {
-    const options = await open({});
-    expect(appendOf(options)).toBe(managerPrompt({ classifier: true, env: true }));
-    expect(appendOf(options)).not.toContain('# この器で断られる Bash の形');
-    expect(appendOf(options)).not.toContain('# この器で断られる Bash の待ちの形');
+// 環境変数の値を出す形の歯（#6864）は既定で on なので、既定の期待値には `env: true` が入る（閉じたケースだけ env も省く）
+const managerPrompt = (bashGuards: { env?: boolean }): string =>
+  buildManagerSystemPrompt({
+    managerId: 'mgr-1',
+    // manager-tools を渡さない器で、出し箱だけが在る構成なので、出し箱の 1 文が載る（#7034）
+    outboxOnly: true,
+    bashGuards,
   });
 
-  it('環境変数の歯を閉じると、分類器の節だけが載る', async () => {
+describe('歯が断る形を担当のプロンプトへ渡す（#5017・#7035）', () => {
+  it('既定では、環境変数の歯の節だけが載る（形の歯・待ちの歯・分類器の節は無い）', async () => {
+    const options = await open({});
+    expect(appendOf(options)).toBe(managerPrompt({ env: true }));
+    expect(appendOf(options)).not.toContain('# この器で断られる Bash の形');
+    expect(appendOf(options)).not.toContain('# この器で断られる Bash の待ちの形');
+    expect(appendOf(options)).not.toContain('# 分類器に止められやすい Bash の形');
+  });
+
+  it('環境変数の歯を閉じると、歯の節は 1 つも載らない', async () => {
     const options = await open({ [BASH_ENV_GUARD_ENV]: 'off' });
-    expect(appendOf(options)).toBe(managerPrompt({ classifier: true }));
+    expect(appendOf(options)).toBe(managerPrompt({}));
     expect(appendOf(options)).not.toContain('この器で断られる');
   });
 
   it('外した歯の環境変数（ALTEROID_BASH_GUARD・ALTEROID_BASH_SHAPE_GUARD）は無視され、節も増えない', async () => {
     const options = await open({ ALTEROID_BASH_GUARD: 'deny', ALTEROID_BASH_SHAPE_GUARD: 'on' });
-    expect(appendOf(options)).toBe(managerPrompt({ classifier: true, env: true }));
+    expect(appendOf(options)).toBe(managerPrompt({ env: true }));
   });
 });

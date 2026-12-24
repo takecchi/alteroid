@@ -258,15 +258,21 @@ describe('runner: MCP peer の登録（開く条件は Codex の資格。#4118�
     await host.shutdown();
   });
 
-  it('peer の道具を出したセッションにだけ、プロンプトで Codex に頼めることを示す（token は1つだけ。#4125）', async () => {
+  // 元の名前は「peer の道具を出したセッションにだけ、プロンプトで Codex に頼めることを示す（token は1つだけ。#4125）」。
+  // 反転（#7034）: append の peer の節（`# Codex（peer）`・名指しできるモデル）は外し、案内は MCP の instructions と道具の説明へ寄せた（`peer-broker.test.ts` が縛る）。
+  // 変えていないこと: 道具を出したときだけ MCP のサーバが組まれる・token は1つだけ・append は peer の有無で変わらない。
+  it('peer の道具を出したセッションでも append に Codex の節は載らない（MCP のサーバは出る。token は1つだけ）', async () => {
     const appendOf = (options: Record<string, unknown>): string =>
       (options.systemPrompt as { append?: string } | undefined)?.append ?? '';
     const socket = fakePeerHost();
     const opened = hostWith({ peer: peerOptions(socket, { models: { codex: ['gpt-5.5'] } }) });
     await opened.host.setCredentials([{ name: 'CODEX_API_KEY', value: 'sk-test' }]);
     await opened.host.start({ managerId: 'mgr-1', request: 'やって', cwd: '/work' });
-    expect(appendOf(opened.sdk.options())).toContain('# Codex（peer）');
-    expect(appendOf(opened.sdk.options())).toContain('名指しできるモデル: gpt-5.5');
+    expect(appendOf(opened.sdk.options())).not.toContain('# Codex（peer）');
+    expect(appendOf(opened.sdk.options())).not.toContain('Codex');
+    expect(Object.keys(opened.sdk.options().mcpServers as Record<string, unknown>)).toContain(
+      'alteroid-peer',
+    );
     expect(socket.tokens).toHaveLength(1);
     await opened.host.shutdown();
 
@@ -413,6 +419,8 @@ describe('runner: peer の承認をクローンへ上げる', () => {
       queryFn: sdk.fn,
       env: options.env ?? {},
       childUser: options.childUser ?? { uid: 1000, gid: 1000 },
+      // 担当の作業場（#7036: 子を降ろす構成では cwd になる）を本物の /tmp に作らない。peer の作業場（`workdirRoot`）とは別の根にする: 同じ名前になると、先に作られた側が子の uid へ渡せたかの試験の前提が崩れる
+      managerScratchRoot: makeTempDirSync('alteroid-manager-scratch-'),
       spawnAgentProcessFn: () =>
         approvingAppServer(decisions, toolItems, starts, options.gate, options.command),
       ...vessels(),

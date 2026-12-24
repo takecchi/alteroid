@@ -368,10 +368,12 @@ describe('マネージャー（runner）へ渡す Options', () => {
     await host.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
     const { options } = started[0] as Started;
 
-    // env が空の既定: 分類器の短い節が載る（#5017）・環境変数の値を出す形の歯は on（載る。#6864）。待ちの歯・形の歯の節は無い（#7035 で歯ごと外した）
-    const bashGuards = { classifier: true, env: true };
+    // env が空の既定: 環境変数の値を出す形の歯は on（載る。#6864）。待ちの歯・形の歯の節は無い（#7035 で歯ごと外した。分類器の短い節は #7034 で外した）
+    const bashGuards = { env: true };
     const expectedManagerAppend = buildManagerSystemPrompt({
       managerId: 'mgr-1',
+      // manager-tools を渡さない器で、出し箱だけが在る構成なので、出し箱の 1 文が載る（#7034）
+      outboxOnly: true,
       bashGuards,
     });
     expect((options.systemPrompt as { append?: unknown }).append).toBe(expectedManagerAppend);

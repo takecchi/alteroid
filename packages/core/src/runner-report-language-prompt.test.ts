@@ -99,10 +99,12 @@ const appendOf = (options: Options): string =>
 // 経緯: 作業者のプロンプト（agents[worker].prompt）にも言語の段落が入ることを検査していた。作業者の定義を渡さなくなった（標準のサブエージェント。2026-12-24）ので、
 // 担当だけを検査する。言語は SDK の settings.language（子の CLI 全体＝サブエージェントにも掛かる）も渡すので、段落が無くても言語の指定自体は届く
 
-// runner 経由のプロンプトには「分類器に止められやすい形」の節が入る。環境変数の値を出す形の歯は既定 on なので、その節も入る（#6864）
-const SHAPE_OFF = { classifier: true, env: true } as const;
+// 形の歯・待ちの歯は外した（#7035）ので、runner 経由のプロンプトに入る歯の節は環境変数の値を出す形の歯（既定 on）だけ（#6864）
+const SHAPE_OFF = { env: true } as const;
 const BASE_APPEND = buildManagerSystemPrompt({
   managerId: 'mgr-1',
+  // manager-tools を渡さない器で、出し箱だけが在る構成なので、出し箱の 1 文が載る（#7034）
+  outboxOnly: true,
   bashGuards: SHAPE_OFF,
 });
 
