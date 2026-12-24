@@ -84,6 +84,8 @@ const appendOf = (options: Options): string =>
 const managerPrompt = (bashGuards?: { shape: boolean; wait: boolean; env?: boolean }): string =>
   buildManagerSystemPrompt({
     managerId: 'mgr-1',
+    // manager-tools を渡さない器で、出し箱だけが在る構成なので、出し箱の 1 文が載る（#7034）
+    outboxOnly: true,
     ...(bashGuards === undefined ? {} : { bashGuards }),
   });
 

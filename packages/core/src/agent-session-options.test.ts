@@ -369,6 +369,8 @@ describe('マネージャー（runner）へ渡す Options', () => {
     const bashGuards = { shape: false, wait: true, env: true };
     const expectedManagerAppend = buildManagerSystemPrompt({
       managerId: 'mgr-1',
+      // manager-tools を渡さない器で、出し箱だけが在る構成なので、出し箱の 1 文が載る（#7034）
+      outboxOnly: true,
       bashGuards,
     });
     expect((options.systemPrompt as { append?: unknown }).append).toBe(expectedManagerAppend);
