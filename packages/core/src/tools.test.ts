@@ -12852,7 +12852,7 @@ describe('一覧の文言は、観測した分しか言わない', () => {
       '(a) 器の分類器か deny 規則なら、この確認はクローンには回ってきていないので手が止まる。',
     );
     expect(reply).toContain('PreToolUse');
-    expect(reply).toContain('bash-wait-guard.ts');
+    expect(reply).toContain('bash-env-guard.ts');
     expect(reply).toContain('自力で抜けられることがある');
 
     const guidanceAt = reply.indexOf('まず担い手自身に返っている拒否文を読ませること');

@@ -1,12 +1,6 @@
 import { join } from 'node:path';
 
-import type {
-  HookJSONOutput,
-  Options,
-  Query,
-  SDKMessage,
-  query as sdkQuery,
-} from '@anthropic-ai/claude-agent-sdk';
+import type { Options, Query, SDKMessage, query as sdkQuery } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { makeTempDirSync } from '../../../vitest.tmpdir.js';
@@ -252,9 +246,17 @@ function postToolUse(options: Options, extra: Record<string, unknown> = {}) {
   );
 }
 
-const contextOf = (result: HookJSONOutput): string | undefined =>
-  (result as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput
-    ?.additionalContext;
+// 経緯（#7035）: かつては担当の道具の結果へ知らせを添えていた（PostToolUse の additionalContext）。
+// いまは runner が入力の流れでマネージャーへ 1 回知らせる（synthetic の push）。担当の道具が終わった折に
+// 流れへ入った知らせの文を返す（無ければ undefined）。道具の結果には何も添わない。
+async function noticeOf(session: FakeSession): Promise<string | undefined> {
+  const before = session.inputs.length;
+  const result = await postToolUse(session.options);
+  expect(result).toEqual({ continue: true });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const added = session.inputs.slice(before).join('\n');
+  return added === '' ? undefined : added;
+}
 
 const notesOf = (events: RunnerEvent[], needle: string) =>
   events.filter((event) => event.type === 'note' && event.text.includes(needle));
@@ -265,16 +267,16 @@ describe('作業者だけが利用上限で落ちたとき、担当の道具の�
     const { session, events } = await start();
     await session.notify('t-1', { status: 'failed', summary: LIMIT_TEXT });
 
-    const first = contextOf(await postToolUse(session.options));
+    const first = await noticeOf(session);
     expect(first).toContain('作業者（task t-1）が利用上限で落ちた');
     expect(first).toContain(`原文: ${LIMIT_TEXT}`);
     expect(first).toContain('止める指示ではない');
-    expect(notesOf(events, 'この担当の道具の結果に「戻るまで')).toHaveLength(1);
+    expect(notesOf(events, 'マネージャーへ「戻るまで')).toHaveLength(1);
 
-    expect(contextOf(await postToolUse(session.options))).toBeUndefined();
+    expect(await noticeOf(session)).toBeUndefined();
     vi.setSystemTime(Date.now() + WORKER_LIMIT_NOTICE_INTERVAL_MS + 1);
-    expect(contextOf(await postToolUse(session.options))).toBeUndefined();
-    expect(notesOf(events, 'この担当の道具の結果に「戻るまで')).toHaveLength(1);
+    expect(await noticeOf(session)).toBeUndefined();
+    expect(notesOf(events, 'マネージャーへ「戻るまで')).toHaveLength(1);
   });
 
   it('作業者の assistant の errorCode（rate_limit）でも立つ。担当のターンが成功しても note がクローンへ運ばれる', async () => {
@@ -290,7 +292,7 @@ describe('作業者だけが利用上限で落ちたとき、担当の道具の�
     );
     expect(carried).toHaveLength(1);
     expect(events.some((event) => event.type === 'usage_notice')).toBe(false);
-    expect(contextOf(await postToolUse(session.options))).toContain('作業者（tool_use toolu-9）');
+    expect(await noticeOf(session)).toContain('作業者（tool_use toolu-9）');
   });
 
   it('作業者の報告の本文が上限の話を引用しただけ（completed・errorCode なし）では立たない', async () => {
@@ -357,7 +359,7 @@ describe('同じ作業者の2つの合図を1つの知らせにそろえる（#4
       toolUseId: 'toolu-resumed',
     });
     expect(lines(events)).toHaveLength(1);
-    const context = contextOf(await postToolUse(session.options));
+    const context = await noticeOf(session);
     expect(named(context)).toBe(1);
     expect(context).toContain('task task-T');
   });
@@ -375,7 +377,7 @@ describe('同じ作業者の2つの合図を1つの知らせにそろえる（#4
       agentId: 'task-T',
     });
     expect(lines(events)).toHaveLength(1);
-    expect(named(contextOf(await postToolUse(session.options)))).toBe(1);
+    expect(named(await noticeOf(session))).toBe(1);
   });
 
   it('agent_id を出さない古い CLI でも、tool_use の id が一致していれば note は1つ', async () => {
@@ -387,7 +389,7 @@ describe('同じ作業者の2つの合図を1つの知らせにそろえる（#4
       toolUseId: 'toolu-X',
     });
     expect(lines(events)).toHaveLength(1);
-    expect(named(contextOf(await postToolUse(session.options)))).toBe(1);
+    expect(named(await noticeOf(session))).toBe(1);
   });
 
   it('task の id も tool_use の id も違う別の作業者2体なら、agentId があっても note は2つ・知らせも2体ぶん', async () => {
@@ -403,7 +405,7 @@ describe('同じ作業者の2つの合図を1つの知らせにそろえる（#4
       toolUseId: 'toolu-other',
     });
     expect(lines(events)).toHaveLength(2);
-    expect(named(contextOf(await postToolUse(session.options)))).toBe(2);
+    expect(named(await noticeOf(session))).toBe(2);
   });
 });
 
@@ -472,7 +474,7 @@ describe('回転前の鍵で走っているセッションの作業者が落ち�
     expect(note?.text).toContain(ONE_SENTENCE);
     expect(note?.workerLimit).toEqual({ raw: WEEKLY, preRotationKey: true });
 
-    const context = contextOf(await postToolUse(session.options));
+    const context = await noticeOf(session);
     expect(context).toContain(
       '鍵は回っているので、このターンを終えれば新しい鍵で開き直る。' +
         '開き直すと、続きを促す一言が届く。' +
@@ -534,7 +536,7 @@ describe('回転前の鍵で走っているセッションの作業者が落ち�
     expect(note?.text).not.toContain(ONE_SENTENCE);
     expect(note?.workerLimit).toEqual({ raw: WEEKLY, preRotationKey: false });
 
-    const context = contextOf(await postToolUse(session.options));
+    const context = await noticeOf(session);
     expect(context).toContain('戻るまで、作業者を立て直しても同じく落ちうる');
     expect(context).not.toContain('鍵は回っているので');
   });
@@ -547,7 +549,7 @@ describe('回転前の鍵で走っているセッションの作業者が落ち�
     expect(note?.text).not.toContain(ONE_SENTENCE);
     expect(note?.workerLimit).toEqual({ raw: WEEKLY, preRotationKey: false });
 
-    const context = contextOf(await postToolUse(session.options));
+    const context = await noticeOf(session);
     expect(context).toContain('戻るまで、作業者を立て直しても同じく落ちうる');
     expect(context).not.toContain('鍵は回っているので');
   });

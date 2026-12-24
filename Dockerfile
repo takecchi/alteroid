@@ -258,7 +258,7 @@ RUN git config --system credential.https://github.com.helper '!gh auth git-crede
 #
 # **中身は `docker/gh` に在る（#865）。** 独立ファイルにして歯（`docker/gh.test.ts`）を掛けている。
 # 以前は、マネージャー・作業者の層が `gh` 経由で release-prod（本番デプロイ）を起動するのを止める門も
-# ここに在ったが、外した（#2884）。確認は Bash の `PreToolUse`（`bash-release-prod-guard.ts`）が持つ。
+# ここに在ったが、外した（#2884）。確認はマネージャーのセッションの `permissions.ask`（`claude-provider.ts` の `RELEASE_PROD_ASK_RULES`）が持つ（#7035）。
 COPY docker/gh /usr/local/bin/gh
 RUN chmod 0755 /usr/local/bin/gh; \
   test -x /usr/bin/gh

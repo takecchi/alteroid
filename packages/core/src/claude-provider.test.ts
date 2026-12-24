@@ -3146,6 +3146,13 @@ describe('返す options の全体（キーと値・キーの順）を固定す�
             "commit": "",
             "pr": ""
           },
+          "permissions": {
+            "ask": [
+              "Bash(*gh *release-prod*)",
+              "Bash(*gh *RELEASE-PROD*)",
+              "Bash(*gh *release/prod*)"
+            ]
+          },
           "autoMemoryEnabled": false,
           "language": "japanese"
         },

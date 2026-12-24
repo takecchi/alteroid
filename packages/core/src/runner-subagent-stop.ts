@@ -83,7 +83,12 @@ export class RunnerSubagentStopObserver {
   // この `note` が出ないことを「空転が無かった」と読ませない: フックの発火は親のターンが開いていたかで割れ、拾えるのは一部のため
   // 例外が出ても起こし直さず `{ continue: true }` へ倒す。`#markProgressed()` を呼ばない: 挙動を変えるのは継続の合図だけのため
   observe(record: AgentSubagentStopRecord): Promise<AgentContextOutcome> {
-    return Promise.resolve(this.#observeNow(record));
+    // 先頭の片付け（`tryObservation`）が投げたときは、これまでどおり reject で返す（握らない）
+    try {
+      return Promise.resolve(this.#observeNow(record));
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
   }
 
   #observeNow(record: AgentSubagentStopRecord): AgentContextOutcome {

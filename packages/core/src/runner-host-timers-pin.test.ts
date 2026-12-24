@@ -973,7 +973,6 @@ describe('Host.constructor のタイマーと起動順の固定', () => {
             },
           ],
           "lines": [
-            "alteroid-runner: Bash の形の歯: on（ALTEROID_BASH_SHAPE_GUARD。実行環境プロファイルの値。runner の env より優先される）",
             "alteroid-runner: 報告の言語の知らせ: off（ALTEROID_REPORT_LANGUAGE。実行環境プロファイルの値。runner の env より優先される）",
           ],
         }

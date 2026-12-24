@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { makeTempDir, makeTempDirSync } from '../../../vitest.tmpdir.js';
 
-import { cloneMcpServers, SEARCH_TOOLS_OPT_IN } from './claude-provider.js';
+import { cloneMcpServers, RELEASE_PROD_ASK_RULES, SEARCH_TOOLS_OPT_IN } from './claude-provider.js';
 import { CLONE_MODEL_ENV_KEY, createClone } from './clone.js';
 import { withEffectiveMcpServers } from './mcp-config-file.test-support.js';
 import { DEFAULT_PERMISSION_MODE } from './permission-mode.js';
@@ -272,6 +272,7 @@ describe('マネージャー（runner）へ渡す Options', () => {
 
     expect(options.settings).toEqual({
       attribution: { commit: '', pr: '' },
+      permissions: { ask: [...RELEASE_PROD_ASK_RULES] },
       autoMemoryEnabled: false,
     });
   });
@@ -314,6 +315,7 @@ describe('マネージャー（runner）へ渡す Options', () => {
 
     expect(options.settings).toEqual({
       attribution: { commit: '', pr: '' },
+      permissions: { ask: [...RELEASE_PROD_ASK_RULES] },
       autoMemoryEnabled: false,
     });
   });
@@ -333,6 +335,7 @@ describe('マネージャー（runner）へ渡す Options', () => {
 
     expect(options.settings).toEqual({
       attribution: { commit: '', pr: '' },
+      permissions: { ask: [...RELEASE_PROD_ASK_RULES] },
     });
   });
 

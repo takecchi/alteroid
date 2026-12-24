@@ -359,7 +359,9 @@ describe('歯5: 所有者の控えを作らない（材料が無い。#929 の�
     expect(result).toEqual({ continue: true });
   });
 
-  it('（対照）成功した PostToolUse（Bash）なら同じ形で起こし直す — 控えの仕組み自体は生きている', async () => {
+  // 経緯（#7035）: かつては SubagentStop が背景処理の完了まで作業者を待たせ（所有者の控えがあれば起こし直し）、ここはその対照だった。
+  // 待たせるのをやめたので、対照は「待たずに即座に返り、背景処理が残っていることを日誌に残す」へ変えた
+  it('（対照）成功した PostToolUse（Bash）なら、SubagentStop は待たずに返り、残った背景処理を日誌へ残す — 控えの仕組み自体は生きている', async () => {
     const s = setup();
     await s.host.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
     const started = s.started[0];
@@ -374,7 +376,7 @@ describe('歯5: 所有者の控えを作らない（材料が無い。#929 の�
       agent_type: 'worker',
     });
 
-    const pending = fireSubagentStop(started.options, {
+    const result = await fireSubagentStop(started.options, {
       ...STOP_BASE,
       agent_id: 'agent-2',
       background_tasks: [
@@ -389,19 +391,11 @@ describe('歯5: 所有者の控えを作らない（材料が無い。#929 の�
       ],
     });
 
-    let returned = false;
-    void pending.then(() => {
-      returned = true;
-    });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(returned).toBe(false);
-
-    started.notify('bg-2');
-    const result = await pending;
-
-    expect(result).toMatchObject({
-      continue: true,
-      hookSpecificOutput: { hookEventName: 'SubagentStop' },
-    });
+    expect(result).toEqual({ continue: true });
+    expect(
+      s.events.some(
+        (e) => e.type === 'note' && e.text.includes('待たせず、マネージャーへ知らせた'),
+      ),
+    ).toBe(true);
   });
 });

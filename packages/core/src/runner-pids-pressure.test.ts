@@ -1,10 +1,4 @@
-import type {
-  HookJSONOutput,
-  Options,
-  Query,
-  SDKMessage,
-  query as sdkQuery,
-} from '@anthropic-ai/claude-agent-sdk';
+import type { Options, Query, SDKMessage, query as sdkQuery } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createRunnerHost, type RunnerHost } from './runner.js';
@@ -173,10 +167,6 @@ function postToolUse(options: Options, input: Record<string, unknown>) {
   return hook(input as never, undefined, { signal: new AbortController().signal });
 }
 
-const contextOf = (result: HookJSONOutput): string | undefined =>
-  (result as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput
-    ?.additionalContext;
-
 const managerBash = {
   hook_event_name: 'PostToolUse',
   tool_name: 'Bash',
@@ -184,32 +174,30 @@ const managerBash = {
   tool_response: { stdout: '', stderr: '' },
 };
 
-describe('pids が上限に近い器の担当に、道具の結果へ知らせを添える', () => {
-  it('担当本人と作業者の両方に添え、担当本人に添えた回だけ日誌へ note を1行出す', async () => {
+// 経緯（#7035）: かつては担当本人と作業者の道具の結果へ pids の逼迫を添えていた（#4511）。マネージャーへの追記は外し、
+// クローンへの知らせ（日誌の note）だけ残した。作業者の回では何も出さない。
+describe('pids が上限に近い器では、クローンへの note だけ出し、道具の結果には何も添えない', () => {
+  it('担当本人に添えた回だけ日誌へ note を1行出す。道具の結果は素通し、作業者の回は何も出さない', async () => {
     const { options, events } = await startWith(async () => ({ current: 950, max: 1000 }));
 
-    const own = contextOf(await postToolUse(options, managerBash));
-    expect(own).toContain('この器（runner）の pids が 950/1000（95%）で、上限に近い');
-    expect(own).toContain(
-      'この器で手を動かしている担当 1 本（ターン中・返事待ち・背景処理が残っているもの）',
-    );
-
-    const byWorker = contextOf(
+    expect(await postToolUse(options, managerBash)).toEqual({ continue: true });
+    expect(
       await postToolUse(options, { ...managerBash, agent_id: 'agent-1', agent_type: 'worker' }),
-    );
-    expect(byWorker).toContain('pids が 950/1000');
-
-    // 5分以内の2回目は添えない
-    expect(contextOf(await postToolUse(options, managerBash))).toBeUndefined();
+    ).toEqual({ continue: true });
+    // 5分以内の2回目は note を重ねない
+    expect(await postToolUse(options, managerBash)).toEqual({ continue: true });
 
     const pidsNotes = events.filter(
       (event) => event.type === 'note' && event.text.includes('器の pids が 950/1000'),
     );
     expect(pidsNotes).toHaveLength(1);
+    expect(pidsNotes[0]?.type === 'note' && pidsNotes[0].text).toContain(
+      'この器で手を動かしている担当 1 本',
+    );
   });
 
   it('担当の本数は、手を動かしている担当だけを数え、手が空いた done の担当は数えない', async () => {
-    const { host, sessions } = await startWith(
+    const { host, sessions, events } = await startWith(
       async () => ({ current: 950, max: 1000 }),
       ['mgr-1', 'mgr-2', 'mgr-3'],
     );
@@ -220,8 +208,11 @@ describe('pids が上限に近い器の担当に、道具の結果へ知らせ�
       expect(states.find((state) => state.managerId === 'mgr-3')?.status).toBe('done');
     });
 
-    const own = contextOf(await postToolUse(sessions[0]!.options, managerBash));
-    expect(own).toContain('この器で手を動かしている担当 2 本');
+    await postToolUse(sessions[0]!.options, managerBash);
+    const note = events.find(
+      (event) => event.type === 'note' && event.text.includes('器の pids が 950/1000'),
+    );
+    expect(note?.type === 'note' && note.text).toContain('この器で手を動かしている担当 2 本');
   });
 
   it('上限から遠い器・読む口を渡さない構成では何も添えない', async () => {

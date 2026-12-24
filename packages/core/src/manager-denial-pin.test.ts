@@ -136,7 +136,7 @@ async function open(options: { status?: Job['status'] } = {}) {
 const FIXED_MIDDLE =
   'この合図だけでは拒否の出所は特定できない。**まず、担い手自身に返っている拒否の理由文を読ませること**。' +
   '(a) 器のモデル分類器か deny 規則がその場で拒否したのであれば、この確認はクローンには回ってきていない。' +
-  '(b) alteroid 自身の `PreToolUse` フック（例: `bash-wait-guard.ts`）が拒否したのであれば、' +
+  '(b) alteroid 自身の `PreToolUse` フック（例: `bash-env-guard.ts`）が拒否したのであれば、' +
   '理由と代替案は担い手へ直接返っているので、担い手はそれだけで自力で抜けられることがある。';
 const FIXED_ROUTE =
   '\n答え方: この拒否について「この1回だけ許可しますか」の確認（`requestId` は `toolu_…` の形）が別に届いていれば、' +

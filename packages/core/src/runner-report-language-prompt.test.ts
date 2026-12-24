@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { makeTempDirSync } from '../../../vitest.tmpdir.js';
 
+import { RELEASE_PROD_ASK_RULES } from './claude-provider.js';
 import { createProfileVessel } from './profile.js';
 import { buildManagerSystemPrompt } from './prompt.js';
 import { REPORT_LANGUAGE_ENV, REPORT_LANGUAGE_PROMPT_PARAGRAPH } from './report-language.js';
@@ -118,6 +119,7 @@ describe('言語の指示を担当・作業者のプロンプトと SDK の sett
     expect(appendOf(options)).toBe(`${BASE_APPEND}\n\n${REPORT_LANGUAGE_PROMPT_PARAGRAPH}`);
     expect(options.settings).toEqual({
       attribution: { commit: '', pr: '' },
+      permissions: { ask: [...RELEASE_PROD_ASK_RULES] },
       autoMemoryEnabled: false,
       language: 'japanese',
     });
@@ -129,6 +131,7 @@ describe('言語の指示を担当・作業者のプロンプトと SDK の sett
       expect(appendOf(options)).toBe(BASE_APPEND);
       expect(options.settings).toEqual({
         attribution: { commit: '', pr: '' },
+        permissions: { ask: [...RELEASE_PROD_ASK_RULES] },
         autoMemoryEnabled: false,
       });
     }

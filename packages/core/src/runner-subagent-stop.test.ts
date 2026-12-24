@@ -153,7 +153,6 @@ function setup(): { host: RunnerHost; events: RunnerEvent[]; started: Started[] 
   return { host, events, started };
 }
 
-
 // 経緯（#7035）: かつてここは、作業者が背景処理を残して畳もうとしたとき、完了まで最大30分待たせて起こし直す（#3008・#3012・#570）／待ちの上限で打ち切る（#901・#1554）／
 // 打ち切りの注記・完了の配達／上限後の note の間引き（#1385）を縛っていた。待たせるのをやめたので、その試験は消した。
 // 作業者の見張り（背景処理の所有者・上限・台帳）は今までどおり効くので、所有者を引く・診断・上限（500件）・status の分け方・入力の読み取りの失敗の試験は残した。
@@ -534,10 +533,7 @@ describe('SubagentStop の観測（#357 / #570。#7035 で待たせるのをや�
     const input = {
       ...STOP_BASE,
       agent_id: 'agent-1',
-      background_tasks: [
-        selfEntry('agent-1'),
-        { id: 'bg-1', type: 'shell', status: 'completed' },
-      ],
+      background_tasks: [selfEntry('agent-1'), { id: 'bg-1', type: 'shell', status: 'completed' }],
     };
     expect(await fireSubagentStop(started.options, input)).toEqual({ continue: true });
     expect(await fireSubagentStop(started.options, input)).toEqual({ continue: true });
@@ -679,7 +675,6 @@ describe('note.stall のスキーマ（境界を越える形。Issue #357）', (
     expect(parsed.success).toBe(false);
   });
 });
-
 
 describe('SDK の status の語彙の前提（腐ったら typecheck が落ちる）', () => {
   type TaskStatus = NonNullable<SDKTaskUpdatedMessage['patch']['status']>;

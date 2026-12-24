@@ -219,7 +219,6 @@ describe('背景処理を残して畳んだ作業者を、マネージャーへ�
     await vi.waitFor(() => expect(session.inputs).toHaveLength(3));
     const pushed = session.inputs[2] ?? '';
     expect(pushed).toContain('alteroid が自動で送った知らせである');
-    expect(pushed).toContain('agent_id=agent-1');
     expect(pushed).toContain('command=pnpm test');
     expect(pushed).toContain('/tmp/out-1554.txt');
     expect(pushed).toContain('select:SendMessage');

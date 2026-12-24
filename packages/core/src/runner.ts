@@ -6221,7 +6221,11 @@ class RunnerSession {
     const broker = this.#peerBroker;
     if (broker === undefined) return null;
     return noticeOrNull(() => {
-      const notice = this.#peerApprovalNotices.next('manager', broker.pendingApprovals(), Date.now());
+      const notice = this.#peerApprovalNotices.next(
+        'manager',
+        broker.pendingApprovals(),
+        Date.now(),
+      );
       if (notice !== null) {
         this.#note(
           `確認待ちの peer が 10 分以上残っている（${String(notice.count)} 本）ので、` +

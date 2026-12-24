@@ -151,6 +151,13 @@ function settingsOf(options: Options | undefined): Record<string, unknown> {
   return settings as Record<string, unknown>;
 }
 
+// settings に `permissions.allow` が載っていないこと（載ると後から消せない）。
+// 経緯（#7035）: release-prod の確認の規則（`permissions.ask`）を置いたので、`permissions` 全体ではなく `allow` だけを見る
+function allowOf(settings: Record<string, unknown>): unknown {
+  const permissions = settings['permissions'] as Record<string, unknown> | undefined;
+  return permissions?.['allow'];
+}
+
 const UNPLACED = '置けていない印を立てた';
 const RECOVERED = 'セッションの許可規則が揃った';
 const CLOSED_UNPLACED = 'セッションが閉じたとき、許可規則の置き直しが済んでいなかった';
@@ -226,7 +233,7 @@ describe('開くときの規則は、initialize が答えてから applyFlagSett
     expect(s.log).toEqual(['apply', 'input']);
     expect(s.flagAllows).toEqual([['Bash(gh pr view 1)', 'Bash(make test)']]);
     // settings には載せない（載せると後から消せない）
-    expect(settingsOf(s.options)).not.toHaveProperty('permissions');
+    expect(allowOf(settingsOf(s.options))).toBeUndefined();
     // 規則の本文を note に出さない
     expect(notesOf(events).some((n) => n.includes('gh pr view'))).toBe(false);
     // 置けたので印は立たない
@@ -252,7 +259,7 @@ describe('開くときの規則は、initialize が答えてから applyFlagSett
     const s = started[1] as Started;
     expect(s.options.resume).toBe('sess-1');
     expect(s.log).toEqual([]);
-    expect(settingsOf(s.options)).not.toHaveProperty('permissions');
+    expect(allowOf(settingsOf(s.options))).toBeUndefined();
 
     s.resolveInit();
     await untilFirstInput(s);
@@ -268,7 +275,7 @@ describe('開くときの規則は、initialize が答えてから applyFlagSett
     await untilFirstInput(s);
     expect(s.log).toEqual(['input']);
     expect(s.applyCalls()).toBe(0);
-    expect(settingsOf(s.options)).not.toHaveProperty('permissions');
+    expect(allowOf(settingsOf(s.options))).toBeUndefined();
   });
 
   it('規則を空にした後の開き直しでも、関門を置かず permissions も載せない', async () => {
@@ -279,7 +286,7 @@ describe('開くときの規則は、initialize が答えてから applyFlagSett
     const s = started[0] as Started;
     await untilFirstInput(s);
     expect(s.applyCalls()).toBe(0);
-    expect(settingsOf(s.options)).not.toHaveProperty('permissions');
+    expect(allowOf(settingsOf(s.options))).toBeUndefined();
   });
 });
 

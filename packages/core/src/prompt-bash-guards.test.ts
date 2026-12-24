@@ -44,7 +44,13 @@ describe('歯・分類器の節をプロンプトに載せる（#5017・#7035）
   });
 
   it('形の歯・待ちの歯の節はどの組み合わせでも載らない', () => {
-    for (const g of [undefined, {}, { classifier: true }, { env: true }, { classifier: true, env: true }]) {
+    for (const g of [
+      undefined,
+      {},
+      { classifier: true },
+      { env: true },
+      { classifier: true, env: true },
+    ]) {
       const prompt = build(g);
       expect(prompt).not.toContain(SHAPE_HEADING);
       expect(prompt).not.toContain(WAIT_HEADING);

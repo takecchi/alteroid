@@ -608,7 +608,7 @@ describe('確認へ上がらずに止められた実行（permissionMode: auto�
       '器のモデル分類器か deny 規則がその場で拒否したのであれば、この確認はクローンには回ってきていない',
     );
     expect(text).toContain('`PreToolUse`');
-    expect(text).toContain('`bash-wait-guard.ts`');
+    expect(text).toContain('`bash-env-guard.ts`');
     expect(text).toContain('自力で抜けられることがある');
 
     const guidanceAt = text.indexOf('担い手自身に返っている拒否の理由文を読ませること');

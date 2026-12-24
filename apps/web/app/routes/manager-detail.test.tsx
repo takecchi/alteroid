@@ -237,7 +237,7 @@ describe('詳細でも、拒否は状態を置き換えずに状態へ添える'
       '実行環境の分類器か deny 規則なら、この確認はクローンには回ってきていない',
     );
     expect(text).toContain('PreToolUse');
-    expect(text).toContain('bash-wait-guard.ts');
+    expect(text).toContain('bash-env-guard.ts');
     expect(text).toContain('自力で抜けられることがある');
 
     const guidanceAt = text.indexOf('まず担い手自身の拒否文を読ませること');
