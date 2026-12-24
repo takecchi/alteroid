@@ -1299,7 +1299,12 @@ export function createPeerBroker(deps: PeerBrokerDeps): PeerBroker {
           version: '0.1.0',
           instructions:
             `もう一方の provider（${providerList}）のエージェントに、作業を頼む・相談する道具。` +
-            '呼ぶかどうかは自分で判断すること（枠やコストを理由に自動で寄せる仕組みは無い）。',
+            '呼ぶかどうかは自分で判断すること（枠やコストを理由に自動で寄せる仕組みは無い）。' +
+            '道具は peer_run（新しく頼む）・peer_reply（続きを頼む）・peer_approve（相手の確認待ちに答える）。' +
+            '調査・実装・レビューまで任せてよい。相手はあなたの文脈を持たないので、前提は prompt に書く。' +
+            (allModels.length === 0
+              ? ''
+              : `model で名指しできるモデル: ${allModels.join(' / ')}。`),
           tools: [
             tool(
               'peer_run',

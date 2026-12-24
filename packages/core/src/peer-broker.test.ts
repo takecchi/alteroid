@@ -996,6 +996,35 @@ describe('peer-broker（マネージャーの MCP peer）', () => {
     broker.closeAll();
   });
 
+  // マネージャーの append から peer の節を外した（#7034）ので、その中身（3本の名前・文脈を持たない・run_in_background・peer_approve・名指しできるモデル）の寄せ先を縛る
+  it('寄せ先: instructions と道具の説明が、append から外した peer の案内の要点を持つ', async () => {
+    const { broker } = makeBroker(() => [turnEnded('ok')], { models: { codex: ['gpt-5.5'] } });
+    const server = broker.mcpServer();
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await server.instance.connect(serverSide);
+    const client = new Client({ name: 't', version: '0' });
+    await client.connect(clientSide);
+    const instructions = client.getInstructions() ?? '';
+    for (const part of [
+      'peer_run',
+      'peer_reply',
+      'peer_approve',
+      '文脈を持たない',
+      '呼ぶかどうかは自分で判断',
+      'model で名指しできるモデル: gpt-5.5',
+    ]) {
+      expect(instructions).toContain(part);
+    }
+    const listed = await client.listTools();
+    const run = listed.tools.find((t) => t.name === 'peer_run')?.description ?? '';
+    expect(run).toContain('あなたの文脈を持たない');
+    expect(run).toContain('run_in_background');
+    expect(run).toContain('peer_approve');
+    expect(run).toContain('model で開いているモデル（gpt-5.5）を名指しできる');
+    await client.close();
+    broker.closeAll();
+  });
+
   it('確認待ちは MCP の応答で approval_id と内容を返し、peer_approve で続きが返る', async () => {
     const { broker } = makeBroker(async (_t, spec) => {
       await ask(spec);

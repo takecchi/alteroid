@@ -22,12 +22,9 @@ import { matchesManagerScratchDirName } from './unpushed-work.js';
 // 保証していること: append に「作業者へ出せ／任せろ」の類の文も、alteroid 独自の作業者の名前の差し込みも無い（語の検査）。識別子の差し込みは残る。
 describe('マネージャーのシステムプロンプト — 委譲を促さない', () => {
   const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test' });
-  // peer・managerTools・歯の節を全部足した最大の形でも同じことを言う
+  // 歯の節を全部足した最大の形でも同じことを言う
   const maximal = buildManagerSystemPrompt({
     managerId: 'mgr-test',
-    peer: { models: ['gpt-5.5'] },
-    managerTools: true,
-    reportAttach: true,
     bashGuards: { shape: true, wait: true, env: true },
   });
 
@@ -82,9 +79,6 @@ describe('マネージャーのシステムプロンプト — 委譲を促さ�
       buildManagerSystemPrompt({ managerId: 'mgr-test' }),
       buildManagerSystemPrompt({
         managerId: 'mgr-test',
-        peer: { models: ['gpt-5.5'] },
-        managerTools: true,
-        reportAttach: true,
         bashGuards: { waitGuard: true, mutationGuard: true } as never,
       }),
     ];
@@ -93,9 +87,11 @@ describe('マネージャーのシステムプロンプト — 委譲を促さ�
     }
   });
 
-  it('質問や許可確認の返事に時間がかかりうるという運用の事実は残している', () => {
-    expect(prompt).toContain('返事までに時間がかかることがある');
+  // 元の名前は「質問や許可確認の返事に時間がかかりうるという運用の事実は残している」（「返事までに時間がかかることがある」も縛っていた）。
+  // 反転（#7034）: 確認には時間がかかりうる、の文は人間が使う Claude Code にも無い告知なので外した。「最後の発言だけが届く」の線は残す。
+  it('「最後の発言だけが届く」を残し、確認に時間がかかりうるという文は載せない', () => {
     expect(prompt).toContain('ユーザーへ届くのはターンの最後の発言だけ');
+    expect(prompt).not.toContain('返事までに時間がかかることがある');
   });
 });
 
@@ -201,46 +197,25 @@ describe('人間に直された判断を基準として記憶へ移す（#5125 c
 
 describe('分類器に止められた後の巻き添え — 読むだけは道具へ（#5138）', () => {
   // 経緯: 担当（マネージャー）と作業者（`buildWorkerPrompt`）の両方を `[manager, worker]` で検査していた。
-  // 作業者のプロンプトは alteroid が持たなくなった（標準のサブエージェント。2026-12-24）ので、担当だけを検査する。担当への保証は変えていない
+  // 作業者のプロンプトは alteroid が持たなくなった（標準のサブエージェント。2026-12-24）ので、担当だけを検査する。
+  // 反転（#7034）: 「読む・探すは Read・Grep・Glob」の行と「auto mode の分類器に止められたとき」の節（巻き添え・回り込みの線）は、
+  // 人間が使う Claude Code にも無い物なので append から外した。かつて縛っていた文言（読む・探すは道具で／止められた操作を回り込んで通さない／
+  // 回り込みに数えるものの線）は、載っていないことを縛る。許可をコードに焼き込まない・運用スタイルを要件にしない、の線は残す。
+  // 拒否が続いたときの担当への知らせ（`describeDenialStreakForManager`）は別の経路で、変えていない。
   const manager = buildManagerSystemPrompt({ managerId: 'mgr-test' });
 
-  it('⭐ 担当に、読むだけの照会は Read・Grep・Glob で行うよう書いてある', () => {
-    for (const prompt of [manager]) {
-      expect(prompt).toContain(
-        'ファイルの中身を読む・語を探す・ファイルを探すのは、Bash ではなく `Read`・`Grep`・`Glob` の道具を使うこと。',
-      );
-    }
+  it('⭐ append に、読む・探すは道具で、の行も分類器に止められたときの節も載っていない', () => {
+    expect(manager).not.toContain('# auto mode の分類器に止められたとき');
+    expect(manager).not.toContain('ファイルの中身を読む・語を探す・ファイルを探すのは');
+    expect(manager).not.toContain('止められた操作を回り込んで通さないこと');
+    expect(manager).not.toContain('回り込み');
+    expect(manager).not.toContain('巻き添え');
   });
 
   it('形の歯を開けていない器では、Bash の書き方（包まない等）を載せない（運用スタイルを要件にしない）', () => {
     for (const prompt of [manager]) {
       expect(prompt).not.toContain('包まない');
       expect(prompt).not.toContain('`bash -c "…"`');
-    }
-  });
-
-  it('⭐ 読む・探すは道具で、を分類器の節ではなく平時の決まりの位置に置いている（最初の1回から道具で読ませる）', () => {
-    const line = 'ファイルの中身を読む・語を探す・ファイルを探すのは、Bash ではなく';
-    expect(manager.indexOf(line)).toBeGreaterThan(-1);
-    expect(manager.indexOf(line)).toBeLessThan(
-      manager.indexOf('# auto mode の分類器に止められたとき'),
-    );
-  });
-
-  it('止められた操作は回り込まないことを、回り込みに数えるもの・数えないものの線とともに言っている', () => {
-    // 経緯: もとは「言い換え・別の道具・別の手段で回り込まない」「道具へ寄せるのは巻き添えの照会の話であって、止められた操作の話ではない」を固定していた。
-    // それだと止められたのが読みそのもののとき、道具へ移すのも回り込みに読め、作業者は Bash の言い換え（grep → git grep）へ流れた。
-    // 2026-11-22 の運用の判断で、作業ツリーの読み・探しを道具へ移すのは回り込みに数えない線へ反転した。
-    for (const prompt of [manager]) {
-      expect(prompt).toContain('止められた操作を回り込んで通さないこと。');
-      expect(prompt).toContain('止められた Bash の読みを別の Bash コマンドへ言い換えること');
-      expect(prompt).toContain(
-        '副作用のある操作（書き込み・削除・外部への送信）を別の経路で通すこと',
-      );
-      expect(prompt).toContain(
-        '作業ツリーのファイルを読む・探すのは、止められた後でも `Read`・`Grep`・`Glob` へ移してよい',
-      );
-      expect(prompt).not.toContain('言い換え・別の道具・別の手段で回り込んで');
     }
   });
 
@@ -266,11 +241,14 @@ describe('作業者のシステムプロンプトを alteroid は持たない', 
 });
 
 describe('作業ツリーの指示文書への到達経路', () => {
-  it('マネージャーに、作業ツリー直下の指示文書の所在を告げている', () => {
+  // 元の名前は「マネージャーに、作業ツリー直下の指示文書の所在を告げている」（`AGENTS.md`・`CLAUDE.md`・「そのリポジトリの指示である」を縛っていた）。
+  // 反転（#7034）: 人間が使う Claude Code にも無い告知なので外した。`AGENTS.md` と `CLAUDE.md` が同一なら片方だけ読む行・`Output too large` の読み戻しの行も同じ。
+  it('append に、指示文書の所在・同一内容なら片方だけ読む・Output too large の読み戻しの文が載っていない', () => {
     const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test' });
-    expect(prompt).toContain('AGENTS.md');
-    expect(prompt).toContain('CLAUDE.md');
-    expect(prompt).toContain('そのリポジトリの指示である');
+    expect(prompt).not.toContain('AGENTS.md');
+    expect(prompt).not.toContain('CLAUDE.md');
+    expect(prompt).not.toContain('そのリポジトリの指示である');
+    expect(prompt).not.toContain('Output too large');
   });
 
   // 経緯: 「作業者にも同じことを告げている（他に到達経路が無い）」を縛っていた。標準のサブエージェントは Claude Code 自身が指示文書を載せるので、alteroid は告げない
@@ -300,80 +278,30 @@ describe('作業ディレクトリの節は append に無い（#7036）', () => 
   });
 });
 
-describe('バックグラウンドの完了を待つときの事実の告知（#357）', () => {
-  it('マネージャーに、層が2つ在ることと、追えない側は前景で見ることを告げている', () => {
+// 元の名前は「バックグラウンドの完了を待つときの事実の告知（#357）」。層が2つ在ること・器が追えない形へ逃した処理は通知の対象ではないこと・
+// 通知が実処理の完了と一致しないことがあること・プロセス一覧の0本は「まだ見えていない」ことがあること・「閉じてよい」の許可の終了条件、を縛っていた。
+// 反転（#7034）: 人間が使う Claude Code にも無い告知なので節ごと外した。縛るのは「載っていないこと」へ変えた。
+// 守ってきた線（「通知は無い」と全否定しない・通知が前後する原因の機構を断定しない・検証コマンドの具体の書式や回数を書かない・`Monitor` を名指しで禁じない）は、
+// 節が無いので自動的に守られる。かつての文言は `git log -S'# バックグラウンドの完了を待つとき'` で辿れる。
+describe('バックグラウンドの完了を待つときの節を載せない（#7034）', () => {
+  it('append に、その節の見出しも、層が2つ在るという告知も載っていない', () => {
     const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test' });
-    expect(prompt).toContain('層が2つ在り');
-    expect(prompt).toContain('器が追っている処理の完了は、通知として届く');
-    expect(prompt).toContain('器が追えない形へ逃した処理は、通知の対象ではない');
-    expect(prompt).toContain('成果物が在るかを見て回る');
+    expect(prompt).not.toContain('バックグラウンドの完了を待つとき');
+    expect(prompt).not.toContain('層が2つ在り');
+    expect(prompt).not.toContain('器が追っている処理');
+    expect(prompt).not.toContain('器が追えない形');
+    expect(prompt).not.toContain('追える形で起こしたか');
+    expect(prompt).not.toContain('まだ見えていない');
+    expect(prompt).not.toContain('実処理の完了と一致しない');
   });
+});
 
-  // 経緯: この節の「作業者にも同じことを告げている」系の歯は、`buildWorkerPrompt` の本文を縛っていた。
-  // 作業者のプロンプトは alteroid が持たなくなった（標準のサブエージェント。2026-12-24）ので、担当だけを検査する。担当への保証は変えていない。
-
-  it('「通知は無い」という層を畳んだ全否定へ戻っていない', () => {
-    const manager = buildManagerSystemPrompt({ managerId: 'mgr-test' });
-    for (const prompt of [manager]) {
-      expect(prompt).not.toContain('完了を知らせる通知は、この実行環境には無い');
-      expect(prompt).not.toContain('完了を知らせる通知は無い');
-    }
-  });
-
-  it('通知が来ないことを環境の性質として読ませない（追える形で起こしたかを先に見させる）', () => {
-    const manager = buildManagerSystemPrompt({ managerId: 'mgr-test' });
-    for (const prompt of [manager]) {
-      expect(prompt).toContain('追える形で起こしたか');
-    }
-  });
-
-  it('「閉じてよい」の許可に、終了条件と「対象が消えた」の抜け道が付いている', () => {
-    // 経緯: もとは作業者にも同じ許可と抜け道を求めていた。作業者がターンを閉じると最終の報告になるので
-    // 許可そのものが作業者には当てはまらず、`SubagentStop` の起こし直し（`subagent_stall` の `woken`）を招いていた。
-    // 作業者の側は下の歯で「許可を持たない・閉じると報告になる」へ反転した。
-    const manager = buildManagerSystemPrompt({ managerId: 'mgr-test' });
-    expect(manager).toContain('何の完了を待っているか');
-    expect(manager).toContain('抜ける条件に入れ');
-  });
-
-  it('マネージャーに、通知が実処理の完了と一致しないことがあるという事実を告げている', () => {
+describe('auto-memory の節を載せない（#7034）', () => {
+  // auto-memory 自体は閉じたまま（`managerAutoMemoryEnabled` が `autoMemoryEnabled: false` を渡す。`claude-provider.test.ts` が縛る）。告げる文だけを外した
+  it('append に、auto-memory を閉じてあると告げる節が載っていない', () => {
     const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test' });
-    expect(prompt).toContain('実処理の完了と一致しないことがある');
-  });
-
-  it('マネージャーに、プロセス一覧の0本が「まだ見えていない」ことがあるという事実を告げている', () => {
-    const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test' });
-    expect(prompt).toContain('まだ見えていない');
-    expect(prompt).toContain('同じ場所で2本走る');
-  });
-
-  it('検証コマンドの具体の書式を書いていない（運用スタイルにしない）', () => {
-    const manager = buildManagerSystemPrompt({ managerId: 'mgr-test' });
-    for (const prompt of [manager]) {
-      expect(prompt).not.toContain('grep');
-      expect(prompt).not.toContain('timeout');
-      expect(prompt).not.toContain('run.log');
-    }
-  });
-
-  it('通知が前後する原因の機構を断定していない（#357 コメント2の留保どおり）', () => {
-    const manager = buildManagerSystemPrompt({ managerId: 'mgr-test' });
-    for (const prompt of [manager]) {
-      expect(prompt).not.toContain('二重');
-    }
-  });
-
-  it('`Monitor` という道具名を名指しで禁じていない（repo からは挙動を確かめられない道具）', () => {
-    const manager = buildManagerSystemPrompt({ managerId: 'mgr-test' });
-    expect(manager).not.toContain('Monitor');
-  });
-
-  it('回数を書いていない（固定した数は固定した瞬間から腐るため）', () => {
-    const manager = buildManagerSystemPrompt({ managerId: 'mgr-test' });
-    // 見出しが消えると slice(-1) が末尾1文字になり、下の not.toMatch は空振りする。
-    expect(manager).toContain('# バックグラウンドの完了を待つとき');
-    const addedSection = manager.slice(manager.indexOf('# バックグラウンドの完了を待つとき'));
-    expect(addedSection).not.toMatch(/\d+\s*(回|体)/);
+    expect(prompt).not.toContain('auto-memory');
+    expect(prompt).not.toContain('# auto-memory について');
   });
 });
 
@@ -623,70 +551,24 @@ describe('buildDistillPrompt — 定期の棚卸しと、引き直した2つの�
   });
 });
 
-describe('auto-memory についての事実の告知（#1189）', () => {
-  it('マネージャーに、既定で閉じていることと、開いても届かないことを告げている', () => {
+// 元の名前は「peer（Codex）に頼めることの案内（#4125）」。peer を出したセッションで「Codex に作業を頼める」「ToolSearch」「peer_run」「run_in_background」
+// 「alteroid が知らせて」「あなたが決める」「名指しできるモデル: …」が append に載ることを縛っていた。
+// 反転（#7034）: peer の節は append から外し、同じ中身は MCP `alteroid-peer` の instructions と道具の説明へ寄せた（寄せ先を縛る歯は `peer-broker.test.ts`）。
+// どの構成でも append に peer の語が載らないことを縛る。
+describe('peer（Codex）の節を載せない（#7034）', () => {
+  it('append に、peer の案内も Codex の語も載っていない', () => {
     const prompt = buildManagerSystemPrompt({ managerId: 'mgr-test' });
-    expect(prompt).toContain('auto-memory');
-    expect(prompt).toContain('既定で閉じてある');
-    // マネージャーには相手を「クローン」と呼ばない（P1 / #5469）。作業者の文言は下のとおり据え置き
-    expect(prompt).toContain(
-      'ここで書いた記憶はユーザーにも次の器にも届かない。学びは報告に書くこと。',
-    );
-  });
-
-  // 経緯: 「作業者にも同じ事実を告げている」を `buildWorkerPrompt` の本文で縛っていた。作業者のプロンプトは alteroid が持たなくなった（2026-12-24）。
-  // auto-memory は #1237 で閉じた設定（settings.autoMemoryEnabled）自体が子の CLI 全体に掛かるので、事実の告知が無くても閉じていること自体は変わらない
-});
-
-describe('peer（Codex）に頼めることの案内（#4125）', () => {
-  const base = { managerId: 'mgr-test' };
-
-  it('peer を出さないセッションのプロンプトは1文字も変わらない', () => {
-    const plain = buildManagerSystemPrompt(base);
-    expect(plain).not.toContain('Codex');
-    expect(plain).not.toContain('peer_run');
-  });
-
-  it('peer を出したセッションでは、頼めること・探し方・作業者との違いを短く示す', () => {
-    const plain = buildManagerSystemPrompt(base);
-    const withPeer = buildManagerSystemPrompt({ ...base, peer: {} });
-    expect(withPeer).toContain('Codex に作業を頼める');
-    expect(withPeer).toContain('ToolSearch');
-    expect(withPeer).toContain('peer_run');
-    expect(withPeer).toContain('run_in_background');
-    expect(withPeer).toContain('alteroid が知らせて');
-    expect(withPeer).not.toContain('背後へ回せない');
-    expect(withPeer).toContain('あなたが決める');
-    const start = withPeer.indexOf('# Codex（peer）');
-    const end = withPeer.indexOf('# 作業の進め方');
-    expect(start).toBeGreaterThan(0);
-    expect(withPeer.slice(0, start - 1) + withPeer.slice(end - 1)).toBe(plain);
-    expect(end - start).toBeLessThan(600);
-  });
-
-  it('名指しできるモデルが開いていれば並べ、無ければモデルの行を出さない', () => {
-    expect(
-      buildManagerSystemPrompt({ ...base, peer: { models: ['gpt-5.5', 'gpt-5.5-codex'] } }),
-    ).toContain('名指しできるモデル: gpt-5.5, gpt-5.5-codex');
-    expect(buildManagerSystemPrompt({ ...base, peer: {} })).not.toContain('名指しできるモデル');
-  });
-
-  it('禁止・叱責の文体になっていない（読む側は次の担当であって、悪いことをした人ではない）', () => {
-    const manager = buildManagerSystemPrompt({ managerId: 'mgr-test' });
-    for (const prompt of [manager]) {
-      // 目印が消えると slice(-1) が末尾1文字になり、下の not.toContain は空振りする。
-      expect(prompt).toContain('auto-memory');
-      const section = prompt.slice(prompt.indexOf('auto-memory'));
-      expect(section).not.toContain('禁止');
-      expect(section).not.toContain('しないこと');
-      expect(section).not.toContain('書くな');
-    }
+    expect(prompt).not.toContain('Codex');
+    expect(prompt).not.toContain('peer_run');
+    expect(prompt).not.toContain('peer_approve');
+    expect(prompt).not.toContain('ToolSearch');
   });
 });
 
 // 経緯: 「マネージャーと作業者の層だけ」だった。作業者のプロンプトは alteroid が持たなくなった（2026-12-24）ので、
 // 作業者の報告の形（`buildWorkerPrompt` の本文）・作業者の Bash の絞り・マネージャーが知る「作業者の報告の形」の歯は外した。マネージャーとクローンへの保証は変えていない
-describe('読み込みの節約の規則（#5323）— マネージャーの層だけ', () => {
+// 反転（#7034）: 「AGENTS.md と CLAUDE.md が同一なら片方だけ読む」「Output too large の退避ファイルは全文を読み戻さない」は append から外した（載っていないことを縛る）。
+describe('読み込みの節約の規則（#5323）— マネージャーの層には載せない', () => {
   const manager = buildManagerSystemPrompt({ managerId: 'mgr-test' });
   const clone = buildCloneSystemPrompt({ memory: renderMemoryDocuments([]) });
 
@@ -694,18 +576,14 @@ describe('読み込みの節約の規則（#5323）— マネージャーの層�
     expect(manager).not.toContain('作業者の最終の報告は');
   });
 
-  it('AGENTS.md と CLAUDE.md が同一なら片方だけ読む', () => {
-    for (const prompt of [manager]) {
-      expect(prompt).toContain('同一内容');
-      expect(prompt).toContain('片方だけ読む');
-    }
+  it('AGENTS.md と CLAUDE.md が同一なら片方だけ読む、は載っていない', () => {
+    expect(manager).not.toContain('同一内容');
+    expect(manager).not.toContain('片方だけ読む');
   });
 
-  it('Output too large の退避ファイルは全文を読み戻さない', () => {
-    for (const prompt of [manager]) {
-      expect(prompt).toContain('Output too large');
-      expect(prompt).toContain('全文を Read で読み戻さず');
-    }
+  it('Output too large の退避ファイルは全文を読み戻さない、は載っていない', () => {
+    expect(manager).not.toContain('Output too large');
+    expect(manager).not.toContain('全文を Read で読み戻さず');
   });
 
   it('クローンのプロンプトには入っていない', () => {

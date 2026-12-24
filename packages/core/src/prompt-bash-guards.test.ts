@@ -13,7 +13,7 @@ describe('歯が断る Bash の形をプロンプトに載せる（#5017）', ()
   const builders = [
     [
       '担当',
-      (g?: { shape: boolean; wait: boolean; shapeOff?: boolean }) =>
+      (g?: { shape: boolean; wait: boolean }) =>
         buildManagerSystemPrompt({
           ...MANAGER_INPUT,
           ...(g === undefined ? {} : { bashGuards: g }),
@@ -54,31 +54,21 @@ describe('歯が断る Bash の形をプロンプトに載せる（#5017）', ()
         }
       });
 
-      it('形の歯が off（shapeOff）なら、分類器の短い節が載り、歯の一覧は載らない', () => {
-        const prompt = build({ shape: false, wait: false, shapeOff: true });
-        expect(prompt.startsWith(build())).toBe(true);
-        expect(prompt).toContain(CLASSIFIER_HEADING);
-        expect(prompt).not.toContain(SHAPE_HEADING);
-        expect(prompt).not.toContain(WAIT_HEADING);
-        const section = prompt.slice(prompt.indexOf(CLASSIFIER_HEADING));
-        expect(section.split('\n').filter((l: string) => l.startsWith('- '))).toHaveLength(4);
-        // 通る書き方は歯の要約と同じ文言を使う
-        expect(section).toContain(BASH_SHAPE_SUMMARIES.chain.instead);
-        expect(section).toContain(BASH_SHAPE_SUMMARIES['pipe-trim'].instead);
-        expect(section).toContain(BASH_SHAPE_SUMMARIES['fd-dup'].instead);
-        expect(section).toContain('git -C <絶対パス>');
+      // 元は「形の歯が off（shapeOff）なら、分類器の短い節（4行）が載り、歯の一覧は載らない」ほか3本が、
+      // 「分類器に止められやすい Bash の形」の節の有無を縛っていた。反転（#7034）: その節は人間が使う Claude Code にも無い物なので外した。
+      // 形の歯が off のとき（`shapeOff` を渡しても渡さなくても）は何も載らず、待ちの歯の節だけが載ることを縛る。
+      it('形の歯が off なら、分類器の節も歯の一覧も載らない（`shapeOff` の欄は無い）', () => {
+        const off = build({ shape: false, wait: false });
+        expect(off).toBe(build());
+        expect(off).not.toContain(CLASSIFIER_HEADING);
+        expect(off).not.toContain('分類器');
+        expect(off).not.toContain(SHAPE_HEADING);
       });
 
-      it('形の歯が on なら、shapeOff が立っていても従来の一覧だけで、分類器の節は載らない', () => {
-        const prompt = build({ shape: true, wait: false, shapeOff: true });
-        expect(prompt).toBe(build({ shape: true, wait: false }));
-        expect(prompt).not.toContain(CLASSIFIER_HEADING);
-      });
-
-      it('形の歯が off で待ちの歯が on なら、待ちの節と分類器の節の両方が載る', () => {
-        const prompt = build({ shape: false, wait: true, shapeOff: true });
-        expect(prompt).toContain(CLASSIFIER_HEADING);
+      it('形の歯が off で待ちの歯が on なら、待ちの節だけが載り、分類器の節は載らない', () => {
+        const prompt = build({ shape: false, wait: true });
         expect(prompt).toContain(WAIT_HEADING);
+        expect(prompt).not.toContain(CLASSIFIER_HEADING);
       });
 
       it('形の歯が on なら、既定の呼び出しに分類器の節は載らない', () => {

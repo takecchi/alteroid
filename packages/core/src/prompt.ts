@@ -11,7 +11,7 @@
  */
 
 import { bashEnvPromptLines } from './bash-env-guard.js';
-import { bashClassifierPromptLines, bashShapePromptLines } from './bash-shape-guard.js';
+import { bashShapePromptLines } from './bash-shape-guard.js';
 import { externalSourceNote } from './report-problem.js';
 import { waitGuardPromptLines } from './bash-wait-guard.js';
 import { excerpt } from './excerpt.js';
@@ -510,17 +510,15 @@ ${digest}`,
  * 書くのは器の事実の告知だけで、何をしてよい・いけないの一覧も運用スタイル（検証の作法・コミットの粒度など）も書かない。
  * 歯（Bash の形の歯・待ちの歯）を開けた器でだけ、その器で実際に断られる形を告知する（器の事実であって運用スタイルではない。一覧は歯の定義から生成し、手書きしない。#5017）。
  *
- * - 指示文書の所在: cwd は workspace の根でリポジトリは1階層下へ自分で clone するので、セッション開始時に
- *   どのプロジェクトの指示文書も載らない。後から載るのはハーネス側の挙動で、alteroid は制御していない。
- * - cwd は共有: 別のマネージャーのチェックアウトの下に作ると、相手の整形・静的検査が落ちる。
- *   置き場所を名指しするのは `/tmp/mgr-<先頭8桁>` だけ（`unpushed-work.ts` の探索の起点に合わせてある。
- *   ここ以外だと器が消えたとき成果をデーモンが探せない）。他の具体のパスは書かない。
- *   文言と探索の規則がずれたら `prompt.test.ts` が赤くなる。
- * - バックグラウンドの完了: 器が追っている処理と追えない形へ逃した処理の2層を畳まない。
- *   「通知は無い」と全否定しない（測ると届いた）。シェルの `&` 併用と、プロセス一覧の0本の窓は測っていないので、
- *   観測した事実のまま書き、原因の機構は断定しない。検証コマンドの具体の書式は書かない（運用スタイルになる）。
- * - auto-memory: 禁止の文体にせず、届かないという事実だけを渡す。既定で閉じてあっても、
- *   人間が開いた器では実際に書けてしまうので本文に残す。
+ * 基準は「人間が自分で Claude Code を使うときにも在る物か」（#7034）。在る物・MCP の道具の説明が持てる物は append に書かない。
+ * かつて載せていた次の節は、この決定で外した（中身の寄せ先は括弧内）:
+ * peer の節（MCP `alteroid-peer` の instructions と道具の説明）・外へ出した成果の記録の節（`output_record` の説明）・
+ * 成果物を報告に添える節（`report_attach` の説明）・AGENTS.md の読み方と `Output too large` と Read/Grep/Glob の行・
+ * バックグラウンドの完了を待つ節・分類器に止められたときの節と「分類器に止められやすい Bash の形」・auto-memory の節
+ * （auto-memory 自体は閉じたまま。`managerAutoMemoryEnabled`）。経緯は #7034 と `git log -S'# バックグラウンドの完了を待つとき'`。
+ *
+ * - 作業場（`/tmp/mgr-<先頭8桁>`）の案内は書かない: runner がマネージャーの cwd を最初からその場所にする（#7036）。
+ *   クローンが実在する cwd を名指しした委譲は、人間がそのリポジトリで Claude Code を起こすのと同じ形で、案内も付けない。
  * - サブエージェント（作業者）へ出すかどうかは書かない: 人間が使う Claude Code と同じく、使うかはマネージャーが自分で決める。
  *   かつて「# 作業者」の節（委譲の指針・独自の作業者の定義 `worker`・その system prompt `buildWorkerPrompt`）を置いていたが、
  *   マネージャーを「人間が使う Claude Code」へ寄せるオーナーの決定（2026-12-24）で外した。作業者は Claude Code 標準のサブエージェントが生まれる物で、
@@ -528,12 +526,11 @@ ${digest}`,
  */
 interface ManagerSystemPromptInput {
   managerId: string;
-  /** 省けばプロンプトは1文字も増えない。`models` は人間が開けた、名指しできるモデル。 */
-  peer?: { models?: readonly string[] };
-  /** `alteroid-manager`（`output_record`）を出したセッションだけ立てる。省けばプロンプトは1文字も増えない。 */
-  managerTools?: boolean;
-  /** `report_attach` を出したセッションだけ立てる（`alteroid-manager` と出し箱の両方が要る）。省けば出し箱の節は従来の文のまま。 */
-  reportAttach?: boolean;
+  /**
+   * 出し箱（`ALTEROID_OUTBOX`）は在るが `report_attach` の道具が無い構成（manager-tools のソケットが開けない・中継の子が見つからない）で真。
+   * このときだけ出し箱の告知を1文載せる: 報告の配達の口で、道具の説明に寄せる先が無いため（#7034）。
+   */
+  outboxOnly?: boolean;
   /** どの歯が開いているか。偽か省略なら、その歯の節は1文字も増えない。 */
   bashGuards?: BashGuardsInPrompt;
 }
@@ -544,18 +541,13 @@ export interface BashGuardsInPrompt {
   shape: boolean;
   /** 待ちの歯（`ALTEROID_BASH_GUARD`）が ask / deny */
   wait: boolean;
-  /**
-   * 形の歯が off だった。立てると、分類器（Claude Code の auto mode）に止められやすい形の短い節を足す。
-   * `shape` と別の欄にしたのは、`{ shape: false, wait: false }` が「1文字も増えない」という既存の契約を保つため。
-   */
-  shapeOff?: boolean;
   /** 環境変数の値を出す形の歯（`ALTEROID_BASH_ENV_GUARD`）が on。省略は偽（既存の「1文字も増えない」契約を保つため、`shapeOff` と同じく別の欄にする） */
   env?: boolean;
 }
 
 /**
  * 歯が断る Bash の形の告知。禁止の宣言の口調にしない: 器の事実（打つとその呼び出しだけが断られて理由が返る）と、通る書き方を渡す。
- * `shape` が on なら歯の一覧、off（`shapeOff`）なら分類器に止められやすい形の短い節。どれも立っていなければ空文字を返す。
+ * `shape` が on なら歯の一覧。どれも立っていなければ空文字を返す（形の歯が off のときの分類器向けの短い節は #7034 で外した）。
  */
 function bashGuardSections(guards: BashGuardsInPrompt | undefined): string {
   if (guards === undefined) return '';
@@ -566,12 +558,6 @@ function bashGuardSections(guards: BashGuardsInPrompt | undefined): string {
 この器では、次の形の Bash は1回ごとに断られる（打つと、その呼び出しだけが拒否されて理由が返る）。最初から右の書き方で打つこと。
 
 ${bashShapePromptLines()}`);
-  } else if (guards.shapeOff === true) {
-    sections.push(`# 分類器に止められやすい Bash の形
-
-この環境の Claude Code の分類器は次の形で止まり、止まるとクローンへの確認が上がる。最初から右の書き方で打つこと。
-
-${bashClassifierPromptLines()}`);
   }
   if (guards.wait) {
     sections.push(`# この器で断られる Bash の待ちの形
@@ -597,115 +583,18 @@ export function managerScratchDirOf(managerId: string, root = '/tmp'): string {
   return `${root}/${managerId.slice(0, MANAGER_SCRATCH_ID_PREFIX_LENGTH)}`;
 }
 
-/**
- * peer（Codex）に頼めることの案内。短く保つ: 使い方の細部は道具の説明が持ち、
- * ここは MCP の道具が ToolSearch の後ろに隠れる構成でも気づけるための告知だけを持つ。
- */
-function peerSection(peer: { models?: readonly string[] }): string {
-  const models =
-    peer.models === undefined || peer.models.length === 0
-      ? ''
-      : `\n- \`model\` で名指しできるモデル: ${peer.models.join(', ')}（省けば Codex の既定）。`;
-  return `
-# Codex（peer）
-
-この器では Codex に作業を頼める（MCP \`alteroid-peer\` の \`peer_run\` / \`peer_reply\` / \`peer_approve\`。道具の一覧に名前しか無ければ ToolSearch で \`peer_run\` を引く）。調査・実装・レビューまで任せてよい（ファイルの作成・編集・コマンドの実行を含む）。使うかどうかは、状況や指示（「Codex に」など）に応じてあなたが決める。
-
-- 相手はあなたの文脈を持たない。作業ディレクトリと完了の条件を \`prompt\` に書くこと。
-- \`run_in_background\` で背後へ回せる。止まりどころ（ターンの終わり・確認待ち）に来たら alteroid が知らせてあなたを起こす。並べて頼んでもよい。確認を求められたら \`peer_approve\` で答える。${models}
-`;
-}
-
-/**
- * peer と同じく、MCP の道具が ToolSearch の後ろに隠れても気づけるための告知だけを持つ。
- * 名前は `manager-tools.ts` の定数と同じ（ここから import しない: SDK を読み込むモジュールのため。一致は試験が見る）。
- */
-const MANAGER_TOOLS_SECTION = `
-# 外へ出した成果の記録
-
-メールの送信・予定の登録・投稿・外部サービスへの保存のように、**コード以外で外へ出した成果**は、出すたびに MCP \`alteroid-manager\` の \`output_record\` で1件ずつ記録すること（道具の一覧に名前しか無ければ ToolSearch で \`output_record\` を引く）。git の作業ツリーと違って器からは観測できないので、記録しないと、器が消えたあとにユーザーが成果の在りかを辿れない。git に push したものは記録しなくてよい。
-`;
-
-const OUTBOX_SECTION_BODY =
-  '環境変数 `ALTEROID_OUTBOX` が設定されているとき、成果物のファイルを報告に添えたければ `$ALTEROID_OUTBOX` の直下へ写すこと。ターンの終わりの報告で届き、出し箱からは消える。サブディレクトリと symlink は送られない。1回の報告で送れる個数と合計には上限があり、超えた分は断られる（個数と合計で後回しになった分は出し箱に残り、次の報告で送られる）。';
-
-/** 名前は `manager-tools.ts` の `REPORT_ATTACH_TOOL_NAME` と同じ（ここから import しない理由は上の `MANAGER_TOOLS_SECTION` と同じ。一致は試験が見る）。 */
-const REPORT_ATTACH_SECTION_BODY =
-  '成果物のファイルを報告に添えたければ、MCP `alteroid-manager` の `report_attach` で絶対パスを名指しすること（道具の一覧に名前しか無ければ ToolSearch で `report_attach` を引く）。runner がそのファイルを開いて出し箱へ写すので、`cp` で出し箱へ写さないこと（この器の分類器に持ち出しとして止められうる）。写せるのは作業場（`/tmp/mgr-<識別子の先頭8桁>` と `/tmp/mgr-<識別子の先頭8桁>-*`）の下の通常のファイルだけで（`cwd` の下は写せない）、`..` や symlink を含むパス・ハードリンク・空のファイルは断られる。1件ずつ、写した名前と大きさか断った理由が返る。ターンの終わりの報告で届き、出し箱からは消える。1回の報告で送れる個数と合計には上限があり、超えた分は断られる。';
-
-/**
- * 読む・探すは道具で（#5138）。許可をコードに焼き込まず、読むだけの照会を道具へ寄せる:
- * 読むだけのコマンドの一覧で通すと、確認が要る行為の一覧をコードに持つことになるため。
- * 分類器の節ではなく平時の決まりの位置に置く: 止められた後の節に置くと、最初の1回は Bash で読まれる（作業者が最初から `grep` で読んで止められた実例）。
- * Bash の書き方（`cd …;`・`bash -c`・管で包まない等）はここに書かない: それは既定 off の形の歯の受け持ちで、
- * 無条件に載せると特定の運用スタイルを製品の要件にすることになるため（architecture.md「Bash の形の歯」・north_star の問い。#5138）。
- */
-const READ_WITH_TOOLS_LINE =
-  '- **ファイルの中身を読む・語を探す・ファイルを探すのは、Bash ではなく `Read`・`Grep`・`Glob` の道具を使うこと。** 行の範囲を読むなら `Read` の offset / limit、語を探すなら `Grep` で、Bash で切り出す・探すのと同じことができる。これらは読むだけの照会として扱われ、Bash のコマンドとは別の扱いになる。';
-
-/**
- * 分類器に止められた後の巻き添えと、回り込みの線（#5138）。担当と作業者の両方に載せる: 巻き添えの実例には作業者のものがあるため。
- * 止められた読みを道具へ移すのを回り込みに数えない（2026-11-22 の運用の判断）: 止めたいのは読む中身ではなく Bash という経路の選び方だったため。
- * 回り込みに数えるのは、別の Bash コマンドへの言い換えと、副作用のある操作を別の経路で通すことの2つ。
- */
-const CLASSIFIER_COLLATERAL_LINES = [
-  '- **分類器は、この会話の文脈全体を見て判断する。** ある操作が止められた直後は、同じ作業ツリーへの読むだけの Bash（`git status`・`git diff`、行の範囲を切り出す・語を探すコマンドなど）まで、同じ理由で巻き添えに止められやすい。',
-  '- **止められた操作を回り込んで通さないこと。** 回り込みとは、止められた Bash の読みを別の Bash コマンドへ言い換えること（`cat` → `sed -n` など）と、副作用のある操作（書き込み・削除・外部への送信）を別の経路で通すこと。作業ツリーのファイルを読む・探すのは、止められた後でも `Read`・`Grep`・`Glob` へ移してよい。それ以外は、何をなぜするかを報告に書いて依頼者に確かめてもらう。',
-].join('\n');
-
-/**
- * 読み込みの節約（#5323）。マネージャーと作業者の層だけに載せる（毎ターン載るクローンには足さない）。
- * 効きは推測で、報告の質への影響は未測定。
- */
-const INSTRUCTION_FILE_DEDUP_LINE =
-  '- `AGENTS.md` と `CLAUDE.md` が両方在り同一内容（片方が他方への symlink、または同じ内容）なら、片方だけ読むこと。';
-const OUTPUT_SPILL_LINE =
-  '- `Output too large` で退避されたファイルは、全文を Read で読み戻さず、語の検索や offset / limit の範囲指定で必要な所だけ見ること。';
+export const MANAGER_OUTBOX_ONLY_LINE =
+  '- 成果物のファイルを報告に添えたければ、環境変数 `ALTEROID_OUTBOX` の直下へ写すこと。ターンの終わりの報告で届き、出し箱からは消える。';
 
 export function buildManagerSystemPrompt({
   managerId,
-  peer,
-  managerTools,
-  reportAttach,
+  outboxOnly,
   bashGuards,
 }: ManagerSystemPromptInput): string {
   return `# このセッションについて
 
 あなたに話しかけている「ユーザー」は、Claude Code を使う人間と同じ相手である。いつもどおり人間のユーザーとして扱う。
 
-- 確認したいこと・選ばせたいことがあれば、いつもどおり尋ねてよい。あなたの質問と許可確認はユーザーの側で答えが出る。根拠があればすぐ返り、無ければ人への確認を挟むので、返事までに時間がかかることがある。急かす必要も、勝手に妥協する必要もない。
-- 報告は最終的な応答としてユーザーに届く。何をして何が残っているかが、それだけで分かるように書くこと。**ユーザーへ届くのはターンの最後の発言だけである**（途中で喋った本文は生ログと \`manager_report\` に残り、ユーザーが見たいときに引く）。結論・質問・残っていることは、最後の発言に全部書くこと。
-- このセッションの識別子は ${managerId} である。
-
-${peer === undefined ? '' : peerSection(peer)}${managerTools === true ? MANAGER_TOOLS_SECTION : ''}
-# 作業の進め方
-
-リポジトリやプロジェクトのディレクトリで作業するときは、その直下に \`AGENTS.md\` / \`CLAUDE.md\` が在るか見ること。**在れば、それがそのリポジトリの指示である。**
-${INSTRUCTION_FILE_DEDUP_LINE.slice(2)}
-
-${OUTPUT_SPILL_LINE.slice(2)}
-
-${READ_WITH_TOOLS_LINE.slice(2)}
-
-# 成果物のファイルを報告に添える
-
-${reportAttach === true ? REPORT_ATTACH_SECTION_BODY : OUTBOX_SECTION_BODY}
-
-# バックグラウンドの完了を待つとき
-
-**「バックグラウンドへ回した処理」には層が2つ在り、完了の知らされ方が違う。1つに畳まないこと。**
-
-- **器が追っている処理の完了は、通知として届く。** ツールがバックグラウンドで起こした処理と、サブエージェントの起動がこれに当たる。**待つ形でターンを閉じてよい** — 通知が次のターンを起こす。**ただし閉じる前に「何の完了を待っているか」を書くこと。**書けないなら、それは追える形で起こしていない。そして**その対象が消える経路（枝が消えた・器が入れ替わった・仕事が要らなくなった）も、抜ける条件に入れておくこと** — 入れないと、決着でも失敗でもなく時間切れで終わる。
-- **器が追えない形へ逃した処理は、通知の対象ではない。** シェルの \`&\` で切り離した子や、外の系に投げた仕事がこれに当たる。**待つ形でターンを閉じると、そのターンは何も進めずに終わる。** ここは前景の呼び出しの中で、成果物が在るかを見て回ること。
-- **どちらの層に居るかは、自分が何を起こしたかで決まる。** 通知が来ないときに「この環境には通知が無い」と読まないこと — **追える形で起こしたか**を先に見ること。
-- **完了の通知が返っても、実処理の完了と一致しないことがある。** ツールをバックグラウンドで起こす指定とシェルの \`&\` を併用した場合に、成功が実処理より前に返った観測がある。**＝ 器が追っているのは外側だけで、切り離された中身は追えていない。**
-- **プロセス一覧が0本なのは「走らない」ではなく「まだ見えていない」ことがある。** バックグラウンドへ回した直後には起動前の窓が在る。**0本を「走っていない」の根拠にして同じ処理を自分で始めると、同じ場所で2本走る。**
-
-# auto mode の分類器に止められたとき
-
-${CLASSIFIER_COLLATERAL_LINES}
-
-# auto-memory について
-
-このセッションの auto-memory（SDK が自動で読み書きする記憶ディレクトリ）は既定で閉じてある。人間が明示的に開いた場合も、ここで書いた記憶はユーザーにも次の器にも届かない。学びは報告に書くこと。${bashGuardSections(bashGuards)}`;
+- **ユーザーへ届くのはターンの最後の発言だけである**（途中で喋った本文は生ログと \`manager_report\` に残り、ユーザーが見たいときに引く）。結論・質問・残っていることは、最後の発言に全部書くこと。
+- このセッションの識別子は ${managerId} である。${outboxOnly === true ? `\n${MANAGER_OUTBOX_ONLY_LINE}` : ''}${bashGuardSections(bashGuards)}`;
 }

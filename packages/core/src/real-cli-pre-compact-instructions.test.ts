@@ -14,7 +14,6 @@ import { makeTempDir } from '../../../vitest.tmpdir.js';
 
 import { buildCloneSessionOptions, buildManagerSessionOptions } from './claude-provider.js';
 import { CLONE_COMPACTION_INSTRUCTIONS } from './clone-compaction-instructions.js';
-import { MANAGER_COMPACTION_INSTRUCTIONS } from './manager-compaction-instructions.js';
 import { DEFAULT_PERMISSION_MODE } from './permission-mode.js';
 
 /**
@@ -241,16 +240,17 @@ describe('real CLI: クローンの PreCompact の指示が自動要約の指示
     expect(additional.some((body) => body.includes(head))).toBe(true);
   }, 120_000);
 
-  it('マネージャー: 自動要約の要求に、マネージャーの要約の指示が載り、クローンの指示は載らない', async () => {
+  // 元の名前は「マネージャー: 自動要約の要求に、マネージャーの要約の指示が載り、クローンの指示は載らない」。
+  // 反転（#7034）: マネージャーを人間が使う Claude Code に寄せ、要約の指示を返さなくした。要約が起きること（フックの契機が auto）と、
+  // クローンの指示が漏れ込まないことは変えていない。
+  it('マネージャー: 自動要約は起き、クローンの要約の指示は載らず、マネージャー用の指示も返さない', async () => {
     const { additional, trigger, compacted } = await runAutoCompaction(managerCompactHook());
 
     expect(trigger).toBe('auto');
     expect(compacted).toBe(true);
-    expect(additional.length).toBeGreaterThan(0);
-    const manager = firstLineAsJson(MANAGER_COMPACTION_INSTRUCTIONS);
     const clone = firstLineAsJson(CLONE_COMPACTION_INSTRUCTIONS);
-    expect(additional.some((body) => body.includes(manager))).toBe(true);
     expect(additional.some((body) => body.includes(clone))).toBe(false);
+    expect(additional.some((body) => body.includes('alteroid のマネージャー'))).toBe(false);
   }, 120_000);
 
   it('対照: 指示を返さないフックでは、要約の指示に載らない', async () => {
