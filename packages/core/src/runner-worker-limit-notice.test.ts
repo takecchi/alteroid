@@ -253,7 +253,8 @@ async function noticeOf(session: FakeSession): Promise<string | undefined> {
   const before = session.inputs.length;
   const result = await postToolUse(session.options);
   expect(result).toEqual({ continue: true });
-  await new Promise((resolve) => setTimeout(resolve, 5));
+  // 実時間で待たない（#2146）: 入力の流れが push を読み終えるまで、タスクの順番を数回譲るだけ
+  for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
   const added = session.inputs.slice(before).join('\n');
   return added === '' ? undefined : added;
 }
