@@ -51,7 +51,6 @@ import { noteBackgroundFailure } from './dropped-record.js';
 import { excerpt } from './excerpt.js';
 import type { PermissionModeName } from './permission-mode.js';
 import type { ReportLanguageMode } from './report-language.js';
-import { SUBAGENT_BACKGROUND_WAIT_MS } from './runner-subagent-stop-state.js';
 import { resultErrorLines, resultFailureOf } from './sdk-failure.js';
 import { CLONE_ALLOWED_TOOLS, MCP_SERVER_NAME } from './tools.js';
 import { classifyUsageNotice, toRateLimitFacts } from './usage-limits.js';
@@ -60,10 +59,10 @@ import { isSuccessResult, modelUsageOf } from './usage.js';
 
 // 呼び出し側が持つインスタンスの状態・副作用のある前処理をここへ移さない: ここは「渡された値をどこへ置くか」と「届いた値が何を意味するか」だけを知る純関数の集まりに保つため
 
-// 待ちの上限 < この timeout を守る: 超えると SDK は答え無しのまま作業者を畳み、`limit_reached` の経路（`recordCutOff`）を通らず、完了の配達が働かないため
 // SDK の既定値に頼らず matcher に明示する: 既定値は未確認のため
-export const SUBAGENT_STOP_HOOK_TIMEOUT_SECONDS =
-  Math.ceil(SUBAGENT_BACKGROUND_WAIT_MS / 1000) + 120;
+// 経緯（#7035）: かつては作業者を背景処理の完了まで最大30分待たせたので、待ちの上限より長い値（30分 + 120秒）にしていた。
+// 待たせるのをやめ、フックは観測と知らせの 1 回の push だけで即座に返るので、PreCompact と同じ 120 秒に縮めた
+export const SUBAGENT_STOP_HOOK_TIMEOUT_SECONDS = 120;
 const PRE_COMPACT_HOOK_TIMEOUT_SECONDS = 120;
 
 export const CLAUDE_PROVIDER: AgentProvider = {

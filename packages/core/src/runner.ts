@@ -189,10 +189,7 @@ import {
   type OutboxRemovalOptions,
   type StagedOutboxFile,
 } from './runner-outbox.js';
-import {
-  RunnerSubagentStopState,
-  SUBAGENT_BACKGROUND_WAIT_MS,
-} from './runner-subagent-stop-state.js';
+import { RunnerSubagentStopState } from './runner-subagent-stop-state.js';
 import {
   recoverFromFailedResume,
   type ResumeRecoveryHost,
@@ -345,7 +342,6 @@ import { systemErrorFactsOf, type SystemErrorFacts } from './system-error.js';
 import { turnReachedModel } from './turn-reached-model.js';
 import { classifyUsageNotice } from './usage-limits.js';
 
-export { SUBAGENT_BACKGROUND_WAIT_MS };
 export { OWNER_RECORDABLE_TASK_TYPES };
 export { reportText };
 

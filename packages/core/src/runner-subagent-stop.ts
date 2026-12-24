@@ -6,7 +6,7 @@ import {
   taskRow,
   truncateWithNote,
 } from './runner-background-task-rows.js';
-import type { CutOffBackgroundTaskSummary, RunnerCutOffWorkers } from './runner-cut-off-workers.js';
+import type { RunnerCutOffWorkers } from './runner-cut-off-workers.js';
 import {
   BACKGROUND_TASK_OWNER_LIMIT,
   type RunnerSubagentStopState,
@@ -74,12 +74,10 @@ export class RunnerSubagentStopObserver {
    * [sdk-verbatim SubagentStopHookSpecificOutput]
    * > Hook-specific output for the SubagentStop event. additionalContext is non-error feedback delivered to the subagent; the subagent continues so it can act on it.
    */
-  // `decision: 'block'` を使わず `additionalContext` だけを返す: `block` は止める側の口で、地雷「ターン数上限・実行回数上限で暴走を止める」（能力の削除）に当たるため
+  // 経緯（#7035）: かつては `additionalContext` を返して作業者を起こし直し、背景処理の完了まで最大30分待たせていた。いまは何も返さず（常に continue）、観測と、マネージャーへの知らせだけを行う
   // `runner-protocol.ts` の欄を増やさず `note` に乗せる: runner が新しく名乗る値を足すと古い runner が居る窓が開くため
   // `background_tasks` が非空であることを空転の署名にしない: 畳もうとしている当人と兄弟の作業者も配列に入り、件数では「この作業者が待っている」が言えないため（所有者で絞る）
-  // `mine` を「まだ走っているもの」と見ない（`status` で言い分ける）: 畳み終えた背景処理の完了を待たせる形で作業者を起こし直し、進まないまま上限に達して委譲が止まるため
-  // 回数の上限で暴走を止めない: 回数で止める形は地雷に当たり、各回は背景処理が終わった後の1ターンで空転ではなく仕事のため（終わらない背景処理は30分で切れる）
-  // 待ちの途中で畳まれたら起こし直さず返す: 畳まれつつある世代で作業者にモデルを1ターン回させても結果は誰にも届かない。打ち切りではないので `recordCutOff` は通さない
+  // `mine` を「まだ走っているもの」と見ない（`status` で言い分ける）: 終わった側を「残っている」と数えると、終わった背景処理を残したと誤って知らせるため
   // この `note` が出ないことを「空転が無かった」と読ませない: フックの発火は親のターンが開いていたかで割れ、拾えるのは一部のため
   // 例外が出ても起こし直さず `{ continue: true }` へ倒す。`#markProgressed()` を呼ばない: 挙動を変えるのは継続の合図だけのため
   observe(record: AgentSubagentStopRecord): Promise<AgentContextOutcome> {
@@ -170,12 +168,7 @@ export class RunnerSubagentStopObserver {
         disclaimer,
       ];
       this.#note(truncateWithNote(noteLines.join('\n'), SUBAGENT_STOP_NOTE_TEXT_LIMIT));
-      const cutOffTasks: CutOffBackgroundTaskSummary[] = remaining.flatMap((task) => {
-        const { id, command } = taskRow(task);
-        if (id === undefined) return [];
-        return [{ id, ...(command === undefined ? {} : { command }) }];
-      });
-      this.#cutOffWorkers.recordCutOff(agentId, cutOffTasks);
+      this.#cutOffWorkers.recordCutOff(agentId);
       this.#notifyManager(
         truncateWithNote(
           [

@@ -18,14 +18,14 @@ interface Options {
   settleAgent?: (agentId: string) => void;
   tryObservation?: (label: string, fn: () => void) => void;
   resumeGuidance?: (agentId: string) => string;
-  recordCutOff?: (agentId: string, tasks: readonly unknown[]) => void;
+  recordCutOff?: (agentId: string) => void;
 }
 
 function harness(options: Options = {}) {
   const calls: string[] = [];
   const notes: string[] = [];
   const manager: string[] = [];
-  const cutOffs: { agentId: string; tasks: readonly unknown[] }[] = [];
+  const cutOffs: { agentId: string }[] = [];
   const real = new RunnerSubagentStopState();
   for (const [id, owner] of Object.entries(options.owners ?? {})) {
     real.setBackgroundTaskOwner(id, owner, 'sleep 90');
@@ -60,10 +60,10 @@ function harness(options: Options = {}) {
       markSettledOnlyNoted: () => real.markSettledOnlyNoted(),
     },
     cutOffWorkers: {
-      recordCutOff: (agentId, tasks = []) => {
+      recordCutOff: (agentId) => {
         calls.push(`recordCutOff:${agentId}`);
-        cutOffs.push({ agentId, tasks });
-        options.recordCutOff?.(agentId, tasks);
+        cutOffs.push({ agentId });
+        options.recordCutOff?.(agentId);
       },
     },
     notifyManager:
@@ -120,12 +120,6 @@ describe('背景処理を残して畳んだ作業者を、待たせない（#703
     expect(h.manager[0]).toContain('案内(agent-1)');
   });
 
-  it('待ちの上限・起こし直しの回数は進めない（通算・間引きの状態に触れない）', async () => {
-    const h = harness({ owners: { a: 'agent-1' } });
-    await h.observer.observe(record({ backgroundTasks: [shell('a')] }));
-    expect(h.real.subagentWakeupTotal('agent-1')).toBe(0);
-  });
-
   it('settleAgent の片付けが先頭。台帳 → マネージャーへの知らせの順', async () => {
     const h = harness({ owners: { a: 'agent-1' } });
     await h.observer.observe(record({ backgroundTasks: [shell('a')] }));
@@ -139,14 +133,12 @@ describe('背景処理を残して畳んだ作業者を、待たせない（#703
     ]);
   });
 
-  it('recordCutOff には id と command だけを渡す（command が無ければ欄ごと省く）', async () => {
+  it('recordCutOff には作業者の agentId だけを渡す（背景処理の一覧は渡さない）', async () => {
     const h = harness({ owners: { a: 'agent-1', b: 'agent-1' } });
     await h.observer.observe(
       record({ backgroundTasks: [shell('a', 'running', { command: 'pnpm test' }), shell('b')] }),
     );
-    expect(h.cutOffs).toStrictEqual([
-      { agentId: 'agent-1', tasks: [{ id: 'a', command: 'pnpm test' }, { id: 'b' }] },
-    ]);
+    expect(h.cutOffs).toStrictEqual([{ agentId: 'agent-1' }]);
   });
 
   it('他の作業者の背景処理・終わった側だけのときは、マネージャーへ知らせない', async () => {

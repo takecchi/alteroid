@@ -38,7 +38,6 @@ import {
 import { CLONE_COMPACTION_INSTRUCTIONS } from './clone-compaction-instructions.js';
 import { MANAGER_COMPACTION_INSTRUCTIONS } from './manager-compaction-instructions.js';
 import { DEFAULT_PERMISSION_MODE } from './permission-mode.js';
-import { SUBAGENT_BACKGROUND_WAIT_MS } from './runner-subagent-stop-state.js';
 import { captureStderr } from './testing.js';
 
 function sdk(fields: Record<string, unknown>): SDKMessage {
@@ -1506,7 +1505,8 @@ describe('観測専用フックの包み直し（#486 中立の口2本目）', (
     expect(captured).not.toHaveProperty('sessionId');
   });
 
-  it('buildManagerSessionOptions: SubagentStop の matcher の timeout は、待ちの上限より長い', () => {
+  // 経緯（#7035）: かつては「待ちの上限（30分）より長い」を縛っていた。待たせるのをやめたので、明示の timeout が載っていることだけを見る
+  it('buildManagerSessionOptions: SubagentStop の matcher に timeout を明示する', () => {
     const options = buildManagerSessionOptions({
       model: 'opus',
       permissionMode: DEFAULT_PERMISSION_MODE,
@@ -1527,9 +1527,7 @@ describe('観測専用フックの包み直し（#486 中立の口2本目）', (
 
     const timeoutSeconds = options.hooks?.SubagentStop?.[0]?.timeout;
     expect(timeoutSeconds).toBe(SUBAGENT_STOP_HOOK_TIMEOUT_SECONDS);
-    if (timeoutSeconds === undefined) throw new Error('SubagentStop の timeout が渡っていない');
-    expect(SUBAGENT_BACKGROUND_WAIT_MS).toBeLessThan(timeoutSeconds * 1000);
-    expect(timeoutSeconds * 1000 - SUBAGENT_BACKGROUND_WAIT_MS).toBeGreaterThanOrEqual(60_000);
+    expect(timeoutSeconds).toBe(120);
   });
 
   describe('buildManagerSessionOptions: plugins', () => {
@@ -3204,7 +3202,7 @@ describe('返す options の全体（キーと値・キーの順）を固定す�
           ],
           "SubagentStop": [
             {
-              "timeout": 1920,
+              "timeout": 120,
               "hooks": [
                 "[fn]"
               ]
