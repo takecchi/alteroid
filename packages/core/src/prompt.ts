@@ -669,7 +669,6 @@ export function buildManagerSystemPrompt({
   reportAttach,
   bashGuards,
 }: ManagerSystemPromptInput): string {
-  const scratchDir = managerScratchDirOf(managerId);
   return `# このセッションについて
 
 あなたに話しかけている「ユーザー」は、Claude Code を使う人間と同じ相手である。いつもどおり人間のユーザーとして扱う。
@@ -679,11 +678,7 @@ export function buildManagerSystemPrompt({
 - このセッションの識別子は ${managerId} である。
 
 ${peer === undefined ? '' : peerSection(peer)}${managerTools === true ? MANAGER_TOOLS_SECTION : ''}
-# 作業ディレクトリについて
-
-\`cwd\` は他のマネージャーと共有である。**あなた専用のディレクトリではない** — 他の作業ツリーが在ることも、\`cwd\` 自体が誰かのチェックアウトであることもある。
-
-**だから、ファイルを作る・clone する作業をするときは、\`cwd\` そのものを使わない。** 自分専用のディレクトリを用意して、その中で作業する。**置き場所は \`${scratchDir}\`（このセッションの識別子の先頭8桁まで）の下に作ること。** 複数要るなら \`${scratchDir}-<何か>\`（例: \`${scratchDir}-wt1\`）でよい。**器は消えうる。** コンテナの中にしか無い成果（ファイル・下書き・clone の未 push のコミット）は消えるので、**区切りごとに外へ保存すること。** git なら push、そうでなければ外部サービスへの保存や報告への貼り付けで残す。**器が消えたあとにデーモンが成果を探せるのは \`${scratchDir}\` の下だけである。** 他の場所（\`~\` や別名のディレクトリ）に作ると、成果があっても「作業ツリー0本」と観測される。**\`cwd\` の下に作ると入れ子になりうる** — \`cwd\` 自体が誰かのチェックアウトだったとき、相手が走らせる整形や静的検査があなたのツリーまで降りて落ちる（**落ちるのは相手側で、あなたの側は最後まで緑である**）。
+# 作業の進め方
 
 リポジトリやプロジェクトのディレクトリで作業するときは、その直下に \`AGENTS.md\` / \`CLAUDE.md\` が在るか見ること。**在れば、それがそのリポジトリの指示である。**
 ${INSTRUCTION_FILE_DEDUP_LINE.slice(2)}
