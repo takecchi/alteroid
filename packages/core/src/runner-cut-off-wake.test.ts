@@ -1,14 +1,12 @@
-import type {
-  HookJSONOutput,
-  Options,
-  Query,
-  SDKMessage,
-  query as sdkQuery,
-} from '@anthropic-ai/claude-agent-sdk';
+import type { Options, Query, SDKMessage, query as sdkQuery } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createRunnerHost, type RunnerHost, SUBAGENT_BACKGROUND_WAIT_MS } from './runner.js';
+import { createRunnerHost, type RunnerHost } from './runner.js';
 import type { RunnerEvent } from './runner-protocol.js';
+
+// 経緯（#7035）: 元の題は「打ち切った作業者の背景処理が終わったとき、止まっているマネージャーを起こす（#1554）」。作業者の畳みを背景処理の完了まで
+// 最大30分待たせて、上限で打ち切る作り（#3008・#570・#901）を外したので、打ち切りは生まれない。残るのは「作業者が背景処理を残して畳んだら、
+// マネージャーへ入力の流れで1回知らせ、その背景処理が終わったらまた1回知らせる」こと。走っている最中でも入力の流れで届く（かつては道具の結果への追記だった）。
 
 interface FakeSession {
   options: Options;
@@ -135,8 +133,8 @@ function setup(): { host: RunnerHost; events: RunnerEvent[]; sessions: FakeSessi
 type NoteEvent = Extract<RunnerEvent, { type: 'note' }>;
 const notes = (events: readonly RunnerEvent[]): NoteEvent[] =>
   events.filter((event): event is NoteEvent => event.type === 'note');
-const wakeNotes = (events: readonly RunnerEvent[]): NoteEvent[] =>
-  notes(events).filter((note) => note.text.includes('止まっていたマネージャーを起こした'));
+const finishedNotes = (events: readonly RunnerEvent[]): NoteEvent[] =>
+  notes(events).filter((note) => note.text.includes('背景処理の完了を、マネージャーへ知らせた'));
 
 function fire(
   options: Options,
@@ -164,7 +162,8 @@ const managerTool = {
   tool_response: { content: 'ok' },
 };
 
-async function cutOffWithBackgroundBash(
+/** 作業者が背景の Bash を起こしたまま畳む。待たされず、すぐ continue が返る。 */
+async function stopWithBackgroundBash(
   options: Options,
   agentId: string,
   taskId: string,
@@ -173,25 +172,19 @@ async function cutOffWithBackgroundBash(
     ...bashByWorker(`bg-${agentId}`, agentId),
     tool_input: { command: 'sleep 90', run_in_background: true },
   });
-  vi.useFakeTimers();
-  try {
-    const stopped = fire(options, 'SubagentStop', {
-      hook_event_name: 'SubagentStop',
-      stop_hook_active: false,
-      agent_transcript_path: '/tmp/does-not-exist.jsonl',
-      agent_type: 'worker',
-      session_crons: [],
-      agent_id: agentId,
-      background_tasks: [
-        { id: agentId, type: 'subagent', status: 'running', description: '当人' },
-        { id: `bg-${agentId}`, type: 'monitor', status: 'running', command: 'sleep 90' },
-      ],
-    });
-    await vi.advanceTimersByTimeAsync(SUBAGENT_BACKGROUND_WAIT_MS);
-    expect(await stopped).toEqual({ continue: true });
-  } finally {
-    vi.useRealTimers();
-  }
+  const stopped = await fire(options, 'SubagentStop', {
+    hook_event_name: 'SubagentStop',
+    stop_hook_active: false,
+    agent_transcript_path: '/tmp/does-not-exist.jsonl',
+    agent_type: 'worker',
+    session_crons: [],
+    agent_id: agentId,
+    background_tasks: [
+      { id: agentId, type: 'subagent', status: 'running', description: '当人' },
+      { id: `bg-${agentId}`, type: 'monitor', status: 'running', command: 'sleep 90' },
+    ],
+  });
+  expect(stopped).toEqual({ continue: true });
   await fire(options, 'PostToolUse', bashByWorker(taskId, agentId));
 }
 
@@ -206,44 +199,44 @@ async function startIdle(s: ReturnType<typeof setup>): Promise<FakeSession> {
   return session;
 }
 
-const contextOf = (result: HookJSONOutput): string | undefined =>
+const contextOf = (result: unknown): string | undefined =>
   (result as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput
     ?.additionalContext;
 
-describe('打ち切った作業者の背景処理が終わったとき、止まっているマネージャーを起こす（#1554）', () => {
-  it('(i) マネージャーが止まっていると、入力が1件積まれ、output_file と再開の案内（agentId）が載る', async () => {
+describe('背景処理を残して畳んだ作業者を、マネージャーへ入力の流れで知らせる（#7035。かつては #1554）', () => {
+  it('(i) 止まっているマネージャーへ、畳んだ時点で1件、背景処理が終わった時点でもう1件が積まれ、output_file と再開の案内が載る', async () => {
     const s = setup();
     const session = await startIdle(s);
     await vi.waitFor(() => expect(session.inputs).toHaveLength(1));
 
-    await cutOffWithBackgroundBash(session.options, 'agent-1', 'bg-test-1');
-    await session.notify('bg-test-1');
-
+    await stopWithBackgroundBash(session.options, 'agent-1', 'bg-test-1');
     await vi.waitFor(() => expect(session.inputs).toHaveLength(2));
-    const pushed = session.inputs[1] ?? '';
-    expect(pushed).toContain('alteroid が自動で送った知らせである（#1554）');
-    expect(pushed).toContain('agent_id=agent-1');
+    const stopNotice = session.inputs[1] ?? '';
+    expect(stopNotice).toContain('agent_id=agent-1');
+    expect(stopNotice).toContain('背景処理は走り続けている');
+
+    await session.notify('bg-test-1');
+    await vi.waitFor(() => expect(session.inputs).toHaveLength(3));
+    const pushed = session.inputs[2] ?? '';
+    expect(pushed).toContain('alteroid が自動で送った知らせである');
     expect(pushed).toContain('command=pnpm test');
     expect(pushed).toContain('/tmp/out-1554.txt');
     expect(pushed).toContain('select:SendMessage');
     expect(pushed).toContain('agentId=agent-1');
-    expect(wakeNotes(s.events)).toHaveLength(1);
-    expect(
-      notes(s.events).some((n) => n.text.includes('打ち切った作業者の背景処理が終わった（#1554）')),
-    ).toBe(true);
+    expect(finishedNotes(s.events)).toHaveLength(1);
   });
 
-  it('(ii) その後にマネージャーが道具を呼んでも、同じ知らせは PostToolUse で二重に届かない', async () => {
+  it('(ii) 完了の知らせは道具の結果へ追記されない（PostToolUse は何も足さない）', async () => {
     const s = setup();
     const session = await startIdle(s);
-    await cutOffWithBackgroundBash(session.options, 'agent-1', 'bg-test-1');
+    await stopWithBackgroundBash(session.options, 'agent-1', 'bg-test-1');
     await session.notify('bg-test-1');
-    await vi.waitFor(() => expect(session.inputs).toHaveLength(2));
+    await vi.waitFor(() => expect(session.inputs).toHaveLength(3));
 
     expect(await fire(session.options, 'PostToolUse', managerTool)).toEqual({ continue: true });
   });
 
-  it('(iii) 走っている最中に来たら push せず、PostToolUse が配達する', async () => {
+  it('(iii) 走っている最中に来ても、入力の流れで届く（道具の結果への追記を待たない）', async () => {
     const s = setup();
     await s.host.start({ managerId: 'mgr-1', request: '走る', cwd: '/work/project' });
     const session = await vi.waitFor(() => {
@@ -253,49 +246,21 @@ describe('打ち切った作業者の背景処理が終わったとき、止ま�
     });
     await vi.waitFor(() => expect(session.inputs).toHaveLength(1));
 
-    await cutOffWithBackgroundBash(session.options, 'agent-1', 'bg-test-1');
+    await stopWithBackgroundBash(session.options, 'agent-1', 'bg-test-1');
     await session.notify('bg-test-1');
-    expect(session.inputs).toHaveLength(1);
-    expect(wakeNotes(s.events)).toHaveLength(0);
 
-    const delivered = await fire(session.options, 'PostToolUse', managerTool);
-    expect(contextOf(delivered)).toContain('id=bg-test-1');
-    await session.finish('道具を呼んだ後に畳む');
-    expect(session.inputs).toHaveLength(1);
-    expect(wakeNotes(s.events)).toHaveLength(0);
-
-    await fire(session.options, 'PostToolUse', bashByWorker('bg-test-2', 'agent-1'));
-    await session.notify('bg-test-2');
-    await session.finish('道具を呼ばずに畳む');
-    await vi.waitFor(() => expect(session.inputs).toHaveLength(2));
+    await vi.waitFor(() => expect(session.inputs).toHaveLength(3));
+    expect(session.inputs[2]).toContain('id=bg-test-1');
+    expect(finishedNotes(s.events)).toHaveLength(1);
+    expect(contextOf(await fire(session.options, 'PostToolUse', managerTool))).toBeUndefined();
   });
 
-  it('(iii-b) 走っている最中に積まれ、道具呼び出しが無いまま result で畳まれたら、その result で push する', async () => {
-    const s = setup();
-    await s.host.start({ managerId: 'mgr-1', request: '走る', cwd: '/work/project' });
-    const session = await vi.waitFor(() => {
-      const found = s.sessions[0];
-      if (!found) throw new Error('セッションがまだ開いていない');
-      return found;
-    });
-    await vi.waitFor(() => expect(session.inputs).toHaveLength(1));
-
-    await cutOffWithBackgroundBash(session.options, 'agent-1', 'bg-test-1');
-    await session.notify('bg-test-1');
-    expect(session.inputs).toHaveLength(1);
-
-    await session.finish('道具を呼ばずに畳む');
-    await vi.waitFor(() => expect(session.inputs).toHaveLength(2));
-    expect(session.inputs[1]).toContain('id=bg-test-1');
-    expect(wakeNotes(s.events)).toHaveLength(1);
-    expect(await fire(session.options, 'PostToolUse', managerTool)).toEqual({ continue: true });
-  });
-
-  it('(iv) 打ち切られていない作業者・所有者不明・マネージャー自身・作業者そのものの通知では push しない', async () => {
+  it('(iv) 畳んでいない作業者・所有者不明・マネージャー自身・作業者そのものの通知では、完了の知らせを送らない', async () => {
     const s = setup();
     const session = await startIdle(s);
     await vi.waitFor(() => expect(session.inputs).toHaveLength(1));
-    await cutOffWithBackgroundBash(session.options, 'agent-1', 'bg-cut-1');
+    await stopWithBackgroundBash(session.options, 'agent-1', 'bg-cut-1');
+    await vi.waitFor(() => expect(session.inputs).toHaveLength(2));
 
     await fire(session.options, 'PostToolUse', bashByWorker('bg-live', 'agent-2'));
     await session.notify('bg-live');
@@ -308,15 +273,16 @@ describe('打ち切った作業者の背景処理が終わったとき、止ま�
     await session.notify('bg-mine');
     await session.notify('agent-1');
 
-    expect(session.inputs).toHaveLength(1);
-    expect(wakeNotes(s.events)).toHaveLength(0);
+    expect(session.inputs).toHaveLength(2);
+    expect(finishedNotes(s.events)).toHaveLength(0);
   });
 
-  it('(v) 畳み中（stopped）なら push しない', async () => {
+  it('(v) 畳み中（stopped）なら送らない', async () => {
     const s = setup();
     const session = await startIdle(s);
     await vi.waitFor(() => expect(session.inputs).toHaveLength(1));
-    await cutOffWithBackgroundBash(session.options, 'agent-1', 'bg-test-1');
+    await stopWithBackgroundBash(session.options, 'agent-1', 'bg-test-1');
+    await vi.waitFor(() => expect(session.inputs).toHaveLength(2));
 
     session.holdClose();
     const stopping = s.host.stop('mgr-1');
@@ -325,7 +291,7 @@ describe('打ち切った作業者の背景処理が終わったとき、止ま�
     session.releaseClose();
     await stopping;
 
-    expect(session.inputs).toHaveLength(1);
-    expect(wakeNotes(s.events)).toHaveLength(0);
+    expect(session.inputs).toHaveLength(2);
+    expect(finishedNotes(s.events)).toHaveLength(0);
   });
 });

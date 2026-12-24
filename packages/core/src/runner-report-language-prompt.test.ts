@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { makeTempDirSync } from '../../../vitest.tmpdir.js';
 
-import { BASH_GUARD_ENV } from './bash-guard-mode.js';
+import { RELEASE_PROD_ASK_RULES } from './claude-provider.js';
 import { createProfileVessel } from './profile.js';
 import { buildManagerSystemPrompt } from './prompt.js';
 import { REPORT_LANGUAGE_ENV, REPORT_LANGUAGE_PROMPT_PARAGRAPH } from './report-language.js';
@@ -64,10 +64,8 @@ async function open(
     workspacePath: dir,
     emit: (event) => events.push(event),
     queryFn: fn,
-    // 待ちの歯は既定で ask（プロンプトに待ちの形の節が載る）。この節の試験は言語の段落だけを見るので、歯を閉じて載せない
     env: {
       PATH: '/usr/bin',
-      [BASH_GUARD_ENV]: 'off',
       ...env,
     },
     ...(profileScript === undefined
@@ -101,8 +99,8 @@ const appendOf = (options: Options): string =>
 // 経緯: 作業者のプロンプト（agents[worker].prompt）にも言語の段落が入ることを検査していた。作業者の定義を渡さなくなった（標準のサブエージェント。2026-12-24）ので、
 // 担当だけを検査する。言語は SDK の settings.language（子の CLI 全体＝サブエージェントにも掛かる）も渡すので、段落が無くても言語の指定自体は届く
 
-// 形の歯は既定 off なので、runner 経由のプロンプトには形の一覧は入らない（かつて入っていた「分類器に止められやすい形」の節は #7034 で外した）。環境変数の値を出す形の歯は既定 on なので、その節は入る（#6864）
-const SHAPE_OFF = { shape: false, wait: false, env: true } as const;
+// 形の歯・待ちの歯は外した（#7035）ので、runner 経由のプロンプトに入る歯の節は環境変数の値を出す形の歯（既定 on）だけ（#6864）
+const SHAPE_OFF = { env: true } as const;
 const BASE_APPEND = buildManagerSystemPrompt({
   managerId: 'mgr-1',
   // manager-tools を渡さない器で、出し箱だけが在る構成なので、出し箱の 1 文が載る（#7034）
@@ -123,6 +121,7 @@ describe('言語の指示を担当・作業者のプロンプトと SDK の sett
     expect(appendOf(options)).toBe(`${BASE_APPEND}\n\n${REPORT_LANGUAGE_PROMPT_PARAGRAPH}`);
     expect(options.settings).toEqual({
       attribution: { commit: '', pr: '' },
+      permissions: { ask: [...RELEASE_PROD_ASK_RULES] },
       autoMemoryEnabled: false,
       language: 'japanese',
     });
@@ -134,6 +133,7 @@ describe('言語の指示を担当・作業者のプロンプトと SDK の sett
       expect(appendOf(options)).toBe(BASE_APPEND);
       expect(options.settings).toEqual({
         attribution: { commit: '', pr: '' },
+        permissions: { ask: [...RELEASE_PROD_ASK_RULES] },
         autoMemoryEnabled: false,
       });
     }

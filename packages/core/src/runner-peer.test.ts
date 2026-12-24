@@ -1023,10 +1023,6 @@ describe('runner: peer の承認をクローンへ上げる', () => {
       tool_input: { command: 'ls' },
       tool_response: { stdout: '', stderr: '' },
     };
-    const contextOf = (result: unknown): string | undefined =>
-      (result as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput
-        ?.additionalContext;
-
     async function setup() {
       vi.useFakeTimers({ toFake: ['Date'] });
       vi.setSystemTime(new Date('2026-10-15T00:00:00.000Z'));
@@ -1042,8 +1038,19 @@ describe('runner: peer の承認をクローンへ上げる', () => {
         }
       ).hooks?.PostToolUse?.[0]?.hooks[0];
       if (hook === undefined) throw new Error('PostToolUse フックが登録されていない');
-      const post = (extra: Record<string, unknown> = {}) =>
-        hook({ ...bash, ...extra } as never, undefined, { signal: new AbortController().signal });
+      // 経緯（#7035）: かつては道具の結果（additionalContext）へ添えた。いまは runner が入力の流れでマネージャーへ 1 回知らせる
+      // （synthetic の push）。担当の道具が終わった折に流れへ入った文を返す（無ければ undefined）。道具の結果には何も添わない
+      const post = async (extra: Record<string, unknown> = {}): Promise<string | undefined> => {
+        const before = sdk.inputs.length;
+        const result = await hook({ ...bash, ...extra } as never, undefined, {
+          signal: new AbortController().signal,
+        });
+        expect(result).toEqual({ continue: true });
+        // 実時間で待たない（#2146）: 入力の流れが push を読み終えるまで、タスクの順番を数回譲るだけ
+        for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+        const added = sdk.inputs.slice(before).join('\n');
+        return added === '' ? undefined : added;
+      };
       return { s, post };
     }
 
@@ -1052,7 +1059,7 @@ describe('runner: peer の承認をクローンへ上げる', () => {
       try {
         expect(s.approvalId).toBeDefined();
         vi.setSystemTime(new Date('2026-10-15T00:09:59.000Z'));
-        expect(contextOf(await post())).toBeUndefined();
+        expect(await post()).toBeUndefined();
         const state = (await s.host.list()).find((x) => x.managerId === 'mgr-1');
         expect(state?.pendingPeerApprovals).toEqual({
           count: 1,
@@ -1065,11 +1072,13 @@ describe('runner: peer の承認をクローンへ上げる', () => {
       }
     });
 
-    it('10 分以上残ると担当にも作業者にも添え、間隔内は添えず、答えたら覚えが消える', async () => {
+    it('10 分以上残ると担当へ 1 回知らせ（作業者の道具では知らせない）、間隔内は知らせず、答えたら覚えが消える', async () => {
       const { s, post } = await setup();
       try {
         vi.setSystemTime(new Date('2026-10-15T00:10:00.000Z'));
-        const own = contextOf(await post());
+        // 作業者の道具の終わりは担当の知らせを起こさない
+        expect(await post({ agent_id: 'agent-1', agent_type: 'worker' })).toBeUndefined();
+        const own = await post();
         expect(own).toContain(`peer ${/session_id: (peer-[0-9a-f]+)/.exec(s.firstText)?.[1]}`);
         expect(own).toContain(`approval_id ${s.approvalId}`);
         expect(own).toContain('10 分待っている');
@@ -1079,16 +1088,13 @@ describe('runner: peer の承認をクローンへ上げる', () => {
           s.events.filter((e) => e.type === 'note' && e.text.includes('確認待ちの peer')),
         ).toHaveLength(1);
 
-        const byWorker = contextOf(await post({ agent_id: 'agent-1', agent_type: 'worker' }));
-        expect(byWorker).toContain('peer_approve');
-
         vi.setSystemTime(new Date('2026-10-15T00:19:59.000Z'));
-        expect(contextOf(await post())).toBeUndefined();
+        expect(await post()).toBeUndefined();
         vi.setSystemTime(new Date('2026-10-15T00:20:00.000Z'));
-        expect(contextOf(await post())).toContain('20 分待っている');
+        expect(await post()).toContain('20 分待っている');
 
         await s.approve('allow');
-        expect(contextOf(await post())).toBeUndefined();
+        expect(await post()).toBeUndefined();
         const state = (await s.host.list()).find((x) => x.managerId === 'mgr-1');
         expect(state).not.toHaveProperty('pendingPeerApprovals');
       } finally {

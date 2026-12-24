@@ -167,11 +167,9 @@ describe('30 分以上残っている未追跡のファイルの知らせ（#486
     tool_input: { command: 'ls' },
     tool_response: { stdout: '', stderr: '' },
   };
-  const contextOf = (result: unknown): string | undefined =>
-    (result as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput
-      ?.additionalContext;
-
-  it('初出から 30 分たつと、担当本人と作業者の道具の結果に添え、担当本人の回だけ日誌へ note を残す', async () => {
+  // 経緯（#7035）: かつては初出から 30 分たつと、担当本人と作業者の道具の結果へ「未追跡のファイルがある」と添えていた（#4863 案C）。
+  // 道具の結果への追記はマネージャーの振る舞いを変えるので外した。未追跡の退避そのもの（rescue_ref）は残る
+  it('初出から 30 分たっても、道具の結果には何も添えず、日誌にも知らせの note は出さない', async () => {
     await writeFile(path.join(repo, 'drawing.png'), 'x');
     const captured: Options[] = [];
     const { host, events } = setup(40, captured);
@@ -186,20 +184,16 @@ describe('30 分以上残っている未追跡のファイルの知らせ（#486
 
     // 記録は退避の周期で付く。最初の報告が届いた時点で付いている
     await vi.waitFor(() => expect(rescueEvents(events)).toHaveLength(1), { timeout: 5000 });
-    expect(contextOf(await fire())).toBeUndefined();
+    expect(await fire()).toEqual({ continue: true });
 
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.now() + 31 * 60_000);
 
-    const own = contextOf(await fire());
-    expect(own).toContain('30 分以上 commit されていない未追跡のファイルがある');
-    expect(own).toContain('drawing.png');
-    const byWorker = contextOf(await fire({ agent_id: 'agent-1', agent_type: 'worker' }));
-    expect(byWorker).toContain('drawing.png');
-    expect(contextOf(await fire())).toBeUndefined();
+    expect(await fire()).toEqual({ continue: true });
+    expect(await fire({ agent_id: 'agent-1', agent_type: 'worker' })).toEqual({ continue: true });
     expect(
       events.filter((e) => e.type === 'note' && e.text.includes('未追跡のファイルがある')),
-    ).toHaveLength(1);
+    ).toHaveLength(0);
   });
 });
 

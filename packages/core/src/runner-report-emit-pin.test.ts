@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeTempDirSync } from '../../../vitest.tmpdir.js';
 
 import { createCredentialStore } from './credentials.js';
-import { createRunnerHost, type RunnerHost, SUBAGENT_BACKGROUND_WAIT_MS } from './runner.js';
+import { createRunnerHost, type RunnerHost } from './runner.js';
 import type { RunnerEvent } from './runner-protocol.js';
 
 // `RunnerSession#applyTurnEnded` の「後半」（報告本文の組み立て → 出し箱の取り込み → `setStatus` → `wantsTokenRecycle` の起こし →
@@ -910,7 +910,9 @@ describe('wantsTokenRecycle（setStatus の後で入力を起こす）', () => {
 });
 
 describe('report の後で起こす（#wakeForFinishedBackgroundTaskOutputs）', () => {
-  /** 打ち切った作業者の背景処理が、走っている最中に終わった状態を作る（`runner-cut-off-wake.test.ts` と同じ手順）。 */
+  // 経緯（#7035）: かつては SubagentStop が作業者を背景処理の完了まで待たせ、走っている最中に終わった完了は報告の後で起こしていた。
+  // いまは SubagentStop は待たずに知らせ（push 1 本目）、完了も走っている最中にその場で push する（2 本目）。
+  /** 作業者が背景処理を残して畳み、その後に別の背景処理が終わった状態を作る（`runner-cut-off-wake.test.ts` と同じ手順）。 */
   async function queueFinishedOutput(rig: Rig): Promise<void> {
     await fire(rig, 'PostToolUse', {
       hook_event_name: 'PostToolUse',
@@ -920,9 +922,8 @@ describe('report の後で起こす（#wakeForFinishedBackgroundTaskOutputs）',
       agent_id: 'agent-1',
       agent_type: 'worker',
     });
-    vi.useFakeTimers();
-    try {
-      const stopped = fire(rig, 'SubagentStop', {
+    expect(
+      await fire(rig, 'SubagentStop', {
         hook_event_name: 'SubagentStop',
         stop_hook_active: false,
         agent_transcript_path: '/tmp/does-not-exist.jsonl',
@@ -933,12 +934,8 @@ describe('report の後で起こす（#wakeForFinishedBackgroundTaskOutputs）',
           { id: 'agent-1', type: 'subagent', status: 'running', description: '当人' },
           { id: 'bg-agent-1', type: 'monitor', status: 'running', command: 'sleep 90' },
         ],
-      });
-      await vi.advanceTimersByTimeAsync(SUBAGENT_BACKGROUND_WAIT_MS);
-      expect(await stopped).toEqual({ continue: true });
-    } finally {
-      vi.useRealTimers();
-    }
+      }),
+    ).toEqual({ continue: true });
     await fire(rig, 'PostToolUse', {
       hook_event_name: 'PostToolUse',
       tool_name: 'Bash',
@@ -951,35 +948,24 @@ describe('report の後で起こす（#wakeForFinishedBackgroundTaskOutputs）',
     await settle();
   }
 
-  it('⭐ 走っている最中に積まれた完了は、report（status は done）を出した後で push される（先に呼ぶと status が running に戻る）', async () => {
+  it('⭐ 走っている最中に終わった完了は、その場で push される（report を待たず、報告の後に重ねて push しない）', async () => {
     const rig = await open();
     await queueFinishedOutput(rig);
-    expect(first(rig).inputs).toHaveLength(1);
+    // 依頼・SubagentStop の知らせ・完了の知らせ
+    expect(first(rig).inputs).toHaveLength(3);
+    expect(first(rig).inputs[2] ?? '').toContain('alteroid が自動で送った知らせである');
     say(rig, '畳む');
     result(rig, { text: '畳む', uuid: 'uuid-result-w1' });
     await settle();
     expect({
-      order: rig.events
-        .filter((event) => event.type === 'report' || event.type === 'note')
-        .filter(
-          (event) =>
-            event.type === 'report' || event.text.includes('止まっていたマネージャーを起こした'),
-        )
-        .map((event) => event.type),
       reports: reportsOf(rig).map((report) => ({
         status: report.status,
         awaitingBackground: report.awaitingBackground,
       })),
       inputs: first(rig).inputs.length,
-      pushed: (first(rig).inputs[1] ?? '').includes('alteroid が自動で送った知らせである（#1554）'),
     }).toMatchInlineSnapshot(`
       {
-        "inputs": 2,
-        "order": [
-          "report",
-          "note",
-        ],
-        "pushed": true,
+        "inputs": 3,
         "reports": [
           {
             "awaitingBackground": undefined,
@@ -990,26 +976,23 @@ describe('report の後で起こす（#wakeForFinishedBackgroundTaskOutputs）',
     `);
   });
 
-  it('確認待ちが残る回（waiting_human）は起こさない（push されない）', async () => {
+  it('確認待ち（waiting_human）の間は push しない（push が状態を running へ戻し、確認の宛先が崩れるため）', async () => {
     const rig = await open();
-    await queueFinishedOutput(rig);
     ask(rig);
-    result(rig, { text: '確認をお願いします', uuid: 'uuid-result-w2' });
     await settle();
+    await queueFinishedOutput(rig);
     expect({
-      statuses: reportsOf(rig).map((report) => report.status),
       inputs: first(rig).inputs.length,
+      statuses: rig.events.flatMap((event) => (event.type === 'report' ? [event.status] : [])),
     }).toMatchInlineSnapshot(`
       {
         "inputs": 1,
-        "statuses": [
-          "waiting_human",
-        ],
+        "statuses": [],
       }
     `);
   });
 
-  it('report の emit が同期で投げたら、起こしは走らず（push されない）、セッションが閉じる', async () => {
+  it('report の emit が同期で投げたら、セッションが閉じる（push はそれより前に済んでいる）', async () => {
     const rig = await open({ throwOn: (event) => event.type === 'report' });
     await queueFinishedOutput(rig);
     result(rig, { text: '畳む', uuid: 'uuid-result-w3' });
@@ -1022,7 +1005,7 @@ describe('report の後で起こす（#wakeForFinishedBackgroundTaskOutputs）',
       inputs: first(rig).inputs.length,
     }).toMatchInlineSnapshot(`
       {
-        "inputs": 1,
+        "inputs": 3,
         "types": [
           "session",
           "tool_use",

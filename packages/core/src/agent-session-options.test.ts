@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { makeTempDir, makeTempDirSync } from '../../../vitest.tmpdir.js';
 
-import { cloneMcpServers, SEARCH_TOOLS_OPT_IN } from './claude-provider.js';
+import { cloneMcpServers, RELEASE_PROD_ASK_RULES, SEARCH_TOOLS_OPT_IN } from './claude-provider.js';
 import { CLONE_MODEL_ENV_KEY, createClone } from './clone.js';
 import { withEffectiveMcpServers } from './mcp-config-file.test-support.js';
 import { DEFAULT_PERMISSION_MODE } from './permission-mode.js';
@@ -272,6 +272,7 @@ describe('マネージャー（runner）へ渡す Options', () => {
 
     expect(options.settings).toEqual({
       attribution: { commit: '', pr: '' },
+      permissions: { ask: [...RELEASE_PROD_ASK_RULES] },
       autoMemoryEnabled: false,
     });
   });
@@ -314,6 +315,7 @@ describe('マネージャー（runner）へ渡す Options', () => {
 
     expect(options.settings).toEqual({
       attribution: { commit: '', pr: '' },
+      permissions: { ask: [...RELEASE_PROD_ASK_RULES] },
       autoMemoryEnabled: false,
     });
   });
@@ -333,6 +335,7 @@ describe('マネージャー（runner）へ渡す Options', () => {
 
     expect(options.settings).toEqual({
       attribution: { commit: '', pr: '' },
+      permissions: { ask: [...RELEASE_PROD_ASK_RULES] },
     });
   });
 
@@ -365,8 +368,8 @@ describe('マネージャー（runner）へ渡す Options', () => {
     await host.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
     const { options } = started[0] as Started;
 
-    // env が空の既定: 待ちの歯は ask（載る）・形の歯は off（歯の一覧は載らない。かつて載っていた分類器の短い節は #7034 で外した）（#5017）・環境変数の値を出す形の歯は on（載る。#6864）
-    const bashGuards = { shape: false, wait: true, env: true };
+    // env が空の既定: 環境変数の値を出す形の歯は on（載る。#6864）。待ちの歯・形の歯の節は無い（#7035 で歯ごと外した。分類器の短い節は #7034 で外した）
+    const bashGuards = { env: true };
     const expectedManagerAppend = buildManagerSystemPrompt({
       managerId: 'mgr-1',
       // manager-tools を渡さない器で、出し箱だけが在る構成なので、出し箱の 1 文が載る（#7034）

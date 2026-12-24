@@ -2,179 +2,45 @@ import { describe, expect, it } from 'vitest';
 
 import {
   CUT_OFF_AGENT_TASKS_LIMIT,
-  CUT_OFF_WORKERS_LIMIT,
   PENDING_BACKGROUND_TASK_OUTPUT_LIMIT,
-  PENDING_CUT_OFF_NOTIFICATIONS_LIMIT,
   RunnerCutOffWorkers,
 } from './runner-cut-off-workers.js';
 
-describe('RunnerCutOffWorkers — 打ち切りの記録と消費（consumeCutOff）', () => {
-  it('記録していない agentId は consumeCutOff で false を返し、何も変わらない', () => {
-    const state = new RunnerCutOffWorkers();
-    expect(state.consumeCutOff('agent-1')).toBe(false);
-  });
+// 経緯（#7035）: ここには `consumeCutOff`（打ち切りの記録の消費）・`recordPendingNotification` / `drainPendingNotifications`
+// （次の道具の結果へ相乗りさせる注記の待ち行列）・`cutOffTasks`（打ち切った背景処理の一覧）の試験が在った。
+// 作業者を待たせるのをやめ、注記を入力の流れでの知らせに替えたので、その欄ごと外した。
 
-  it('recordCutOff で記録した agentId は consumeCutOff で true を返し、消費すると消える', () => {
-    const state = new RunnerCutOffWorkers();
-    state.recordCutOff('agent-1');
-    expect(state.consumeCutOff('agent-1')).toBe(true);
-    expect(state.consumeCutOff('agent-1')).toBe(false);
-  });
-
-  it('別の agentId を記録しても、消費していない agentId には影響しない', () => {
-    const state = new RunnerCutOffWorkers();
-    state.recordCutOff('agent-1');
-    state.recordCutOff('agent-2');
-    expect(state.consumeCutOff('agent-2')).toBe(true);
-    expect(state.consumeCutOff('agent-1')).toBe(true);
-  });
-
-  it(`上限（${CUT_OFF_WORKERS_LIMIT}件）を超えたら、いちばん古い記録から捨てる（FIFO）`, () => {
-    // 本編と対照はインスタンスを分ける: `consumeCutOff` は delete を兼ねるので、同じ器で先に consume すると挿入順の検証が崩れる。
-    const control = new RunnerCutOffWorkers();
-    for (let n = 0; n < CUT_OFF_WORKERS_LIMIT; n += 1) {
-      control.recordCutOff(`agent-${n}`);
-    }
-    expect(control.consumeCutOff('agent-0')).toBe(true);
-
-    const state = new RunnerCutOffWorkers();
-    for (let n = 0; n < CUT_OFF_WORKERS_LIMIT; n += 1) {
-      state.recordCutOff(`agent-${n}`);
-    }
-    state.recordCutOff(`agent-${CUT_OFF_WORKERS_LIMIT}`);
-    expect(state.consumeCutOff('agent-0')).toBe(false);
-    expect(state.consumeCutOff('agent-1')).toBe(true);
-    expect(state.consumeCutOff(`agent-${CUT_OFF_WORKERS_LIMIT}`)).toBe(true);
-  });
-
-  it('recordCutOff は delete→add で挿入順を末尾へ動かす（既に在る鍵を書き直しても、上限に達するまで捨てられない）', () => {
-    const state = new RunnerCutOffWorkers();
-    state.recordCutOff('agent-0');
-    for (let n = 1; n < CUT_OFF_WORKERS_LIMIT; n += 1) {
-      state.recordCutOff(`agent-${n}`);
-    }
-    state.recordCutOff('agent-0');
-    state.recordCutOff(`agent-${CUT_OFF_WORKERS_LIMIT}`);
-    expect(state.consumeCutOff('agent-1')).toBe(false);
-    expect(state.consumeCutOff('agent-0')).toBe(true);
-  });
-});
-
-describe('RunnerCutOffWorkers — 未配達の打ち切り注記（recordPendingNotification / drainPendingNotifications）', () => {
-  it('1件も控えていなければ drainPendingNotifications は空配列を返す', () => {
-    const state = new RunnerCutOffWorkers();
-    expect(state.drainPendingNotifications()).toEqual([]);
-  });
-
-  it('recordPendingNotification で控えた分が drainPendingNotifications で全件取れる', () => {
-    const state = new RunnerCutOffWorkers();
-    state.recordPendingNotification('agent-1');
-    state.recordPendingNotification('agent-2');
-    expect(state.drainPendingNotifications()).toEqual(['agent-1', 'agent-2']);
-  });
-
-  it('drain すると控えは空になる（同じ内容を2回取れない）', () => {
-    const state = new RunnerCutOffWorkers();
-    state.recordPendingNotification('agent-1');
-    expect(state.drainPendingNotifications()).toEqual(['agent-1']);
-    expect(state.drainPendingNotifications()).toEqual([]);
-  });
-
-  it('同じ agentId を重ねて記録しても1件のまま（Set なので重複しない）', () => {
-    const state = new RunnerCutOffWorkers();
-    state.recordPendingNotification('agent-1');
-    state.recordPendingNotification('agent-1');
-    expect(state.drainPendingNotifications()).toEqual(['agent-1']);
-  });
-
-  it(`上限（${PENDING_CUT_OFF_NOTIFICATIONS_LIMIT}件）を超えたら、いちばん古い記録から捨てる（FIFO）`, () => {
-    const state = new RunnerCutOffWorkers();
-    for (let n = 0; n < PENDING_CUT_OFF_NOTIFICATIONS_LIMIT; n += 1) {
-      state.recordPendingNotification(`agent-${n}`);
-    }
-    state.recordPendingNotification(`agent-${PENDING_CUT_OFF_NOTIFICATIONS_LIMIT}`);
-
-    const drained = state.drainPendingNotifications();
-    expect(drained).not.toContain('agent-0');
-    expect(drained).toContain('agent-1');
-    expect(drained).toContain(`agent-${PENDING_CUT_OFF_NOTIFICATIONS_LIMIT}`);
-    expect(drained).toHaveLength(PENDING_CUT_OFF_NOTIFICATIONS_LIMIT);
-  });
-});
-
-describe('RunnerCutOffWorkers — recordCutOff と recordPendingNotification は独立している', () => {
-  it('片方に記録しても、もう片方には現れない', () => {
-    const state = new RunnerCutOffWorkers();
-    state.recordCutOff('agent-1');
-    expect(state.drainPendingNotifications()).toEqual([]);
-
-    state.recordPendingNotification('agent-2');
-    expect(state.consumeCutOff('agent-2')).toBe(false);
-  });
-
-  it('#onTaskNotification が行う「consumeCutOff → recordPendingNotification」の付け替えを組み合わせて再現できる', () => {
-    const state = new RunnerCutOffWorkers();
-    state.recordCutOff('agent-1');
-    expect(state.consumeCutOff('agent-1')).toBe(true);
-    state.recordPendingNotification('agent-1');
-
-    expect(state.consumeCutOff('agent-1')).toBe(false);
-    expect(state.drainPendingNotifications()).toEqual(['agent-1']);
-  });
-});
-
-describe('RunnerCutOffWorkers — isCutOff / cutOffTasks は消費されない（Issue #1554）', () => {
+describe('RunnerCutOffWorkers — isCutOff は消費されない（Issue #1554）', () => {
   it('recordCutOff した agentId は isCutOff で true。記録していなければ false', () => {
     const state = new RunnerCutOffWorkers();
     expect(state.isCutOff('agent-1')).toBe(false);
     state.recordCutOff('agent-1');
     expect(state.isCutOff('agent-1')).toBe(true);
-  });
-
-  it('consumeCutOff で消費した後も isCutOff は true のまま（別の記録なので消費されない）', () => {
-    const state = new RunnerCutOffWorkers();
-    state.recordCutOff('agent-1');
-    expect(state.consumeCutOff('agent-1')).toBe(true);
     expect(state.isCutOff('agent-1')).toBe(true);
   });
 
-  it('recordCutOff の tasks 引数を省略すると cutOffTasks は空配列', () => {
-    const state = new RunnerCutOffWorkers();
-    state.recordCutOff('agent-1');
-    expect(state.cutOffTasks('agent-1')).toEqual([]);
-    expect(state.cutOffTasks('agent-2')).toEqual([]);
-  });
-
-  it('recordCutOff の tasks 引数がそのまま cutOffTasks で引ける', () => {
-    const state = new RunnerCutOffWorkers();
-    state.recordCutOff('agent-1', [{ id: 'bg-1', command: 'pnpm test' }, { id: 'bg-2' }]);
-    expect(state.cutOffTasks('agent-1')).toEqual([
-      { id: 'bg-1', command: 'pnpm test' },
-      { id: 'bg-2' },
-    ]);
-  });
-
-  it('同じ agentId を2回目 recordCutOff すると、直近の tasks で上書きされる（古い一覧は残らない）', () => {
-    const state = new RunnerCutOffWorkers();
-    state.recordCutOff('agent-1', [{ id: 'bg-1' }]);
-    state.recordCutOff('agent-1', [{ id: 'bg-2' }]);
-    expect(state.cutOffTasks('agent-1')).toEqual([{ id: 'bg-2' }]);
-  });
-
-  it(`isCutOff / cutOffTasks も上限（${CUT_OFF_AGENT_TASKS_LIMIT}件）を超えたら、いちばん古い記録から捨てる（FIFO）`, () => {
+  it(`上限（${CUT_OFF_AGENT_TASKS_LIMIT}件）を超えたら、いちばん古い記録から捨てる（FIFO）`, () => {
     const state = new RunnerCutOffWorkers();
     for (let n = 0; n < CUT_OFF_AGENT_TASKS_LIMIT; n += 1) {
-      state.recordCutOff(`agent-${n}`, [{ id: `bg-${n}` }]);
+      state.recordCutOff(`agent-${n}`);
     }
     expect(state.isCutOff('agent-0')).toBe(true);
 
-    state.recordCutOff(`agent-${CUT_OFF_AGENT_TASKS_LIMIT}`, [
-      { id: `bg-${CUT_OFF_AGENT_TASKS_LIMIT}` },
-    ]);
+    state.recordCutOff(`agent-${CUT_OFF_AGENT_TASKS_LIMIT}`);
     expect(state.isCutOff('agent-0')).toBe(false);
-    expect(state.cutOffTasks('agent-0')).toEqual([]);
     expect(state.isCutOff('agent-1')).toBe(true);
     expect(state.isCutOff(`agent-${CUT_OFF_AGENT_TASKS_LIMIT}`)).toBe(true);
+  });
+
+  it('recordCutOff は delete→add で挿入順を末尾へ動かす（既に在る鍵を書き直しても、上限に達するまで捨てられない）', () => {
+    const state = new RunnerCutOffWorkers();
+    for (let n = 0; n < CUT_OFF_AGENT_TASKS_LIMIT; n += 1) {
+      state.recordCutOff(`agent-${n}`);
+    }
+    state.recordCutOff('agent-0');
+    state.recordCutOff(`agent-${CUT_OFF_AGENT_TASKS_LIMIT}`);
+    expect(state.isCutOff('agent-1')).toBe(false);
+    expect(state.isCutOff('agent-0')).toBe(true);
   });
 });
 

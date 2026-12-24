@@ -9,11 +9,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { makeTempDirSync } from '../../../vitest.tmpdir.js';
 
-import { BASH_GUARD_ENV } from './bash-guard-mode.js';
 import { createRunnerHost, type RunnerHost } from './runner.js';
 import { runnerEventSchema, type RunnerEvent } from './runner-protocol.js';
 
-const DENY_ENV = { [BASH_GUARD_ENV]: 'deny' };
+// 経緯（#7035）: `ALTEROID_BASH_GUARD=deny`（待ちの歯を deny にする設定）を渡していた。待ちの歯を外したので、何も渡さない
+const DENY_ENV: NodeJS.ProcessEnv = {};
 import {
   WORKER_TOOL_RUNNING_AFTER_MS,
   type WorkerToolWatchClock,
@@ -283,14 +283,12 @@ describe('作業者の道具の実行中の観測（#2725）', () => {
     expect(watchEvents(events)).toEqual([]);
   });
 
-  it('Pre の判定は止めない（Bash の待ちガードの deny はそのまま返る）', async () => {
+  // 経緯（#7035）: 待ちの歯の deny で縛っていた。待ちの歯を外したので、残った環境変数の門の deny で見る
+  it('Pre の判定は止めない（Bash の環境変数の門の deny はそのまま返る）', async () => {
     const { session, clock } = await startSession();
     const out = await fire(session.options, 'PreToolUse', {
       ...pre('tu-1'),
-      tool_input: {
-        command:
-          'until grep -q "^run: まとめ$" /tmp/mutation-run-865.log 2>/dev/null; do sleep 5; done',
-      },
+      tool_input: { command: 'cat /proc/1/environ' },
     });
     const output = (out as { hookSpecificOutput?: { permissionDecision?: string } })
       .hookSpecificOutput;

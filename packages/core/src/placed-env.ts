@@ -14,7 +14,7 @@ export function placedEnvValue(env: NodeJS.ProcessEnv, key: string): string | nu
 /**
  * 候補の中から1つを選ぶ env の読み方の、たった1つの形。置かれていなければ `fallback`。
  * 綴り違いは黙って既定へ倒さず、候補と既定を添えて投げる: 守っているつもりの持ち主が気づけなくなるため。
- * 文言は試験が見ている（`bash-guard-mode.test.ts` ほか）。
+ * 文言は試験が見ている（`placed-env.test.ts` ほか）。
  */
 export function resolveEnumEnv<T extends string>(
   env: NodeJS.ProcessEnv,

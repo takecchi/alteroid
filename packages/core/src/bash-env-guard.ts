@@ -1,5 +1,8 @@
-import { commandWordOf, simpleCommandTokens } from './bash-shape-guard.js';
-import { stripDataHeredocsForWaitForms } from './bash-wait-guard.js';
+import {
+  commandWordOf,
+  simpleCommandTokens,
+  stripDataHeredocsForWaitForms,
+} from './bash-command-scan.js';
 import { isSecretEnvName } from './denial-input-head.js';
 import { resolveEnumEnv } from './placed-env.js';
 

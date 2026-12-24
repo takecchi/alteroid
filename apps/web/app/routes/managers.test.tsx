@@ -199,7 +199,7 @@ describe('拒否は、状態を置き換えずに状態へ添える', () => {
       '器の分類器か deny 規則なら、この確認はクローンには回ってきていないので手が止まる。',
     );
     expect(text).toContain('PreToolUse');
-    expect(text).toContain('bash-wait-guard.ts');
+    expect(text).toContain('bash-env-guard.ts');
     expect(text).toContain('自力で抜けられることがある');
 
     const guidanceAt = text.indexOf('まず担い手自身に返っている拒否文を読ませること');

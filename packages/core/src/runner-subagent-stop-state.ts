@@ -1,5 +1,6 @@
-import { shouldEscalateDenial } from './denial-escalation.js';
-
+// 経緯（#7035）: かつてはここに、作業者を背景処理の完了まで待たせる起こし直しの通算（`recordSubagentWakeup`）・
+// 上限到達の note の間引き（`recordSubagentLimitReachedNote`）・待ちの上限（`SUBAGENT_BACKGROUND_WAIT_MS` = 30分）も在った。
+// 待たせるのをやめたので外した。残るのは背景処理の所有者の表と、観測の「1回だけ出す」印。
 export class RunnerSubagentStopState {
   /**
    * 値は作業者の `agent_id`。マネージャー自身が起こしたものは空文字 `''` にする:
@@ -30,19 +31,6 @@ export class RunnerSubagentStopState {
    * 在り高が最後まで 0 のセッションでは発火回数を言えない。
    */
   #stopIdleNoted = false;
-
-  /**
-   * 観測専用で、起こし直しの可否には使わない（`note.stall.wakeupCount` が運ぶ値の出所）。
-   * ターン境界ではリセットしない（積算の意味が変わるため）。
-   */
-  #subagentWakeupTotals = new Map<string, number>();
-
-  /**
-   * `limit_reached` の `note` を毎回 escalate すると、同じ内容の report がクローンの
-   * 受信箱に積まれ続けて他の判断材料を押し流す。間引くのは `escalate` の有無だけで、
-   * `note` 自体は毎回 emit する。`#subagentWakeupTotals` と同じくターン境界ではリセットしない。
-   */
-  #subagentLimitReachedNotes = new Map<string, number>();
 
   setBackgroundTaskOwner(taskId: string, owner: string, command?: string): void {
     this.#backgroundTaskOwners.set(taskId, owner);
@@ -101,25 +89,6 @@ export class RunnerSubagentStopState {
   markStopIdleNoted(): void {
     this.#stopIdleNoted = true;
   }
-
-  subagentWakeupTotal(agentId: string): number {
-    return this.#subagentWakeupTotals.get(agentId) ?? 0;
-  }
-
-  recordSubagentWakeup(agentId: string): number {
-    const newTotal = (this.#subagentWakeupTotals.get(agentId) ?? 0) + 1;
-    this.#subagentWakeupTotals.set(agentId, newTotal);
-    pruneOldestEntries(this.#subagentWakeupTotals, SUBAGENT_WAKEUP_TRACKING_LIMIT);
-    return newTotal;
-  }
-
-  recordSubagentLimitReachedNote(agentId: string): { count: number; shouldEscalate: boolean } {
-    const count = (this.#subagentLimitReachedNotes.get(agentId) ?? 0) + 1;
-    this.#subagentLimitReachedNotes.set(agentId, count);
-    pruneOldestEntries(this.#subagentLimitReachedNotes, SUBAGENT_WAKEUP_TRACKING_LIMIT);
-    // 担当の道具の拒否と同じ規則で間引く（`denial-escalation.ts`）
-    return { count, shouldEscalate: shouldEscalateDenial(count) };
-  }
 }
 
 /**
@@ -127,26 +96,3 @@ export class RunnerSubagentStopState {
  * なので、新しい側を落とすと、いま畳もうとしている作業者の分がまず消える。
  */
 export const BACKGROUND_TASK_OWNER_LIMIT = 500;
-
-/**
- * 回数の上限で止めない: 各回の起こし直しは進んでいる仕事で、回数で止めると追加制限になる。
- * 終わらない処理（`sleep infinity` 等）は完了通知が来ないので、この時間で必ず切る。
- * `claude-provider.ts` の `SUBAGENT_STOP_HOOK_TIMEOUT_SECONDS` はこの値より必ず長くする:
- * SDK の timeout が先に来ると `recordCutOff` を通らず完了の配達が働かない。
- */
-export const SUBAGENT_BACKGROUND_WAIT_MS = 30 * 60_000;
-
-/** 放置すると長時間走るセッションでメモリが際限なく伸びる。どちらの表も観測用なので、捨てても数え直しになるだけ。 */
-const SUBAGENT_WAKEUP_TRACKING_LIMIT = 500;
-
-/**
- * FIFO であって LRU ではない: `Map.set()` は既存の鍵の順を変えないので、
- * 何度書き込んでも古い鍵はそのまま先頭に留まり、先に捨てられる。
- */
-function pruneOldestEntries<V>(map: Map<string, V>, limit: number): void {
-  while (map.size > limit) {
-    const oldest = map.keys().next();
-    if (oldest.done === true) break;
-    map.delete(oldest.value);
-  }
-}

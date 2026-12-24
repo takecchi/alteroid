@@ -11,7 +11,6 @@ import { makeTempDirSync } from '../../../vitest.tmpdir.js';
 
 import {
   ClassifierDenialStreaks,
-  DENIAL_STREAK_NOTICE_INTERVAL_MS,
   describeDenialStreakForClone,
 } from './classifier-denial-streak.js';
 import { createRunnerHost, type RunnerHost } from './runner.js';
@@ -47,26 +46,9 @@ describe('ClassifierDenialStreaks', () => {
     expect(streaks.view('manager')).toEqual({ consecutive: 1, total: 3, firstReason: 'C' });
   });
 
-  it('担当への知らせは上限に達した時点の数で1回だけ出し、30分の間隔の内側では出さない', () => {
-    const streaks = new ClassifierDenialStreaks();
-    for (const reason of ['A', 'B', 'C']) streaks.noteDenial('manager', reason);
-    streaks.noteProgress('manager');
-    const notice = streaks.takeNotice('manager', 0);
-    expect(notice).toContain('続けて 3 回止めた（累計 3 回）');
-    expect(streaks.takeNotice('manager', 1)).toBeNull();
-
-    for (const reason of ['D', 'E', 'F']) streaks.noteDenial('manager', reason);
-    expect(streaks.takeNotice('manager', DENIAL_STREAK_NOTICE_INTERVAL_MS - 1)).toBeNull();
-    for (const reason of ['G', 'H', 'I']) {
-      streaks.noteProgress('manager');
-      streaks.noteDenial('manager', reason);
-    }
-    streaks.noteProgress('manager');
-    for (const reason of ['J', 'K', 'L']) streaks.noteDenial('manager', reason);
-    expect(streaks.takeNotice('manager', DENIAL_STREAK_NOTICE_INTERVAL_MS)).toContain(
-      '続けて 3 回止めた',
-    );
-  });
+  // 経緯（#7035）: ここに「担当への知らせは上限に達した時点の数で1回だけ出し、30分の間隔の内側では出さない」（`takeNotice`、#4514）が在った。
+  // 上限に達した後の最初の道具の結果へ、マネージャー向けの段落を添えていた。マネージャーへの追記は外したので、試験も消した。
+  // クローンへの確認に添える分は、下の `describeDenialStreakForClone` の試験と、runner を通す試験が見る
 
   it('クローンへの注記は上限（連続3・累計20）を越えたときだけ', () => {
     expect(
@@ -213,20 +195,8 @@ describe('分類器の拒否が続いた担当の事情を、クローンへの�
     expect(summary).toContain('[Instruction Poisoning] 設計書に「オーナーの答え」を書き込む');
     expect(summary).toContain('prettier --check');
 
-    const notice = await postToolUse(options);
-    expect(notice).toContain('auto mode の分類器があなたの操作を続けて 3 回止めた');
-    // 反転（PR W）: 以前は「新しい作業者に、何をなぜするかを書いて渡す」を選択肢2として添えていた。
-    // 作業者へ出せと促す文はマネージャーの振る舞いを変えるので外した（番号は詰めた）。
-    // 保証は変わらない: 止められた操作の報告・後継への引き継ぎ・回り込み禁止は残して縛る。
-    expect(notice).not.toContain('新しい作業者に');
-    expect(notice).toContain(
-      '引っかかった操作そのものは、何をなぜするのか・止められた理由が当たらないと考える根拠を報告に書き',
-    );
-    expect(notice).toContain(
-      '区切りが付いたら報告して止まり、ユーザーに後継の担当を起こしてもらう',
-    );
-    expect(notice).toContain('回り込んで通そうとしないこと');
-    // 2回目は添えない
+    // 経緯（#7035）: 次に通った道具の結果へ、マネージャー向けの段落（「あなたの操作を続けて 3 回止めた」ほか）を添えていた。外したので、何も添えない
+    expect(await postToolUse(options)).toBeUndefined();
     expect(await postToolUse(options)).toBeUndefined();
   });
 
@@ -239,7 +209,7 @@ describe('分類器の拒否が続いた担当の事情を、クローンへの�
     expect((await waitingSummaries())[0]).not.toContain('分類器（auto mode）の拒否が連続');
 
     expect(await postToolUse(options)).toBeUndefined();
-    expect(await postToolUse(options, 'agent-1')).toContain('続けて 3 回止めた');
+    expect(await postToolUse(options, 'agent-1')).toBeUndefined();
   });
 
   it('runner の /managers（host.list()）は、上限を越えた相手だけを classifierDenials で名乗る（越えていなければ空配列）', async () => {

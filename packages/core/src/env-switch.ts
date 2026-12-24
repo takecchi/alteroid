@@ -3,7 +3,7 @@ import { placedEnvValue } from './placed-env.js';
 
 // 環境変数の on/off（有効・無効）の、たった1つの読み方。値は `placedEnvValue` を通す（空白だけは未設定、前後の空白は落とす）。
 // 大文字小文字は問わない。知らない綴りは既定へ倒し、倒したことを呼び手へ返す。
-// 門（`ALTEROID_MEMORY_GUARD`・`ALTEROID_BASH_GUARD` ほか）はここへ寄せない: 綴り違いを落として、守っているつもりの持ち主に気づかせる
+// 門（`ALTEROID_MEMORY_GUARD` ほか）はここへ寄せない: 綴り違いを落として、守っているつもりの持ち主に気づかせる
 // 作法（`resolveEnumEnv`）を持ち、ここの「受け付ける綴りを広げる」読み方だと、`false` / `OFF` で黙って門が外れる側に変わるため。
 const ENV_SWITCH_ON_SPELLINGS: readonly string[] = ['on', '1', 'true', 'yes', 'enabled'];
 // 「止める」の綴りはここだけ（周期の環境変数と on/off の環境変数で共有する）: 綴りが割れると、片方で効かない綴りを人間が覚えることになるため

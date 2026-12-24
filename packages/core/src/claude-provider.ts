@@ -50,7 +50,6 @@ import { noteBackgroundFailure } from './dropped-record.js';
 import { excerpt } from './excerpt.js';
 import type { PermissionModeName } from './permission-mode.js';
 import type { ReportLanguageMode } from './report-language.js';
-import { SUBAGENT_BACKGROUND_WAIT_MS } from './runner-subagent-stop-state.js';
 import { resultErrorLines, resultFailureOf } from './sdk-failure.js';
 import { CLONE_ALLOWED_TOOLS, MCP_SERVER_NAME } from './tools.js';
 import { classifyUsageNotice, toRateLimitFacts } from './usage-limits.js';
@@ -59,10 +58,10 @@ import { isSuccessResult, modelUsageOf } from './usage.js';
 
 // 呼び出し側が持つインスタンスの状態・副作用のある前処理をここへ移さない: ここは「渡された値をどこへ置くか」と「届いた値が何を意味するか」だけを知る純関数の集まりに保つため
 
-// 待ちの上限 < この timeout を守る: 超えると SDK は答え無しのまま作業者を畳み、`limit_reached` の経路（`recordCutOff`）を通らず、完了の配達が働かないため
 // SDK の既定値に頼らず matcher に明示する: 既定値は未確認のため
-export const SUBAGENT_STOP_HOOK_TIMEOUT_SECONDS =
-  Math.ceil(SUBAGENT_BACKGROUND_WAIT_MS / 1000) + 120;
+// 経緯（#7035）: かつては作業者を背景処理の完了まで最大30分待たせたので、待ちの上限より長い値（30分 + 120秒）にしていた。
+// 待たせるのをやめ、フックは観測と知らせの 1 回の push だけで即座に返るので、PreCompact と同じ 120 秒に縮めた
+export const SUBAGENT_STOP_HOOK_TIMEOUT_SECONDS = 120;
 const PRE_COMPACT_HOOK_TIMEOUT_SECONDS = 120;
 
 export const CLAUDE_PROVIDER: AgentProvider = {
@@ -207,16 +206,7 @@ function wrapPreToolHook(hook: AgentPreToolHook): HookCallback {
     const decision = await hook(toAgentPreToolRecord(input));
     switch (decision.kind) {
       case 'continue':
-        // 書き換えは `permissionDecision` を付けずに返す: 確認の流れをそのままにして入力だけを変えるため
-        if (decision.rewrite === undefined) return { continue: true };
-        return {
-          continue: true,
-          hookSpecificOutput: {
-            hookEventName: 'PreToolUse',
-            updatedInput: decision.rewrite.input,
-            additionalContext: decision.rewrite.note,
-          },
-        };
+        return { continue: true };
       case 'allow':
       case 'ask':
         return {
@@ -225,9 +215,6 @@ function wrapPreToolHook(hook: AgentPreToolHook): HookCallback {
             hookEventName: 'PreToolUse',
             permissionDecision: decision.kind,
             permissionDecisionReason: decision.reason,
-            ...(decision.rewrite !== undefined
-              ? { updatedInput: decision.rewrite.input, additionalContext: decision.rewrite.note }
-              : {}),
           },
         };
       case 'deny':
@@ -534,6 +521,19 @@ export function withCliSessionEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 export const NO_ATTRIBUTION_SETTINGS = { attribution: { commit: '', pr: '' } } as const;
 
 /**
+ * 本番デプロイ（release-prod）の起動を確認に上げる規則。かつては PreToolUse の hook（`bash-release-prod-guard.ts`、#2884・#2952）が
+ * 立てていた門を、マネージャーのセッションの settings の `permissions.ask` へ移した（#7035。人間が自分で Claude Code を使うときにも在る道具で表す）。
+ * 規則で表す代わりに、`gh run view … release-prod.yml` のような読みも確認に上がる（偽陽性は受け入れ済み）。
+ * 大文字の綴りは規則が大小文字を区別するので別に置く。マネージャー本体と標準のサブエージェントの両方で効くことは
+ * `real-cli-release-prod-ask.test.ts` が同梱の CLI で確かめる。
+ */
+export const RELEASE_PROD_ASK_RULES = [
+  'Bash(*gh *release-prod*)',
+  'Bash(*gh *RELEASE-PROD*)',
+  'Bash(*gh *release/prod*)',
+] as const;
+
+/**
  * inline の `settings` を CLI へ渡す経路。今の挙動（`--settings` の1本の旗）を明示して固定する。
  *
  * SDK 0.3.346 では、未指定は `'argv'` と同じに動く。違いは非推奨の警告（`CLAUDE_SDK_SETTINGS_ARGV_DEPRECATED`）が
@@ -833,6 +833,8 @@ export function buildManagerSessionOptions(request: ManagerSessionOptionsRequest
     // Preferred language for Claude responses and voice dictation (e.g., "japanese", "spanish")
     settings: {
       ...NO_ATTRIBUTION_SETTINGS,
+      // マネージャー本体と標準のサブエージェントの両方の Bash に効く（`real-cli-release-prod-ask.test.ts`）。人間の settings の規則とは足し合わさる
+      permissions: { ask: [...RELEASE_PROD_ASK_RULES] },
       ...(managerAutoMemoryEnabled ? {} : { autoMemoryEnabled: false }),
       ...(sdkLanguage === undefined ? {} : { language: sdkLanguage }),
     },

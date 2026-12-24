@@ -10,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { makeTempDirSync } from '../../../vitest.tmpdir.js';
 
 import { BASH_ENV_GUARD_ENV } from './bash-env-guard.js';
-import { BASH_GUARD_ENV } from './bash-guard-mode.js';
 import { createRunnerHost, type RunnerHost } from './runner.js';
 import type { RunnerEvent } from './runner-protocol.js';
 
@@ -119,8 +118,10 @@ describe('runner の PreToolUse: 環境変数の値を出す Bash を断る（#6
     expect(decisionOf(await firePreToolUse(options, bash('printenv')))).toBe('deny');
   });
 
-  it('`ALTEROID_BASH_GUARD=off` でも deny（待ちの歯とは切り離してある）', async () => {
-    const { options } = await startSession({ [BASH_GUARD_ENV]: 'off' });
+  // 経緯（#7035）: ここに「`ALTEROID_BASH_GUARD=off` でも deny（待ちの歯とは切り離してある）」があった。待ちの歯と
+  // `ALTEROID_BASH_GUARD` を外したので、切り離しを縛る必要が無くなり、`/proc/<pid>/environ` を読む形の deny だけを残した。
+  it('`/proc/<pid>/environ` を読む形も deny', async () => {
+    const { options } = await startSession({});
     expect(decisionOf(await firePreToolUse(options, bash('cat /proc/1/environ')))).toBe('deny');
   });
 

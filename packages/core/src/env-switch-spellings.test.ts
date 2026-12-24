@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { resolveBashShapeGuard } from './bash-guard-mode.js';
+import { resolveBashEnvGuard } from './bash-env-guard.js';
 import { resolveRefusalAutoReopen } from './clone-refusal.js';
 import { CLONE_HUMAN_PRIORITY_ENV_KEY, resolveCloneHumanPriority } from './clone.js';
 import { clearRecentTracesForTesting, recentDroppedTraces } from './dropped-record.js';
@@ -118,14 +118,16 @@ describe('門（寄せない。厳密な列挙のまま。綴り違いは落と�
     expect(() => resolveMemoryGuard({ ALTEROID_MEMORY_GUARD: raw })).toThrow(/不正/);
   });
 
-  it('Bash の形の歯: on / off と、未設定・空は既定の off', () => {
-    expect(resolveBashShapeGuard({ ALTEROID_BASH_SHAPE_GUARD: 'on' })).toBe('on');
-    expect(resolveBashShapeGuard({ ALTEROID_BASH_SHAPE_GUARD: ' off ' })).toBe('off');
-    expect(resolveBashShapeGuard({})).toBe('off');
-    expect(resolveBashShapeGuard({ ALTEROID_BASH_SHAPE_GUARD: '' })).toBe('off');
+  // 経緯（#7035）: ここには Bash の形の歯（`ALTEROID_BASH_SHAPE_GUARD`）の2本があった。形の歯をコードごと外したので消した。
+  // 門の綴り違いを落とす保証は、メモリの歯の2本と、環境変数の門（`bash-env-guard.test.ts`）が持つ。
+  it('Bash の環境変数の門: on / off と、未設定・空は既定の on', () => {
+    expect(resolveBashEnvGuard({ ALTEROID_BASH_ENV_GUARD: 'off' })).toBe('off');
+    expect(resolveBashEnvGuard({ ALTEROID_BASH_ENV_GUARD: ' on ' })).toBe('on');
+    expect(resolveBashEnvGuard({})).toBe('on');
+    expect(resolveBashEnvGuard({ ALTEROID_BASH_ENV_GUARD: '' })).toBe('on');
   });
 
-  it.each(['ON', 'true', '1', 'yes'])('Bash の形の歯: %j は落とす', (raw) => {
-    expect(() => resolveBashShapeGuard({ ALTEROID_BASH_SHAPE_GUARD: raw })).toThrow(/不正/);
+  it.each(['ON', 'true', '1', 'yes'])('Bash の環境変数の門: %j は落とす', (raw) => {
+    expect(() => resolveBashEnvGuard({ ALTEROID_BASH_ENV_GUARD: raw })).toThrow(/不正/);
   });
 });

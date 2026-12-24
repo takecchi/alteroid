@@ -11,11 +11,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { makeTempDirSync } from '../../../vitest.tmpdir.js';
 
-import { BASH_GUARD_ENV } from './bash-guard-mode.js';
 import { createRunnerHost, type RunnerHost } from './runner.js';
 import { runnerEventSchema, type RunnerEvent } from './runner-protocol.js';
 
-const DENY_ENV = { [BASH_GUARD_ENV]: 'deny' };
+// 経緯（#7035）: このファイルは、待ちの歯（until/while/tail -f の deny）・形の歯・Bash の入力の書き換え（timeout の引き上げ・`gh run watch --compact`）を
+// マネージャーの PreToolUse の配線ごと縛っていた。3つとも外したので、その試験は消した。残るのは、配線・拒否の合図へ運ぶ inputHead・
+// 判定の周りの例外で deny が消えないこと（今は環境変数の門 `bash-env-guard.ts` の deny で見る）・外した歯が効かないこと。
 
 interface Started {
   options: Options;
@@ -111,7 +112,7 @@ function noteEvents(events: readonly RunnerEvent[]): NoteEvent[] {
   return events.filter((event): event is NoteEvent => event.type === 'note');
 }
 
-function waitGuardNotes(events: readonly RunnerEvent[]): NoteEvent[] {
+function guardNotes(events: readonly RunnerEvent[]): NoteEvent[] {
   return noteEvents(events).filter((note) => note.text.includes('Bash の呼び出しを弾いた'));
 }
 
@@ -158,7 +159,7 @@ function setup(): { host: RunnerHost; events: RunnerEvent[]; started: Started[] 
     workspacePath: dir,
     emit: (event) => events.push(event),
     queryFn: fn,
-    env: DENY_ENV,
+    env: {},
     // 既定の根（os.tmpdir() 配下の共有の名前）に触らない: runner の器では root 所有で作れず、余計な note が出るため
     ...outboxRoots(),
   });
@@ -191,15 +192,15 @@ describe('PreToolUse の配線（#894 段1・案(A)）', () => {
 });
 
 describe('Bash 以外は素通しする', () => {
-  it('tool_name が Bash でなければ、command が待つだけの形でも通す', async () => {
+  it('tool_name が Bash でなければ通す', async () => {
     const { started, events } = await startSession();
     const result = await firePreToolUse(started.options, {
       ...PRE_TOOL_USE_BASE,
       tool_name: 'Read',
-      tool_input: { file_path: '/tmp/x' },
+      tool_input: { file_path: '/proc/1/environ' },
     });
     expect(result).toEqual({ continue: true });
-    expect(waitGuardNotes(events).length).toBe(0);
+    expect(guardNotes(events).length).toBe(0);
   });
 
   it('tool_input.command が文字列でなければ通す（形が崩れた入力を安全側に倒す）', async () => {
@@ -210,160 +211,56 @@ describe('Bash 以外は素通しする', () => {
       tool_input: { command: 123 },
     });
     expect(result).toEqual({ continue: true });
-    expect(waitGuardNotes(events).length).toBe(0);
+    expect(guardNotes(events).length).toBe(0);
   });
 });
 
-describe('Bash の待つだけのループを弾く', () => {
-  it('until+sleep を deny し、理由に代替を含める', async () => {
-    const { started, events } = await startSession();
-    const result = await firePreToolUse(started.options, {
-      ...PRE_TOOL_USE_BASE,
-      tool_name: 'Bash',
-      tool_input: {
-        command:
-          'until grep -q "^run: まとめ$" /tmp/mutation-run-865.log 2>/dev/null; do sleep 5; done',
-      },
-    });
-
-    const asRecord = result as { continue?: boolean; hookSpecificOutput?: Record<string, unknown> };
-    expect(asRecord.continue).toBe(true);
-    const output = asRecord.hookSpecificOutput;
-    expect(output?.hookEventName).toBe('PreToolUse');
-    expect(output?.permissionDecision).toBe('deny');
-    expect(String(output?.permissionDecisionReason)).toContain('gh run watch');
-
-    const notes = waitGuardNotes(events);
-    expect(notes.length).toBe(1);
-    expect(notes[0]?.escalate).toBeUndefined();
-    expect(() => runnerEventSchema.parse(notes[0])).not.toThrow();
-  });
-
-  it('マネージャー自身の呼び出しは note の actor に manager: を名乗る', async () => {
-    const { started, events } = await startSession();
-    await firePreToolUse(started.options, {
-      ...PRE_TOOL_USE_BASE,
-      tool_name: 'Bash',
-      tool_input: { command: 'tail -f /tmp/run.log' },
-    });
-
-    const text = waitGuardNotes(events)[0]?.text ?? '';
-    expect(text).toContain('manager:mgr-1');
-    expect(text).toContain('形=tail-f');
-  });
-
-  it('作業者からの呼び出しは note の actor に worker: を名乗る', async () => {
-    const { started, events } = await startSession();
-    await firePreToolUse(started.options, {
-      ...PRE_TOOL_USE_BASE,
-      tool_name: 'Bash',
-      agent_id: 'agent-xyz',
-      agent_type: 'worker',
-      tool_input: { command: 'while ! test -f done.txt; do sleep 10; done' },
-    });
-
-    const text = waitGuardNotes(events)[0]?.text ?? '';
-    expect(text).toContain('worker:mgr-1:worker');
-    expect(text).toContain('形=while-sleep');
-  });
-});
-
-describe('Bash の有界な形は通す', () => {
-  const passingCommands = [
-    ['timeout でラップされている', "timeout 60 bash -c 'until true; do sleep 1; done'"],
-    ['for ループ', 'for i in $(seq 1 5); do echo $i; sleep 1; done'],
-    ['while read', 'while read -r line; do sleep 1; echo "$line"; done < /tmp/q.txt'],
-    ['カウンタ比較', 'i=0; while [ "$i" -lt 5 ]; do sleep 1; i=$((i + 1)); done'],
-    ['break が在る', 'while true; do sleep 1; if [ -f /tmp/ok ]; then break; fi; done'],
-    ['ループが無い', 'gh run watch 123 --exit-status'],
-    ['単独の sleep', 'sleep 3; echo done'],
+describe('外した歯・書き換えは効かない（#7035）', () => {
+  // 経緯: 待ちの歯（上限の無い until/while/tail -f・背景の gh run watch の deny）・Bash の timeout の引き上げ・`gh run watch --compact` の書き換えは、
+  // マネージャーの振る舞いを変える hook なので外した。人間が自分で Claude Code を使うときにも在る物ではない
+  const formerlyGuarded = [
+    ['until + sleep', 'until grep -q "^run: まとめ$" /tmp/run.log; do sleep 5; done'],
+    ['tail -f', 'tail -f /tmp/run.log'],
+    ['while + sleep', 'while ! test -f done.txt; do sleep 10; done'],
+    ['連結', 'cd /tmp && ls; echo done'],
+    ['リダイレクト', 'echo hi > /tmp/x 2>&1 | tail -3'],
+    ['timeout 付き', 'timeout 300 pnpm test'],
+    ['gh run watch', 'timeout 540 gh run watch 123 --exit-status'],
   ] as const;
 
-  for (const [label, command] of passingCommands) {
-    it(`${label}: deny せず通す`, async () => {
+  for (const [label, command] of formerlyGuarded) {
+    it(`${label}: deny も書き換えもせず、そのまま通す`, async () => {
       const { started, events } = await startSession();
       const result = await firePreToolUse(started.options, {
         ...PRE_TOOL_USE_BASE,
         tool_name: 'Bash',
         tool_input: { command },
       });
-      // `gh run watch` は `--compact` の書き換え（#5322）が付くので `toEqual` にしない。通すこと（deny / ask が無いこと）が測る対象
-      expect(result).toMatchObject({ continue: true });
-      expect(
-        (result as { hookSpecificOutput?: Record<string, unknown> }).hookSpecificOutput ?? {},
-      ).not.toHaveProperty('permissionDecision');
-      expect(waitGuardNotes(events).length).toBe(0);
+      expect(result).toEqual({ continue: true });
+      expect(guardNotes(events)).toHaveLength(0);
     });
   }
-});
 
-describe('run_in_background を判定器へ渡す', () => {
-  it('背景の gh run watch を deny し、note に形を書く', async () => {
-    const { started, events } = await startSession();
+  it('背景の gh run watch も、そのまま通す', async () => {
+    const { started } = await startSession();
     const result = await firePreToolUse(started.options, {
       ...PRE_TOOL_USE_BASE,
       tool_name: 'Bash',
-      tool_input: {
-        command: 'gh run watch 35196482974 --repo takecchi/alteroid --exit-status 2>&1 | tail -60',
-        run_in_background: true,
-      },
-    });
-
-    const asRecord = result as { hookSpecificOutput?: Record<string, unknown> };
-    expect(asRecord.hookSpecificOutput?.permissionDecision).toBe('deny');
-    expect(String(asRecord.hookSpecificOutput?.permissionDecisionReason)).toContain('check-runs');
-
-    const notes = waitGuardNotes(events);
-    expect(notes.length).toBe(1);
-    expect(notes[0]?.text).toContain('形=gh-run-watch-background');
-    expect(notes[0]?.escalate).toBeUndefined();
-  });
-
-  it('同じコマンドでも run_in_background が無ければ通す', async () => {
-    const { started, events } = await startSession();
-    const result = await firePreToolUse(started.options, {
-      ...PRE_TOOL_USE_BASE,
-      tool_name: 'Bash',
-      tool_input: {
-        command: 'gh run watch 35196482974 --repo takecchi/alteroid --exit-status 2>&1 | tail -60',
-      },
+      tool_input: { command: 'gh run watch 123 --exit-status', run_in_background: true },
     });
     expect(result).toEqual({ continue: true });
-    expect(waitGuardNotes(events).length).toBe(0);
   });
 
-  it('run_in_background が真偽値でなければ前景として扱う', async () => {
-    const { started, events } = await startSession();
+  it('作業者の呼び出しも同じ（deny も書き換えもしない）', async () => {
+    const { started } = await startSession();
     const result = await firePreToolUse(started.options, {
       ...PRE_TOOL_USE_BASE,
       tool_name: 'Bash',
-      tool_input: { command: 'gh run watch 123 --exit-status', run_in_background: 'yes' },
+      agent_id: 'agent-xyz',
+      agent_type: 'worker',
+      tool_input: { command: 'tail -f /tmp/run.log' },
     });
-    // 前景として通り、`--compact` の書き換え（#5322）が付く。deny / ask が無いことが測る対象
-    expect(result).toMatchObject({ continue: true });
-    expect(
-      (result as { hookSpecificOutput?: Record<string, unknown> }).hookSpecificOutput ?? {},
-    ).not.toHaveProperty('permissionDecision');
-    expect(waitGuardNotes(events).length).toBe(0);
-  });
-
-  it('背景でも、普通のコマンドは通す', async () => {
-    const { started, events } = await startSession();
-    for (const command of [
-      'git status',
-      'pnpm -v',
-      'gh pr list --state all --limit 1000',
-      'pnpm test --maxWorkers=4 > /tmp/test.log 2>&1',
-      'echo "検証が緑になりました"',
-    ]) {
-      const result = await firePreToolUse(started.options, {
-        ...PRE_TOOL_USE_BASE,
-        tool_name: 'Bash',
-        tool_input: { command, run_in_background: true },
-      });
-      expect(result).toEqual({ continue: true });
-    }
-    expect(waitGuardNotes(events).length).toBe(0);
+    expect(result).toEqual({ continue: true });
   });
 });
 
@@ -505,13 +402,13 @@ describe('ガードの deny は、判定の周りの例外で消えない（issu
         if (event.type === 'note') throw new Error('emit が落ちた（テスト用）');
       },
       queryFn: fn,
-      env: DENY_ENV,
+      env: {},
       ...outboxRoots(),
     });
     return { host, started };
   }
 
-  it('弾く形の Bash は、note の送り出しが投げても deny を返す', async () => {
+  it('弾く形の Bash（環境変数の値を出す形）は、note の送り出しが投げても deny を返す', async () => {
     const s = setupWithThrowingNoteEmit();
     await s.host.start({ managerId: 'mgr-1', request: '走る', cwd: dir });
     const started = s.started[0];
@@ -520,7 +417,7 @@ describe('ガードの deny は、判定の周りの例外で消えない（issu
     const result = await firePreToolUse(started.options, {
       ...PRE_TOOL_USE_BASE,
       tool_name: 'Bash',
-      tool_input: { command: 'tail -f /tmp/run.log' },
+      tool_input: { command: 'cat /proc/1/environ' },
     });
 
     expect(result).toMatchObject({
@@ -541,217 +438,5 @@ describe('ガードの deny は、判定の周りの例外で消えない（issu
     });
 
     expect(result).toEqual({ continue: true });
-  });
-});
-
-describe('Bash のツールの timeout 引数を引き上げる（#2088）', () => {
-  function timeoutNotes(events: readonly RunnerEvent[]): NoteEvent[] {
-    return noteEvents(events).filter((note) => note.text.includes('形=bash-tool-timeout-raised'));
-  }
-
-  it('引数が未指定で、コマンドの中の timeout が既定を超えるなら、入力の timeout だけを引き上げる', async () => {
-    const { started, events } = await startSession();
-    const toolInput = { command: 'timeout 300 pnpm test', description: 'テストを回す' };
-    const result = await firePreToolUse(started.options, {
-      ...PRE_TOOL_USE_BASE,
-      tool_name: 'Bash',
-      tool_input: toolInput,
-    });
-    expect(result).toMatchObject({
-      continue: true,
-      hookSpecificOutput: {
-        hookEventName: 'PreToolUse',
-        updatedInput: {
-          command: 'timeout 300 pnpm test',
-          description: 'テストを回す',
-          timeout: 310_000,
-        },
-      },
-    });
-    const output = (result as { hookSpecificOutput?: Record<string, unknown> }).hookSpecificOutput;
-    expect(output).not.toHaveProperty('permissionDecision');
-    expect(String(output?.additionalContext)).toContain('310000ms');
-    expect(toolInput).toEqual({ command: 'timeout 300 pnpm test', description: 'テストを回す' });
-
-    const notes = timeoutNotes(events);
-    expect(notes).toHaveLength(1);
-    expect(notes[0]?.text).toContain('manager:mgr-1');
-    expect(notes[0]?.text).toContain('未指定→310000ms');
-  });
-
-  it('作業者の呼び出しは note の actor に worker: を名乗る', async () => {
-    const { started, events } = await startSession();
-    await firePreToolUse(started.options, {
-      ...PRE_TOOL_USE_BASE,
-      tool_name: 'Bash',
-      tool_input: { command: 'timeout 300 pnpm test', timeout: 120_000 },
-      agent_id: 'agent-1',
-      agent_type: 'worker',
-    });
-    const notes = timeoutNotes(events);
-    expect(notes).toHaveLength(1);
-    expect(notes[0]?.text).toContain('worker:');
-    expect(notes[0]?.text).toContain('120000ms→310000ms');
-  });
-
-  it('引数が既に十分なら何もしない', async () => {
-    const { started, events } = await startSession();
-    const result = await firePreToolUse(started.options, {
-      ...PRE_TOOL_USE_BASE,
-      tool_name: 'Bash',
-      tool_input: { command: 'timeout 300 pnpm test', timeout: 600_000 },
-    });
-    expect(result).toEqual({ continue: true });
-    expect(timeoutNotes(events)).toHaveLength(0);
-  });
-
-  it('run_in_background の呼び出しには触らない', async () => {
-    const { started, events } = await startSession();
-    const result = await firePreToolUse(started.options, {
-      ...PRE_TOOL_USE_BASE,
-      tool_name: 'Bash',
-      tool_input: { command: 'timeout 300 pnpm test', run_in_background: true },
-    });
-    expect(result).toEqual({ continue: true });
-    expect(timeoutNotes(events)).toHaveLength(0);
-  });
-
-  it('ガードが弾く呼び出しは弾くだけで、書き換えない', async () => {
-    const { started, events } = await startSession();
-    const result = await firePreToolUse(started.options, {
-      ...PRE_TOOL_USE_BASE,
-      tool_name: 'Bash',
-      tool_input: { command: 'tail -f /tmp/x; timeout 300 sleep 1' },
-    });
-    const output = (result as { hookSpecificOutput?: Record<string, unknown> }).hookSpecificOutput;
-    expect(output?.permissionDecision).toBe('deny');
-    expect(output).not.toHaveProperty('updatedInput');
-    expect(timeoutNotes(events)).toHaveLength(0);
-  });
-
-  it('Bash 以外には触らない', async () => {
-    const { started, events } = await startSession();
-    const result = await firePreToolUse(started.options, {
-      ...PRE_TOOL_USE_BASE,
-      tool_name: 'Read',
-      tool_input: { file_path: '/x', command: 'timeout 300 x' },
-    });
-    expect(result).toEqual({ continue: true });
-    expect(timeoutNotes(events)).toHaveLength(0);
-  });
-});
-
-describe('gh run watch に --compact を足す（#5322）', () => {
-  function compactNotes(events: readonly RunnerEvent[]): NoteEvent[] {
-    return noteEvents(events).filter((note) => note.text.includes('形=run-watch-compact'));
-  }
-
-  it('待ちの正規の形に --compact を足し、timeout の値と --exit-status は変えず、全文の取り方を案内する', async () => {
-    const { started, events } = await startSession();
-    const result = await firePreToolUse(started.options, {
-      ...PRE_TOOL_USE_BASE,
-      tool_name: 'Bash',
-      tool_input: { command: 'timeout 540 gh run watch 123 --exit-status', timeout: 600_000 },
-    });
-    expect(result).toMatchObject({
-      continue: true,
-      hookSpecificOutput: {
-        hookEventName: 'PreToolUse',
-        updatedInput: {
-          command: 'timeout 540 gh run watch --compact --interval 30 123 --exit-status',
-          timeout: 600_000,
-        },
-      },
-    });
-    const output = (result as { hookSpecificOutput?: Record<string, unknown> }).hookSpecificOutput;
-    expect(output).not.toHaveProperty('permissionDecision');
-    // 両方を足しても案内は1つ
-    expect(String(output?.additionalContext)).toContain('--compact');
-    expect(String(output?.additionalContext)).toContain('--interval 30');
-    expect(String(output?.additionalContext)).toContain('gh run view <id>');
-    expect(String(output?.additionalContext)).toContain('--log-failed');
-    expect(compactNotes(events)).toHaveLength(1);
-    expect(compactNotes(events)[0]?.text).toContain('manager:mgr-1');
-  });
-
-  it('timeout 引数の引き上げと同時に起きても、両方が1つの書き換えに入る', async () => {
-    const { started } = await startSession();
-    const result = await firePreToolUse(started.options, {
-      ...PRE_TOOL_USE_BASE,
-      tool_name: 'Bash',
-      tool_input: { command: 'timeout 540 gh run watch 123 --exit-status' },
-    });
-    const output = (result as { hookSpecificOutput?: Record<string, unknown> }).hookSpecificOutput;
-    expect(output?.updatedInput).toEqual({
-      command: 'timeout 540 gh run watch --compact --interval 30 123 --exit-status',
-      timeout: 550_000,
-    });
-    expect(String(output?.additionalContext)).toContain('--compact');
-    expect(String(output?.additionalContext)).toContain('550000ms');
-  });
-
-  it('作業者の呼び出しにも掛かり、note の actor は worker: を名乗る', async () => {
-    const { started, events } = await startSession();
-    await firePreToolUse(started.options, {
-      ...PRE_TOOL_USE_BASE,
-      tool_name: 'Bash',
-      tool_input: { command: 'timeout 540 gh run watch 123 --exit-status', timeout: 600_000 },
-      agent_id: 'agent-1',
-      agent_type: 'worker',
-    });
-    expect(compactNotes(events)[0]?.text).toContain('worker:');
-  });
-
-  it('--compact と --interval が既にあれば何も足さない（値も変えない）', async () => {
-    const { started, events } = await startSession();
-    const result = await firePreToolUse(started.options, {
-      ...PRE_TOOL_USE_BASE,
-      tool_name: 'Bash',
-      tool_input: {
-        command: 'timeout 540 gh run watch 123 --compact --exit-status --interval=5',
-        timeout: 600_000,
-      },
-    });
-    expect(result).toEqual({ continue: true });
-    expect(compactNotes(events)).toHaveLength(0);
-  });
-
-  it('--interval が既にあれば値を変えず、--compact だけを足す', async () => {
-    const { started } = await startSession();
-    const result = await firePreToolUse(started.options, {
-      ...PRE_TOOL_USE_BASE,
-      tool_name: 'Bash',
-      tool_input: { command: 'timeout 540 gh run watch 123 -i 10', timeout: 600_000 },
-    });
-    const output = (result as { hookSpecificOutput?: Record<string, unknown> }).hookSpecificOutput;
-    expect(output?.updatedInput).toEqual({
-      command: 'timeout 540 gh run watch --compact 123 -i 10',
-      timeout: 600_000,
-    });
-    expect(String(output?.additionalContext)).not.toContain('--interval 30');
-  });
-
-  it('他の gh の呼び出しには触れない', async () => {
-    const { started, events } = await startSession();
-    const result = await firePreToolUse(started.options, {
-      ...PRE_TOOL_USE_BASE,
-      tool_name: 'Bash',
-      tool_input: { command: 'gh run view 123 --log-failed' },
-    });
-    expect(result).toEqual({ continue: true });
-    expect(compactNotes(events)).toHaveLength(0);
-  });
-
-  it('背景に置く形は待ちの歯が断り、書き換えない', async () => {
-    const { started, events } = await startSession();
-    const result = await firePreToolUse(started.options, {
-      ...PRE_TOOL_USE_BASE,
-      tool_name: 'Bash',
-      tool_input: { command: 'gh run watch 123 --exit-status', run_in_background: true },
-    });
-    const output = (result as { hookSpecificOutput?: Record<string, unknown> }).hookSpecificOutput;
-    expect(output?.permissionDecision).toBe('deny');
-    expect(output).not.toHaveProperty('updatedInput');
-    expect(compactNotes(events)).toHaveLength(0);
   });
 });

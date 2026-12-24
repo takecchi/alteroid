@@ -11,9 +11,7 @@
  */
 
 import { bashEnvPromptLines } from './bash-env-guard.js';
-import { bashShapePromptLines } from './bash-shape-guard.js';
 import { externalSourceNote } from './report-problem.js';
-import { waitGuardPromptLines } from './bash-wait-guard.js';
 import { excerpt } from './excerpt.js';
 import type { RenderedMemory } from './memory.js';
 import { MEMORY_TOC_LINE_LIMIT } from './memory.js';
@@ -508,7 +506,7 @@ ${digest}`,
  *
  * preset を置き換えない: 人間が使っている Claude Code との差分がそのままデグレードになる。
  * 書くのは器の事実の告知だけで、何をしてよい・いけないの一覧も運用スタイル（検証の作法・コミットの粒度など）も書かない。
- * 歯（Bash の形の歯・待ちの歯）を開けた器でだけ、その器で実際に断られる形を告知する（器の事実であって運用スタイルではない。一覧は歯の定義から生成し、手書きしない。#5017）。
+ * 環境変数の門が on の器でだけ、その器で実際に断られる形を告知する（器の事実であって運用スタイルではない。一覧は門の定義から生成し、手書きしない。#5017・#7035）。
  *
  * 基準は「人間が自分で Claude Code を使うときにも在る物か」（#7034）。在る物・MCP の道具の説明が持てる物は append に書かない。
  * かつて載せていた次の節は、この決定で外した（中身の寄せ先は括弧内）:
@@ -535,37 +533,22 @@ interface ManagerSystemPromptInput {
   bashGuards?: BashGuardsInPrompt;
 }
 
-/** セッションを起こす時点の歯の状態。起こした後に設定が変わってもプロンプトは作り直さない（既知の限界）。 */
+/**
+ * セッションを起こす時点の歯の状態。起こした後に設定が変わってもプロンプトは作り直さない（既知の限界）。
+ * 経緯（#7035）: 形の歯（`shape`）と待ちの歯（`wait`）の節は、歯をコードごと外したので無くした。
+ */
 export interface BashGuardsInPrompt {
-  /** 形の歯（`ALTEROID_BASH_SHAPE_GUARD`）が on */
-  shape: boolean;
-  /** 待ちの歯（`ALTEROID_BASH_GUARD`）が ask / deny */
-  wait: boolean;
-  /** 環境変数の値を出す形の歯（`ALTEROID_BASH_ENV_GUARD`）が on。省略は偽（既存の「1文字も増えない」契約を保つため、`shapeOff` と同じく別の欄にする） */
+  /** 環境変数の値を出す形の歯（`ALTEROID_BASH_ENV_GUARD`）が on。省略は偽（その節は1文字も増えない） */
   env?: boolean;
 }
 
 /**
  * 歯が断る Bash の形の告知。禁止の宣言の口調にしない: 器の事実（打つとその呼び出しだけが断られて理由が返る）と、通る書き方を渡す。
- * `shape` が on なら歯の一覧。どれも立っていなければ空文字を返す（形の歯が off のときの分類器向けの短い節は #7034 で外した）。
+ * 環境変数の門が on のときの節だけ。立っていなければ空文字を返す（分類器向けの短い節は #7034 で外した）。
  */
 function bashGuardSections(guards: BashGuardsInPrompt | undefined): string {
   if (guards === undefined) return '';
   const sections: string[] = [];
-  if (guards.shape) {
-    sections.push(`# この器で断られる Bash の形
-
-この器では、次の形の Bash は1回ごとに断られる（打つと、その呼び出しだけが拒否されて理由が返る）。最初から右の書き方で打つこと。
-
-${bashShapePromptLines()}`);
-  }
-  if (guards.wait) {
-    sections.push(`# この器で断られる Bash の待ちの形
-
-この器では、次の待ちの形の Bash は、打つとその呼び出しだけが実行されず、確認か拒否の知らせが返る。最初から右の書き方で打つこと。
-
-${waitGuardPromptLines()}`);
-  }
   if (guards.env === true) {
     sections.push(`# この器で断られる、環境変数の値を出す Bash の形
 

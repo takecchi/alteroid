@@ -1,7 +1,7 @@
 import type { Options, Query, SDKMessage, query as sdkQuery } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createRunnerHost, type RunnerHost, SUBAGENT_BACKGROUND_WAIT_MS } from './runner.js';
+import { createRunnerHost, type RunnerHost } from './runner.js';
 import { isHandoffSynthetic } from './runner-resume-recovery.js';
 
 // 担当の層の依頼者はクローン: `begin`・`send`・resume の伝言は既定で利用者の発言として渡し、runner 自身が組んだ合図と、デーモンが synthetic と名乗った1通だけ `isSynthetic` を付ける。
@@ -187,25 +187,21 @@ describe('runner が SDK へ渡す入力の isSynthetic', () => {
       agent_id: 'agent-1',
       agent_type: 'worker',
     });
-    vi.useFakeTimers();
-    try {
-      const stopped = fire('SubagentStop', {
-        hook_event_name: 'SubagentStop',
-        stop_hook_active: false,
-        agent_transcript_path: '/tmp/does-not-exist.jsonl',
-        agent_type: 'worker',
-        session_crons: [],
-        agent_id: 'agent-1',
-        background_tasks: [
-          { id: 'agent-1', type: 'subagent', status: 'running', description: '当人' },
-          { id: 'bg-agent-1', type: 'monitor', status: 'running', command: 'sleep 90' },
-        ],
-      });
-      await vi.advanceTimersByTimeAsync(SUBAGENT_BACKGROUND_WAIT_MS);
-      await stopped;
-    } finally {
-      vi.useRealTimers();
-    }
+    // 経緯（#7035）: SubagentStop は作業者を待たせず、背景処理が残っていることをマネージャーへ 1 回知らせる（これも synthetic）
+    await fire('SubagentStop', {
+      hook_event_name: 'SubagentStop',
+      stop_hook_active: false,
+      agent_transcript_path: '/tmp/does-not-exist.jsonl',
+      agent_type: 'worker',
+      session_crons: [],
+      agent_id: 'agent-1',
+      background_tasks: [
+        { id: 'agent-1', type: 'subagent', status: 'running', description: '当人' },
+        { id: 'bg-agent-1', type: 'monitor', status: 'running', command: 'sleep 90' },
+      ],
+    });
+    await vi.waitFor(() => expect(session.messages).toHaveLength(2));
+    expect(session.messages[1]).toMatchObject({ isSynthetic: true });
     await fire('PostToolUse', {
       hook_event_name: 'PostToolUse',
       tool_name: 'Bash',
@@ -216,9 +212,9 @@ describe('runner が SDK へ渡す入力の isSynthetic', () => {
     });
     await session.notify('bg-test-1');
 
-    await vi.waitFor(() => expect(session.messages).toHaveLength(2));
-    expect(JSON.stringify(session.messages[1])).toContain('alteroid が自動で送った知らせ');
-    expect(session.messages[1]).toMatchObject({ isSynthetic: true });
+    await vi.waitFor(() => expect(session.messages).toHaveLength(3));
+    expect(JSON.stringify(session.messages[2])).toContain('alteroid が自動で送った知らせ');
+    expect(session.messages[2]).toMatchObject({ isSynthetic: true });
   });
 });
 

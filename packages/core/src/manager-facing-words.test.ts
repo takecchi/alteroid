@@ -1,8 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { inspectReleaseProdDispatch } from './bash-release-prod-guard.js';
-import { describeDenialStreakForManager } from './classifier-denial-streak.js';
 import { composePeerCloseNotices, rescueStashClause } from './manager-notices.js';
 import { buildManagerSystemPrompt } from './prompt.js';
 import { formatWorkspaceCloneHintLines, type WorkspaceCloneHint } from './workspace-swap-hints.js';
@@ -21,26 +19,14 @@ describe('マネージャーに届く文に「クローン」の語が残って�
     expect(buildManagerSystemPrompt({ managerId: 'mgr-test' })).not.toContain(WORD);
   });
 
-  it('本番デプロイ起動の拒否の理由', () => {
-    const verdict = inspectReleaseProdDispatch('gh workflow run release-prod.yml');
-    expect(verdict.matched).toBe(true);
-    if (verdict.matched) {
-      expect(verdict.reason).not.toContain(WORD);
-      // ask ではクローンが、deny ではマネージャーが読む。どちらにも「ユーザーへ回せ」と読ませない
-      expect(verdict.reason).not.toContain('ユーザー');
-    }
-  });
+  // 経緯（#7035）: ここに「本番デプロイ起動の拒否の理由」（`bash-release-prod-guard.ts` の文言）の検査が在った。PreToolUse の門を外し、
+  // 確認は settings の `permissions.ask` の規則へ移したので、alteroid が書く文言は無くなった。検査も消した
 
   it('1回だけの許可で分類器の拒否を上書いたときの allow の reason（ソースの当該ブロックを読む）', () => {
     const source = readSource('runner.ts');
     const at = source.indexOf("kind: 'allow',");
     expect(at).toBeGreaterThan(-1);
     expect(source.slice(at, at + 120)).not.toContain(WORD);
-  });
-
-  it('分類器の拒否が続いたときの担当への知らせ', () => {
-    const text = describeDenialStreakForManager({ consecutive: 5, total: 9, firstReason: 'x' });
-    expect(text).not.toContain(WORD);
   });
 
   it('peer の閉じの知らせ（人間が止めた場合を含む全理由）', () => {

@@ -44,9 +44,6 @@ export const DENIAL_ASK_AFTER_ANSWER_PARAGRAPH_BASH_RULE =
   `同じ操作を別のコマンドに言い換えない（ファイルの読み・探しなら Read/Grep/Glob へ移す）」と伝える。` +
   `この規則で分類器を通れるかは実機では確かめていない。同じ呼び出しがそれでも拒否されても、確認は重ねて上げない。`;
 
-/** 同じ相手へ担当向けの知らせを出し直すまでの間隔。拒否が続く間、道具を使うたびに同じ段落が積まれないため。 */
-export const DENIAL_STREAK_NOTICE_INTERVAL_MS = 30 * 60_000;
-
 const REASON_HEAD = 120;
 
 interface StreakState {
@@ -54,9 +51,6 @@ interface StreakState {
   total: number;
   /** いまの連続が始まった拒否の理由（先頭だけ）。 */
   firstReason: string | undefined;
-  /** 担当へ知らせる段落を、次の道具の結果に添える。上限に達した時点の数を写して持つ（後で連続が0に戻っても、知らせの数は変わらない）。 */
-  owedNotice: DenialStreakView | undefined;
-  lastNoticeAt: number | undefined;
 }
 
 interface DenialStreakView {
@@ -118,22 +112,12 @@ export class ClassifierDenialStreaks {
       consecutive: 0,
       total: 0,
       firstReason: undefined,
-      owedNotice: undefined,
-      lastNoticeAt: undefined,
     };
     if (state.consecutive === 0) state.firstReason = reasonHead(reason);
     state.consecutive += 1;
     state.total += 1;
     this.#byActor.set(actor, state);
-    const crossed = state.consecutive === CLI_CLASSIFIER_DENIAL_LIMITS.consecutive;
-    if (crossed) {
-      state.owedNotice = {
-        consecutive: state.consecutive,
-        total: state.total,
-        firstReason: state.firstReason,
-      };
-    }
-    return crossed;
+    return state.consecutive === CLI_CLASSIFIER_DENIAL_LIMITS.consecutive;
   }
 
   /** 道具が通った。連続を0に戻す（累計は残す）。 */
@@ -168,24 +152,8 @@ export class ClassifierDenialStreaks {
     }
     return entries.sort((a, b) => Number(b.actor === 'manager') - Number(a.actor === 'manager'));
   }
-
-  /**
-   * 担当へ添える段落を取り出す（取り出したら借りは消える）。間隔の内側なら出さずに借りも消す: 拒否が続く間に同じ段落を何度も積まないため。
-   */
-  takeNotice(actor: string, nowMs: number): string | null {
-    const state = this.#byActor.get(actor);
-    const owed = state?.owedNotice;
-    if (state === undefined || owed === undefined) return null;
-    state.owedNotice = undefined;
-    if (
-      state.lastNoticeAt !== undefined &&
-      nowMs - state.lastNoticeAt < DENIAL_STREAK_NOTICE_INTERVAL_MS
-    ) {
-      return null;
-    }
-    state.lastNoticeAt = nowMs;
-    return describeDenialStreakForManager(owed);
-  }
+  // 経緯（#7035）: ここに `takeNotice`（上限に達した後の最初の道具の結果へ、マネージャー向けの段落を添える。#4514）が在った。
+  // マネージャーへの追記は外した。クローンへの確認に添える分（`describeDenialStreakForClone`・`describeDenialStreakForList`）は残る
 }
 
 /** クローンへの確認の頭に付ける1段落。上限を越えていなければ `null`。 */
@@ -201,19 +169,4 @@ export function describeDenialStreakForClone(
     '分類器は会話の文脈全体を見て判断するので、この後の確認には、ふだんは通る操作（読む・整形・push）も混ざりうる。' +
     `いまの連続の最初に引っかかった理由: ${view.firstReason ?? '(取れなかった)'}`
   );
-}
-
-export function describeDenialStreakForManager(view: DenialStreakView): string {
-  return [
-    `⚠ alteroid からの知らせ: このセッションで、auto mode の分類器があなたの操作を続けて ${String(view.consecutive)} 回止めた（累計 ${String(view.total)} 回）。` +
-      `いまの連続の最初に引っかかった理由: ${view.firstReason ?? '(取れなかった)'}`,
-    '分類器は、この会話の文脈全体を見て判断している。引っかかった型が会話に残っている間は、ふだんは通る操作（読む・整形・push）まで止められやすい。' +
-      `CLI は連続${String(CLI_CLASSIFIER_DENIAL_LIMITS.consecutive)}回・累計${String(CLI_CLASSIFIER_DENIAL_LIMITS.total)}回で、止めた操作をユーザーへの確認に回すので、確認が1件ずつ積み上がる。`,
-    '次のどれかを考えること（どれを選ぶかはあなたが決める）:',
-    '1. 引っかかった操作そのものは、何をなぜするのか・止められた理由が当たらないと考える根拠を報告に書き、ユーザーに確かめてもらう。',
-    '2. 区切りが付いたら報告して止まり、ユーザーに後継の担当を起こしてもらう（未 push の作業を残さない。後継へ渡すことを報告に書く）。',
-    '止められた操作を回り込んで通そうとしないこと（別の Bash コマンドへの言い換えや、副作用のある操作を別の経路で通すこと）。',
-    // 道具へ移すのを回り込みに数えない: 止めたいのは読む中身ではなく Bash という経路の選び方だったため（2026-11-22 の運用の判断。#5138）
-    'ただし、作業ツリーの中のファイルを読む・語を探す・ファイルを探すのは、止められた後でも Bash ではなく `Read`・`Grep`・`Glob` の道具で行うこと。これは止められた操作の回り込みではない。',
-  ].join('\n');
 }

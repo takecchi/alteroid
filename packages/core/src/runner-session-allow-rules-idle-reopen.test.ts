@@ -11,7 +11,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { makeTempDirSync } from '../../../vitest.tmpdir.js';
 
-import { BASH_GUARD_ENV } from './bash-guard-mode.js';
 import { createCredentialStore } from './credentials.js';
 import { createRunnerHost, type RunnerHost } from './runner.js';
 import type { RunnerEvent } from './runner-protocol.js';
@@ -117,11 +116,13 @@ type NoteEvent = Extract<RunnerEvent, { type: 'note' }>;
 const notesOf = (events: readonly RunnerEvent[]) =>
   events.filter((event): event is NoteEvent => event.type === 'note').map((n) => n.text);
 
-// 開き直しの settings に `permissions` が載っていないこと（載ると後から消せない）
+// 開き直しの settings の `permissions` に `allow` が載っていないこと（載ると後から消せない）
+// 経緯（#7035）: かつては `permissions` キー自体が無いことを見ていた。release-prod の確認の規則（`permissions.ask`）を settings に置いたので、`allow` が無いことへ絞った
 function hasPermissionsInSettings(options: Options | undefined): boolean {
   const settings = options?.settings;
   if (settings === undefined || typeof settings === 'string') return false;
-  return 'permissions' in settings;
+  const permissions = (settings as { permissions?: Record<string, unknown> }).permissions;
+  return permissions !== undefined && 'allow' in permissions;
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -153,7 +154,7 @@ function setup(fake: { failApplyAt?: ReadonlySet<number> } = {}) {
     workspacePath: '/work/project',
     emit: (event) => events.push(event),
     queryFn: sdk.fn,
-    env: { PATH: '/usr/bin', [BASH_GUARD_ENV]: 'deny' },
+    env: { PATH: '/usr/bin' },
     credentials: createCredentialStore({
       dir: join(dir, 'creds'),
       seed: { CLAUDE_CODE_OAUTH_TOKEN: 'token-fake-000' },
@@ -314,7 +315,7 @@ describe('手が空いて畳んだ CLI の開き直しでも、開く時点の�
     await vi.waitFor(() => {
       if (started[1] === undefined) throw new Error('開き直していない');
     });
-    expect(started[1]?.options.settings).not.toHaveProperty('permissions');
+    expect(hasPermissionsInSettings(started[1]?.options)).toBe(false);
     await vi.waitFor(() => {
       if (started[1]?.inputs.includes('つづけて') !== true) throw new Error('入力待ち');
     });

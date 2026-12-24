@@ -14,7 +14,7 @@ export const REFUSAL_AUTO_REOPEN_ACTOR = 'クローンの自動判定（safeguar
 /**
  * 自動の開き直しを外す環境変数（既定は有効）。
  *
- * **デーモン単位の設定の形は `ALTEROID_BASH_GUARD` / `ALTEROID_MEMORY_GUARD` に揃えた**: 器の `compose.yaml` へ足さず、
+ * **デーモン単位の設定の形は `ALTEROID_MEMORY_GUARD` に揃えた**: 器の `compose.yaml` へ足さず、
  * `alteroid credential set ALTEROID_REFUSAL_AUTO_REOPEN off`（scope は app か all）で置く。デーモンは起動時に
  * `applyAppScopedEnvVars` で `process.env` へ書き写し、`Clone` は判断の時点で `CloneOptions.env` を読む。
  * 置いた値は次の起動から効く（走行中の `process.env` は書き換えない）。
@@ -29,7 +29,7 @@ export interface RefusalAutoReopenSetting {
 
 /**
  * 綴りの扱い: 空・空白は未設定（有効）。`off` / `false` / `0` / `no` / `disabled` で外す。`on` / `true` / `1` / `yes` / `enabled` は有効。
- * それ以外は有効のまま `unrecognized` に載せる。**投げない**（失敗の報告の途中で呼ばれるため。`bash-guard-mode.ts` は起動時に落とすが、ここでは落とせない）。
+ * それ以外は有効のまま `unrecognized` に載せる。**投げない**（失敗の報告の途中で呼ばれるため。`ALTEROID_MEMORY_GUARD` の読みは起動時に落とすが、ここでは落とせない）。
  */
 export function resolveRefusalAutoReopen(env: NodeJS.ProcessEnv): RefusalAutoReopenSetting {
   return readEnvSwitch(env, REFUSAL_AUTO_REOPEN_ENV, true);
