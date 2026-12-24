@@ -11,7 +11,6 @@ import { makeTempDirSync } from '../../../vitest.tmpdir.js';
 
 import {
   ClassifierDenialStreaks,
-  DENIAL_STREAK_NOTICE_INTERVAL_MS,
   describeDenialStreakForClone,
 } from './classifier-denial-streak.js';
 import { createRunnerHost, type RunnerHost } from './runner.js';
@@ -47,26 +46,9 @@ describe('ClassifierDenialStreaks', () => {
     expect(streaks.view('manager')).toEqual({ consecutive: 1, total: 3, firstReason: 'C' });
   });
 
-  it('担当への知らせは上限に達した時点の数で1回だけ出し、30分の間隔の内側では出さない', () => {
-    const streaks = new ClassifierDenialStreaks();
-    for (const reason of ['A', 'B', 'C']) streaks.noteDenial('manager', reason);
-    streaks.noteProgress('manager');
-    const notice = streaks.takeNotice('manager', 0);
-    expect(notice).toContain('続けて 3 回止めた（累計 3 回）');
-    expect(streaks.takeNotice('manager', 1)).toBeNull();
-
-    for (const reason of ['D', 'E', 'F']) streaks.noteDenial('manager', reason);
-    expect(streaks.takeNotice('manager', DENIAL_STREAK_NOTICE_INTERVAL_MS - 1)).toBeNull();
-    for (const reason of ['G', 'H', 'I']) {
-      streaks.noteProgress('manager');
-      streaks.noteDenial('manager', reason);
-    }
-    streaks.noteProgress('manager');
-    for (const reason of ['J', 'K', 'L']) streaks.noteDenial('manager', reason);
-    expect(streaks.takeNotice('manager', DENIAL_STREAK_NOTICE_INTERVAL_MS)).toContain(
-      '続けて 3 回止めた',
-    );
-  });
+  // 経緯（#7035）: ここに「担当への知らせは上限に達した時点の数で1回だけ出し、30分の間隔の内側では出さない」（`takeNotice`、#4514）が在った。
+  // 上限に達した後の最初の道具の結果へ、マネージャー向けの段落を添えていた。マネージャーへの追記は外したので、試験も消した。
+  // クローンへの確認に添える分は、下の `describeDenialStreakForClone` の試験と、runner を通す試験が見る
 
   it('クローンへの注記は上限（連続3・累計20）を越えたときだけ', () => {
     expect(

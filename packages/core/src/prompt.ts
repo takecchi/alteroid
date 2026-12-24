@@ -11,9 +11,7 @@
  */
 
 import { bashEnvPromptLines } from './bash-env-guard.js';
-import { bashClassifierPromptLines, bashShapePromptLines } from './bash-shape-guard.js';
 import { externalSourceNote } from './report-problem.js';
-import { waitGuardPromptLines } from './bash-wait-guard.js';
 import { excerpt } from './excerpt.js';
 import type { RenderedMemory } from './memory.js';
 import { MEMORY_TOC_LINE_LIMIT } from './memory.js';
@@ -538,47 +536,43 @@ interface ManagerSystemPromptInput {
   bashGuards?: BashGuardsInPrompt;
 }
 
-/** セッションを起こす時点の歯の状態。起こした後に設定が変わってもプロンプトは作り直さない（既知の限界）。 */
+/**
+ * セッションを起こす時点の歯の状態。起こした後に設定が変わってもプロンプトは作り直さない（既知の限界）。
+ * 経緯（#7035）: 形の歯（`shape`）と待ちの歯（`wait`）の節は、歯をコードごと外したので無くした。
+ */
 export interface BashGuardsInPrompt {
-  /** 形の歯（`ALTEROID_BASH_SHAPE_GUARD`）が on */
-  shape: boolean;
-  /** 待ちの歯（`ALTEROID_BASH_GUARD`）が ask / deny */
-  wait: boolean;
   /**
-   * 形の歯が off だった。立てると、分類器（Claude Code の auto mode）に止められやすい形の短い節を足す。
-   * `shape` と別の欄にしたのは、`{ shape: false, wait: false }` が「1文字も増えない」という既存の契約を保つため。
+   * 分類器（Claude Code の auto mode）に止められやすい形の短い節を足す。かつての `shapeOff`（形の歯が off のとき立てた）を、
+   * 形の歯が無くなったので名前ごと改めた。省略は偽（その節は1文字も増えない）。
    */
-  shapeOff?: boolean;
-  /** 環境変数の値を出す形の歯（`ALTEROID_BASH_ENV_GUARD`）が on。省略は偽（既存の「1文字も増えない」契約を保つため、`shapeOff` と同じく別の欄にする） */
+  classifier?: boolean;
+  /** 環境変数の値を出す形の歯（`ALTEROID_BASH_ENV_GUARD`）が on。省略は偽（その節は1文字も増えない） */
   env?: boolean;
 }
 
+// 分類器に止められやすい形の一覧（5 行以内）。「通る書き方」は、かつての形の歯の要約（`BASH_SHAPE_SUMMARIES`）の `instead` をそのまま写した（#7035 で歯を外したので、ここへ置いた）
+function bashClassifierPromptLines(): string {
+  return [
+    '- `cd <dir> && …`・`;` での連結 → 1回の Bash に1つのコマンドを打ち、前の結果を見てから次を打つ。場所は `git -C <絶対パス>`・`pnpm -C <絶対パス>` のようにコマンド側で指す',
+    '- `>/dev/null`・`2>&1` → 付け替えを外してそのまま打つ（静かにしたいなら `--silent` など、コマンド自身の選択肢）',
+    '- `| head`・`| tail` → 管を外してそのまま打つ。件数はコマンド自身の選択肢で絞る（`git log -n 20`・`gh … --limit 20`）',
+    '- `sed -i`・`cat >>`・ヒアドキュメント → Edit / Write（Edit で置き換える。Write でファイルを作り、絶対パスで渡す）',
+  ].join('\n');
+}
+
 /**
- * 歯が断る Bash の形の告知。禁止の宣言の口調にしない: 器の事実（打つとその呼び出しだけが断られて理由が返る）と、通る書き方を渡す。
- * `shape` が on なら歯の一覧、off（`shapeOff`）なら分類器に止められやすい形の短い節。どれも立っていなければ空文字を返す。
+ * 器が断る Bash の形・分類器に止められやすい形の告知。禁止の宣言の口調にしない: 器の事実（打つとその呼び出しだけが断られて理由が返る）と、通る書き方を渡す。
+ * どれも立っていなければ空文字を返す。
  */
 function bashGuardSections(guards: BashGuardsInPrompt | undefined): string {
   if (guards === undefined) return '';
   const sections: string[] = [];
-  if (guards.shape) {
-    sections.push(`# この器で断られる Bash の形
-
-この器では、次の形の Bash は1回ごとに断られる（打つと、その呼び出しだけが拒否されて理由が返る）。最初から右の書き方で打つこと。
-
-${bashShapePromptLines()}`);
-  } else if (guards.shapeOff === true) {
+  if (guards.classifier === true) {
     sections.push(`# 分類器に止められやすい Bash の形
 
 この環境の Claude Code の分類器は次の形で止まり、止まるとクローンへの確認が上がる。最初から右の書き方で打つこと。
 
 ${bashClassifierPromptLines()}`);
-  }
-  if (guards.wait) {
-    sections.push(`# この器で断られる Bash の待ちの形
-
-この器では、次の待ちの形の Bash は、打つとその呼び出しだけが実行されず、確認か拒否の知らせが返る。最初から右の書き方で打つこと。
-
-${waitGuardPromptLines()}`);
   }
   if (guards.env === true) {
     sections.push(`# この器で断られる、環境変数の値を出す Bash の形

@@ -1,17 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { AgentPreToolRecord } from './agent-hooks.js';
-import { BASH_SHAPE_GUARD_ENV, type BashGuardMode } from './bash-guard-mode.js';
+import { BASH_ENV_GUARD_ENV } from './bash-env-guard.js';
 import { RunnerBashGuard } from './runner-bash-guard.js';
 
 // `RunnerBashGuard#decide`（`RunnerSession#onPreToolUse` の `Bash` ブロックを切り出したもの）を、口を偽物にして直に縛る。
 // 外から（runner を通して）は見えない差を縛るのが目的: 口を呼ぶ順と回数・口が同期で投げたときの伝わり方・結果が Promise でないこと。
-// 決定の中身と note の全文は `runner-bash-guard-pin.test.ts`（切り出し前の作りの出力）が縛っている。
+// 決定の中身と note の全文は `runner-bash-guard-pin.test.ts` が縛っている。
 // 実時間では待たない。
+//
+// 経緯（#7035）: かつては release-prod の確認・形の歯・待ちの歯の口の呼び方もここで縛っていた。3つを外したので、
+// 環境変数の値を出す形の門（残した）の分だけにした。「判定が例外なら確認に倒す」は、環境変数の門の綴り違い（`ALTEROID_BASH_ENV_GUARD`）で縛り直した。
 
-const RELEASE_PROD = 'gh workflow run release-prod.yml';
-const WAITING = 'tail -f /tmp/run.log';
-const FD_DUP = 'pnpm test 2>&1';
+const ENV_DUMP = 'env';
+const ENV_OFF = { [BASH_ENV_GUARD_ENV]: 'off' };
 
 interface Harness {
   guard: RunnerBashGuard;
@@ -23,7 +25,6 @@ interface Harness {
 
 function harness(
   options: {
-    bashGuard?: BashGuardMode;
     env?: NodeJS.ProcessEnv;
     profileEnv?: () => Record<string, string>;
     actorOf?: (record: AgentPreToolRecord) => string;
@@ -43,7 +44,6 @@ function harness(
         calls.push('profileEnv');
         return {};
       }),
-    bashGuard: options.bashGuard ?? 'ask',
     actorOf:
       options.actorOf ??
       ((record) => {
@@ -76,21 +76,15 @@ function bash(command: unknown, extra: Partial<AgentPreToolRecord> = {}): AgentP
 }
 
 describe('口を呼ぶ順と回数', () => {
-  it('弾かない形: profileEnv は形の歯の判定で 1 回だけ。actorOf・note は呼ばない', () => {
+  it('弾かない形: profileEnv は環境変数の門の判定で 1 回だけ。actorOf・note は呼ばない', () => {
     const h = harness();
     expect(h.guard.decide(bash('echo hi'))).toEqual({ kind: 'none' });
     expect(h.calls).toEqual(['profileEnv']);
   });
 
-  it('release-prod に当たる: 形の歯（profileEnv）を見ず、actorOf → tryObservation → note の順', () => {
-    const h = harness({ bashGuard: 'off' });
-    expect(h.guard.decide(bash(RELEASE_PROD)).kind).toBe('guardAsk');
-    expect(h.calls).toEqual(['actorOf', 'tryObservation:ガードの note の送り出し', 'note']);
-  });
-
-  it('環境変数の値を出す形（#6864）: off でも deny。profileEnv → actorOf → tryObservation → note、profileEnv は 1 回だけ', () => {
-    const h = harness({ bashGuard: 'off' });
-    const outcome = h.guard.decide(bash('env', { agentId: 'a1', agentType: 'worker' }));
+  it('環境変数の値を出す形（#6864）: deny。profileEnv → actorOf → tryObservation → note、profileEnv は 1 回だけ', () => {
+    const h = harness();
+    const outcome = h.guard.decide(bash(ENV_DUMP, { agentId: 'a1', agentType: 'worker' }));
     expect(outcome.kind).toBe('decided');
     expect(outcome.kind === 'decided' ? outcome.decision.kind : undefined).toBe('deny');
     expect(h.calls).toEqual([
@@ -102,41 +96,18 @@ describe('口を呼ぶ順と回数', () => {
     expect(h.notes[0]).toContain('Bash の呼び出しを弾いた（worker:m・形=env）');
   });
 
-  it('off: 弾く待ち形でも判定しない。profileEnv は 1 回だけ、actorOf・note は呼ばない', () => {
-    const h = harness({ bashGuard: 'off' });
-    expect(h.guard.decide(bash(WAITING))).toEqual({ kind: 'none' });
+  it('門を off にした器では、値を出す形でも判定しない。actorOf・note は呼ばない', () => {
+    const h = harness({ env: ENV_OFF });
+    expect(h.guard.decide(bash(ENV_DUMP))).toEqual({ kind: 'none' });
     expect(h.calls).toEqual(['profileEnv']);
-  });
-
-  it('ask の blocked: profileEnv → actorOf → tryObservation → note。note は 1 回、文言は 確認に上げた', () => {
-    const h = harness();
-    expect(h.guard.decide(bash(WAITING, { agentId: 'a1', agentType: 'worker' })).kind).toBe(
-      'guardAsk',
-    );
-    expect(h.calls).toEqual([
-      'profileEnv',
-      'actorOf',
-      'tryObservation:ガードの note の送り出し',
-      'note',
-    ]);
-    expect(h.notes).toHaveLength(1);
-    expect(h.notes[0]).toContain('Bash の呼び出しを確認に上げた（worker:m・形=tail-f）');
-  });
-
-  it('deny の blocked: note を送ってから deny を返す', () => {
-    const h = harness({ bashGuard: 'deny' });
-    const outcome = h.guard.decide(bash(WAITING));
-    expect(outcome.kind).toBe('decided');
-    expect(h.calls.at(-1)).toBe('note');
-    expect(h.notes[0]).toContain('Bash の呼び出しを弾いた（manager:m・形=tail-f）');
   });
 
   it('Bash 以外・command が文字列でない: どの口も呼ばない', () => {
     const h = harness();
-    expect(h.guard.decide({ toolName: 'Read', toolInput: { command: WAITING } })).toEqual({
+    expect(h.guard.decide({ toolName: 'Read', toolInput: { command: ENV_DUMP } })).toEqual({
       kind: 'none',
     });
-    expect(h.guard.decide({ toolInput: { command: WAITING } })).toEqual({ kind: 'none' });
+    expect(h.guard.decide({ toolInput: { command: ENV_DUMP } })).toEqual({ kind: 'none' });
     expect(h.guard.decide({ toolName: 'Bash', toolInput: null })).toEqual({ kind: 'none' });
     expect(h.guard.decide({ toolName: 'Bash' })).toEqual({ kind: 'none' });
     expect(h.guard.decide(bash(123))).toEqual({ kind: 'none' });
@@ -147,36 +118,18 @@ describe('口を呼ぶ順と回数', () => {
 describe('結果の形', () => {
   it('Promise ではなく値をそのまま返す（同期）', () => {
     const h = harness();
-    for (const record of [bash('echo hi'), bash(WAITING), bash(RELEASE_PROD), bash(FD_DUP)]) {
+    for (const record of [bash('echo hi'), bash(ENV_DUMP)]) {
       const outcome = h.guard.decide(record) as unknown as { then?: unknown };
       expect(outcome.then).toBeUndefined();
     }
   });
 
-  it('決定の形: deny 設定は decided/deny、ask 設定は guardAsk、判定が例外なら decided/ask（deny 設定は decided/deny）', () => {
-    const badShape = { [BASH_SHAPE_GUARD_ENV]: 'yes' };
-    expect({
-      deny: harness({ bashGuard: 'deny' }).guard.decide(bash(WAITING)).kind,
-      ask: harness().guard.decide(bash(WAITING)).kind,
-      shapeUnderAsk: harness({ env: { [BASH_SHAPE_GUARD_ENV]: 'on' } }).guard.decide(bash(FD_DUP))
-        .kind,
-      throwAsk: harness({ env: badShape }).guard.decide(bash('echo hi')),
-      throwDeny: harness({ env: badShape, bashGuard: 'deny' }).guard.decide(bash('echo hi')).kind,
-    }).toMatchInlineSnapshot(`
-      {
-        "ask": "guardAsk",
-        "deny": "decided",
-        "shapeUnderAsk": "decided",
-        "throwAsk": {
-          "decision": {
-            "kind": "ask",
-            "reason": "Bash のガードの判定が例外で終わったので、安全側で確認に上げた（Error: ALTEROID_BASH_SHAPE_GUARD の値が不正: yes（使えるのは on / off。既定は off））。形を変えずに打ち直さず、依頼者へ報告すること。",
-          },
-          "kind": "decided",
-        },
-        "throwDeny": "decided",
-      }
-    `);
+  it('判定が例外（門の綴り違い）なら decided/ask へ倒す。素通しにも deny にもしない', () => {
+    const bad = { [BASH_ENV_GUARD_ENV]: 'yes' };
+    expect(harness({ env: bad }).guard.decide(bash('echo hi'))).toMatchObject({
+      kind: 'decided',
+      decision: { kind: 'ask' },
+    });
   });
 });
 
@@ -187,7 +140,7 @@ describe('口が同期で投げたときの伝わり方', () => {
         throw new Error('note が落ちた');
       },
     });
-    expect(h.guard.decide(bash(WAITING)).kind).toBe('guardAsk');
+    expect(h.guard.decide(bash(ENV_DUMP)).kind).toBe('decided');
     expect(h.stderr).toHaveLength(1);
     expect(h.stderr[0]).toContain('ガードの note の送り出し');
   });
@@ -198,7 +151,7 @@ describe('口が同期で投げたときの伝わり方', () => {
         throw new Error('tryObservation が落ちた');
       },
     });
-    expect(() => h.guard.decide(bash(WAITING))).toThrow('tryObservation が落ちた');
+    expect(() => h.guard.decide(bash(ENV_DUMP))).toThrow('tryObservation が落ちた');
   });
 
   it('actorOf が投げると握らず、decide が同期で投げる。note は送られない', () => {
@@ -209,7 +162,7 @@ describe('口が同期で投げたときの伝わり方', () => {
         throw new Error('actorOf が落ちた');
       },
     });
-    expect(() => h.guard.decide(bash(WAITING))).toThrow('actorOf が落ちた');
+    expect(() => h.guard.decide(bash(ENV_DUMP))).toThrow('actorOf が落ちた');
     expect(note).not.toHaveBeenCalled();
   });
 
@@ -222,35 +175,27 @@ describe('口が同期で投げたときの伝わり方', () => {
     expect(h.guard.decide(bash('echo hi'))).toEqual({ kind: 'none' });
   });
 
-  it('profileEnv が投げると判定の例外として確認に倒す（deny 設定なら deny）。note は送らない', () => {
-    const throwing = (): Record<string, string> => {
-      throw new Error('profileEnv が落ちた');
-    };
+  it('profileEnv が投げると判定の例外として確認に倒す。note は送らない', () => {
     const notes: string[] = [];
-    const ask = harness({ profileEnv: throwing, note: (text) => notes.push(text) });
-    const askOutcome = ask.guard.decide(bash('echo hi'));
-    const deny = harness({ profileEnv: throwing, bashGuard: 'deny', note: (t) => notes.push(t) });
-    const denyOutcome = deny.guard.decide(bash('echo hi'));
-    expect(askOutcome).toMatchObject({ kind: 'decided', decision: { kind: 'ask' } });
-    expect(denyOutcome).toMatchObject({ kind: 'decided', decision: { kind: 'deny' } });
-    expect(notes).toEqual([]);
-  });
-
-  it('release-prod に当たるなら profileEnv は呼ばれないので、投げる設定でも判定は例外にならない', () => {
     const h = harness({
       profileEnv: () => {
         throw new Error('profileEnv が落ちた');
       },
+      note: (text) => notes.push(text),
     });
-    expect(h.guard.decide(bash(RELEASE_PROD)).kind).toBe('guardAsk');
+    expect(h.guard.decide(bash('echo hi'))).toMatchObject({
+      kind: 'decided',
+      decision: { kind: 'ask' },
+    });
+    expect(notes).toEqual([]);
   });
 });
 
 describe('env は参照で渡る（作った後の書き換えが次の呼び出しから効く）', () => {
-  it('形の歯を後から on にすると、次の decide から deny', () => {
+  it('門を後から off にすると、次の decide から通す', () => {
     const h = harness();
-    expect(h.guard.decide(bash(FD_DUP))).toEqual({ kind: 'none' });
-    h.env[BASH_SHAPE_GUARD_ENV] = 'on';
-    expect(h.guard.decide(bash(FD_DUP)).kind).toBe('decided');
+    expect(h.guard.decide(bash(ENV_DUMP)).kind).toBe('decided');
+    h.env[BASH_ENV_GUARD_ENV] = 'off';
+    expect(h.guard.decide(bash(ENV_DUMP))).toEqual({ kind: 'none' });
   });
 });

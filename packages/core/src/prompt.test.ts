@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 
-import { describeDenialStreakForManager } from './classifier-denial-streak.js';
 import { renderMemoryDocuments } from './memory.js';
 import * as promptModule from './prompt.js';
 import {
@@ -27,7 +26,7 @@ describe('マネージャーのシステムプロンプト — 委譲を促さ�
     peer: { models: ['gpt-5.5'] },
     managerTools: true,
     reportAttach: true,
-    bashGuards: { shape: true, wait: true, env: true },
+    bashGuards: { classifier: true, env: true },
   });
 
   it('「# 作業者」の節が無い', () => {
@@ -248,11 +247,8 @@ describe('分類器に止められた後の巻き添え — 読むだけは道�
     expect(manager).not.toContain('必ず通る');
   });
 
-  it('拒否が続いたときの担当への知らせにも、読むだけは道具で、を添え、回り込みではないと言う', () => {
-    const notice = describeDenialStreakForManager({ consecutive: 3, total: 3, firstReason: 'x' });
-    expect(notice).toContain('Bash ではなく `Read`・`Grep`・`Glob` の道具で行うこと');
-    expect(notice).toContain('止められた操作の回り込みではない');
-  });
+  // 経緯（#7035）: ここに「拒否が続いたときの担当への知らせにも、読むだけは道具で、を添える」（`describeDenialStreakForManager`）の試験が在った。
+  // マネージャーへの追記を外したので、試験も消した
 });
 
 // 元の名前は「作業者のシステムプロンプト」（仕事の型を実装専用に狭めていない／握り潰さずに上へ返す経路を書いている、を `buildWorkerPrompt` の本文で縛っていた）。

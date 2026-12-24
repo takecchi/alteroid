@@ -2045,52 +2045,72 @@ describe('PreToolUse の中立の判断の包み直し（#486 中立の口の3�
     });
   });
 
-  it.each(['allow', 'ask'] as const)(
-    'buildManagerSessionOptions: %s に書き換えが付くと、permissionDecision と一緒に updatedInput・additionalContext を運ぶ',
-    async (kind) => {
-      const options = buildManagerSessionOptions({
-        model: 'opus',
-        permissionMode: DEFAULT_PERMISSION_MODE,
-        systemPromptAppend: '追記',
-        cwd: '/work',
-        env: {},
-        sessionStore,
-        canUseTool,
-        onPostToolUse: () => ({ kind: 'continue' }),
-        onPostToolUseFailure: () => {},
-        onPreCompact: () => {},
-        onSubagentStop: () => ({ kind: 'continue' }),
-        onStop: () => {},
-        onPreToolUse: () => ({
-          kind,
-          reason: '理由',
-          rewrite: { input: { command: 'timeout 60 true' }, note: '書き換えた' },
-        }),
-        onPermissionDenied: async () => ({ kind: 'no-retry' }),
-        managerAutoMemoryEnabled: false,
-      });
+  // 経緯（#7035）: ここには「allow / ask に書き換え（`rewrite`）が付くと updatedInput・additionalContext を運ぶ」の2本があった。
+  // Bash の入力の書き換え（timeout の引き上げ・`gh run watch --compact`）を外し、書き換えの口ごと無くしたので消した。
+  // 代わりに、書き換えが付いても入力は運ばれない（口が無い）ことと、release-prod の確認が settings の `permissions.ask` に載ることを縛る。
+  it('buildManagerSessionOptions: ask の PreToolUse は permissionDecision だけを運び、入力は書き換えない', async () => {
+    const options = buildManagerSessionOptions({
+      model: 'opus',
+      permissionMode: DEFAULT_PERMISSION_MODE,
+      systemPromptAppend: '追記',
+      cwd: '/work',
+      env: {},
+      sessionStore,
+      canUseTool,
+      onPostToolUse: () => ({ kind: 'continue' }),
+      onPostToolUseFailure: () => {},
+      onPreCompact: () => {},
+      onSubagentStop: () => ({ kind: 'continue' }),
+      onStop: () => {},
+      onPreToolUse: () => ({ kind: 'ask', reason: '理由' }),
+      onPermissionDenied: async () => ({ kind: 'no-retry' }),
+      managerAutoMemoryEnabled: false,
+    });
 
-      const result = await invokeHook(options.hooks?.PreToolUse?.[0]?.hooks[0], {
-        hook_event_name: 'PreToolUse',
-        session_id: 's',
-        cwd: '/work',
-        tool_name: 'Bash',
-        tool_input: { command: 'true' },
-        tool_use_id: 'tu-rw',
-      });
+    const result = await invokeHook(options.hooks?.PreToolUse?.[0]?.hooks[0], {
+      hook_event_name: 'PreToolUse',
+      session_id: 's',
+      cwd: '/work',
+      tool_name: 'Bash',
+      tool_input: { command: 'true' },
+      tool_use_id: 'tu-rw',
+    });
 
-      expect(result).toEqual({
-        continue: true,
-        hookSpecificOutput: {
-          hookEventName: 'PreToolUse',
-          permissionDecision: kind,
-          permissionDecisionReason: '理由',
-          updatedInput: { command: 'timeout 60 true' },
-          additionalContext: '書き換えた',
-        },
-      });
-    },
-  );
+    expect(result).toEqual({
+      continue: true,
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'ask',
+        permissionDecisionReason: '理由',
+      },
+    });
+  });
+
+  it('buildManagerSessionOptions: release-prod の起動は settings の permissions.ask で確認に上げる（#7035）', () => {
+    const options = buildManagerSessionOptions({
+      model: 'opus',
+      permissionMode: DEFAULT_PERMISSION_MODE,
+      systemPromptAppend: '追記',
+      cwd: '/work',
+      env: {},
+      sessionStore,
+      canUseTool,
+      onPostToolUse: () => ({ kind: 'continue' }),
+      onPostToolUseFailure: () => {},
+      onPreCompact: () => {},
+      onSubagentStop: () => ({ kind: 'continue' }),
+      onStop: () => {},
+      onPreToolUse: () => ({ kind: 'continue' }),
+      onPermissionDenied: async () => ({ kind: 'no-retry' }),
+      managerAutoMemoryEnabled: false,
+    });
+
+    expect(options.settings).toMatchObject({
+      permissions: {
+        ask: ['Bash(*gh *release-prod*)', 'Bash(*gh *RELEASE-PROD*)', 'Bash(*gh *release/prod*)'],
+      },
+    });
+  });
 
   it('PermissionDenied で未知の kind が渡ったら安全側（{ continue: true }）へ倒し、跡を1本残す', async () => {
     const options = buildManagerSessionOptions({

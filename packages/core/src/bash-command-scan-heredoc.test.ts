@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
-import { findHeredocs, HEREDOC_RE, inspectBashCommand, stripHeredocs } from './bash-wait-guard.js';
+import {
+  findHeredocs,
+  HEREDOC_RE,
+  stripDataHeredocsForWaitForms,
+  stripHeredocs,
+} from './bash-command-scan.js';
 import { expectNotSuperlinear } from './time-growth.test-support.js';
+
+// 経緯（#7035）: 旧 `bash-wait-guard-heredoc-scan.test.ts`。待ちの歯を外したので、環境変数の門（`bash-env-guard.ts`）が使う
+// ヒアドキュメントの読み取りだけを残した。「元の正規表現と同じ一致」と「2乗にならない」の2つの保証は、読み取りが残る限り要る。
+// 2乗の確かめは、かつては `inspectBashCommand` を通していたが、読み取りそのもの（`stripDataHeredocsForWaitForms`）に直した。
 
 function stripHeredocsByRegex(command: string): string {
   return command.replace(new RegExp(HEREDOC_RE.source, 'g'), (matched) =>
@@ -101,15 +110,16 @@ describe('findHeredocs / stripHeredocs —— 元の HEREDOC_RE と同じ一致�
 });
 
 describe('終端の無いヒアドキュメントと、区切りの多い長い1行で2乗にならない（issue #2115）', () => {
-  const cases: ReadonlyArray<[string, (n: number) => string, boolean, number]> = [
-    ['終端の無い cat <<E の繰り返し', (n) => `${'cat <<E\n'.repeat(n)}x`, false, 5000],
-    ['終端の無い bash <<E の繰り返し', (n) => `${'bash <<E\n'.repeat(n)}x`, false, 5000],
-    ['区切りの多い長い1行', (n) => `${'a;'.repeat(n)}x`, false, 10000],
+  const cases: ReadonlyArray<[string, (n: number) => string, number]> = [
+    ['終端の無い cat <<E の繰り返し', (n) => `${'cat <<E\n'.repeat(n)}x`, 5000],
+    ['終端の無い bash <<E の繰り返し', (n) => `${'bash <<E\n'.repeat(n)}x`, 5000],
+    ['区切りの多い長い1行', (n) => `${'a;'.repeat(n)}x`, 10000],
   ];
-  for (const [label, makeInput, blocked, n] of cases) {
+  for (const [label, makeInput, n] of cases) {
     it(`${label}が予算内に終わる`, () => {
-      expect(inspectBashCommand(makeInput(n * 4)).blocked).toBe(blocked);
-      expectNotSuperlinear((command: string) => inspectBashCommand(command), makeInput, { n });
+      expectNotSuperlinear((command: string) => stripDataHeredocsForWaitForms(command), makeInput, {
+        n,
+      });
     }, 30_000);
   }
 });

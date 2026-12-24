@@ -68,17 +68,12 @@ export interface AgentPreToolRecord {
 }
 
 // deny を既定にしない: 確認に上げないので、誰も開けられないため
+// 呼び出しの入力を書き換える口（`rewrite`）は外した（#7035）: マネージャーが打った呼び出しの内容を alteroid が書き換えない
 export type AgentPreToolDecision =
-  | { kind: 'continue'; rewrite?: AgentPreToolRewrite }
-  | { kind: 'allow'; reason: string; rewrite?: AgentPreToolRewrite }
-  | { kind: 'ask'; reason: string; rewrite?: AgentPreToolRewrite }
+  | { kind: 'continue' }
+  | { kind: 'allow'; reason: string }
+  | { kind: 'ask'; reason: string }
   | { kind: 'deny'; reason: string };
-
-// input は差分ではなく全体: provider は元の入力をまるごと置き換えるため
-export interface AgentPreToolRewrite {
-  readonly input: Record<string, unknown>;
-  readonly note: string;
-}
 
 export type AgentPreToolHook = (
   record: AgentPreToolRecord,

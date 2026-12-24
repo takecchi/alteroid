@@ -9,12 +9,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { makeTempDirSync } from '../../../vitest.tmpdir.js';
 
-import { BASH_GUARD_ENV } from './bash-guard-mode.js';
 import { DENIAL_ASK_AFTER_ANSWER_PARAGRAPH } from './classifier-denial-streak.js';
 import { createRunnerHost, type RunnerHost } from './runner.js';
 import { runnerEventSchema, type RunnerEvent } from './runner-protocol.js';
 
-const DENY_ENV = { [BASH_GUARD_ENV]: 'deny' };
+// 経緯（#7035）: `ALTEROID_BASH_GUARD=deny`（待ちの歯を deny にする設定）を渡していた。待ちの歯を外したので、何も渡さない
+const DENY_ENV: NodeJS.ProcessEnv = {};
 
 interface Started {
   options: Options;
@@ -492,11 +492,12 @@ describe('畳んで解いた確認は取り下げとして残し、クローン�
   });
 });
 
-describe('bash-wait-guard の deny が1回だけの許可より先に効く（issue #1105 P1。`ALTEROID_BASH_GUARD=deny` の設定）', () => {
-  it('無限に待つだけの Bash は、1回だけの許可が出ていても弾く', async () => {
+// 経緯（#7035）: ここは待ちの歯（bash-wait-guard）の deny が1回だけの許可より先に効くことを縛っていた。待ちの歯を外したので、
+// 同じ優先（門の deny は1回だけの許可に勝つ）を、残った環境変数の門（bash-env-guard）の deny で縛る
+describe('環境変数の門の deny が1回だけの許可より先に効く（issue #1105 P1）', () => {
+  it('環境変数の値を出す Bash は、1回だけの許可が出ていても弾く', async () => {
     const { started, events, host: h } = await startSession();
-    const waitingCommand =
-      'until grep -q "^run: まとめ$" /tmp/mutation-run-1105.log 2>/dev/null; do sleep 5; done';
+    const waitingCommand = 'cat /proc/1/environ';
 
     const denialPromise = firePermissionDenied(started.options, {
       hook_event_name: 'PermissionDenied',
@@ -521,40 +522,15 @@ describe('bash-wait-guard の deny が1回だけの許可より先に効く（is
     });
     const asRecord = retry as { hookSpecificOutput?: Record<string, unknown> };
     expect(asRecord.hookSpecificOutput?.permissionDecision).toBe('deny');
-    expect(String(asRecord.hookSpecificOutput?.permissionDecisionReason)).toContain('gh run watch');
+    expect(String(asRecord.hookSpecificOutput?.permissionDecisionReason)).toContain('compgen -e');
 
     expect(noteEvents(events).some((n) => n.text.includes('上書きした'))).toBe(false);
   });
 });
 
-describe('bash-wait-guard の確認（ask、既定）は、クローンの1回だけの許可が開ける（issue #2884）', () => {
-  it('1回だけの許可が出ていれば、同じ入力の撃ち直しは確認に上げず allow で通す。許可は1回で使い切る', async () => {
-    const { started, host: h } = await startSession({});
-    const waitingCommand = 'tail -f /tmp/run-2884.log';
-
-    const denialPromise = firePermissionDenied(started.options, {
-      hook_event_name: 'PermissionDenied',
-      tool_name: 'Bash',
-      tool_input: { command: waitingCommand },
-      tool_use_id: 'tu-ask-1',
-      reason: '分類器が拒否した（テスト）',
-    });
-    await tick();
-    await h.answer('mgr-1', { requestId: 'tu-ask-1', decision: 'allow', message: '見張ってよい' });
-    await denialPromise;
-
-    const fire = () =>
-      firePreToolUse(started.options, {
-        hook_event_name: 'PreToolUse',
-        tool_name: 'Bash',
-        tool_input: { command: waitingCommand },
-        tool_use_id: 'tu-ask-1-retry',
-      }) as Promise<{ hookSpecificOutput?: Record<string, unknown> }>;
-
-    expect((await fire()).hookSpecificOutput?.permissionDecision).toBe('allow');
-    expect((await fire()).hookSpecificOutput?.permissionDecision).toBe('ask');
-  });
-});
+// 経緯（#7035）: ここに「待ちの歯の確認（ask、既定）は、クローンの1回だけの許可が開ける（issue #2884）」の試験が在った。
+// 確認（ask）を返す歯が無くなった（環境変数の門が ask を返すのは判定が例外で終わったときだけ）ので、消した。
+// 1回だけの許可の発行・使い切り・寿命は、下の寿命の試験と `runner-pre-tool-use*.test.ts` が見る
 
 describe('1回だけの許可には寿命が付く（issue #1105 本文の設計判断3）', () => {
   it('寿命（10分）を過ぎていたら allow を返さない', async () => {

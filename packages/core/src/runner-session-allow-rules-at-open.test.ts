@@ -9,7 +9,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { makeTempDirSync } from '../../../vitest.tmpdir.js';
 
-import { BASH_GUARD_ENV } from './bash-guard-mode.js';
 import { createRunnerHost, type RunnerHost } from './runner.js';
 import type { RunnerEvent } from './runner-protocol.js';
 
@@ -19,7 +18,8 @@ import type { RunnerEvent } from './runner-protocol.js';
 // 置き直しが失敗したら入力を止め続けず、「置けていない」印を持って、次のターンの頭（`send`）か次の道具呼び出し（PreToolUse）で置き直す。
 // 開いた直後に投げていた置き直しは、CLI の起動・resume の読み戻しも含めて 10 秒を数え、ControlRequestTimeoutError で負けていた。
 
-const DENY_ENV = { [BASH_GUARD_ENV]: 'deny' };
+// 経緯（#7035）: `ALTEROID_BASH_GUARD=deny`（待ちの歯を deny にする設定）を渡していた。待ちの歯を外したので、何も渡さない
+const DENY_ENV: NodeJS.ProcessEnv = {};
 
 interface Started {
   options: Options;

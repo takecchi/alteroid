@@ -9,7 +9,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { makeTempDirSync } from '../../../vitest.tmpdir.js';
 
-import { BASH_GUARD_ENV } from './bash-guard-mode.js';
 import { createRunnerHost, ONE_SHOT_ALLOW_TTL_MS, type RunnerHost } from './runner.js';
 import type { RunnerEvent } from './runner-protocol.js';
 import type { WorkerToolWatchClock } from './runner-worker-tool-watch.js';
@@ -22,7 +21,8 @@ import type { WorkerToolWatchClock } from './runner-worker-tool-watch.js';
 // （仕様を先に書いたものではない）。
 // 実時間では待たない（待つのはマイクロタスクの周回と `setTimeout(0)` の 1 回だけ。時計は `Date.now` の差し替えと注入の時計）。
 
-const DENY_ENV = { [BASH_GUARD_ENV]: 'deny' };
+// 経緯（#7035）: `ALTEROID_BASH_GUARD=deny`（待ちの歯を deny にする設定）を渡していた。待ちの歯を外したので、何も渡さない
+const DENY_ENV: NodeJS.ProcessEnv = {};
 
 interface Started {
   options: Options;

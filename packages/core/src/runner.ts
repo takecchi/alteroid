@@ -29,7 +29,6 @@ import type {
   AgentPreCompactRecord,
   AgentPreToolDecision,
   AgentPreToolRecord,
-  AgentPreToolRewrite,
   AgentToolAuditFailureRecord,
   AgentToolAuditRecord,
   AgentSessionStartRecord,
@@ -37,17 +36,8 @@ import type {
 import { DEFAULT_AGENT_PROVIDER_ID, type AgentProviderId } from './agent-ports.js';
 import { resolvePeerOpening, samePeerOpening, type PeerOpening } from './agent-provider-peers.js';
 import { PeerCreditsHold } from './peer-credits-hold.js';
-import { describeRunWatchRewrite, planRunWatchCompact } from './bash-run-watch-compact.js';
-import { describeBashToolTimeoutRaise, planBashToolTimeoutRaise } from './bash-tool-timeout.js';
 import { resolveEffectiveBashEnvGuard } from './bash-env-guard.js';
 import { createSecretValueRedactor, type SecretValueRedactor } from './secret-value-redaction.js';
-import {
-  describeBashShapeGuard,
-  resolveBashGuardMode,
-  resolveEffectiveBashShapeGuard,
-  type BashGuardMode,
-} from './bash-guard-mode.js';
-import { pipeExitNotice } from './bash-shape-guard.js';
 import { cgroupEventsDeltaOf } from './cgroup-events.js';
 import { ClaudeManagerDriver, type ClaudeQueryFn } from './claude-manager-driver.js';
 import {
@@ -322,7 +312,6 @@ import {
   type RescueRefDeleteResult,
   resolveRescueIntervalMs,
   runRescue,
-  UNTRACKED_STALE_AFTER_MS,
 } from './rescue-ref.js';
 import { defaultRunnerRescueStagedRoot } from './rescue-stash.js';
 import { PeerApprovalNotices } from './runner-peer-approval-notice.js';
@@ -333,7 +322,6 @@ import {
   workerLimitIdentities,
   workerLimitLabel,
 } from './runner-worker-limit-notice.js';
-import { StaleUntrackedNotices } from './runner-stale-untracked.js';
 import {
   ONE_SHOT_ALLOW_TTL_MS,
   actorOf,
@@ -651,8 +639,6 @@ export interface RunnerHost {
   setCredentials(entries: readonly CredentialEntry[]): Promise<CredentialFingerprint[]>;
   profile(): RunnerProfileFingerprint | undefined;
   setProfile(script: string): Promise<RunnerProfileResult>;
-  // 起動行に出す `Bash の形の歯` の1行（実効の値。不正な値でも投げない）
-  bashShapeGuardLine(): string;
   // 起動行に出す `報告の言語の知らせ` の1行（実効の値。不正な値でも投げない。#4965）
   reportLanguageLine(): string;
   // 鍵・プロファイルが降りた後の実効の env から読む（値は返さない）。hello と `anthropic_route` が名乗る
@@ -878,7 +864,6 @@ class Host implements RunnerHost {
   readonly #childUser: RunnerChildUser | undefined;
   readonly #credentials: CredentialStore | undefined;
   readonly #permissionMode: ManagerPermissionMode;
-  readonly #bashGuard: BashGuardMode;
   readonly #peer: RunnerHostPeerOptions | undefined;
   readonly #managerTools: RunnerManagerToolsOptions | undefined;
   /** peer 用ソケット（初めて開くときに作る。資格が外れても閉じない — 道具を出さなければ token が発行されない）。 */
@@ -894,7 +879,6 @@ class Host implements RunnerHost {
   readonly #profile: ProfileApplier | undefined;
   /** 最後に名乗った（起動時は構築時に読んだ）接続先の表示行。器だけの状態からの変化だけを名乗るための基準。 */
   #announcedAnthropicRoute: string;
-  #announcedBashShapeGuard: string;
   #announcedReportLanguage: string;
   readonly #log: ((line: string) => void) | undefined;
   readonly #sessions = new Map<string, RunnerSession>();
@@ -1011,7 +995,6 @@ class Host implements RunnerHost {
     this.#managerTools = options.managerTools;
     this.#credentials = options.credentials;
     this.#permissionMode = options.permissionMode ?? resolvePermissionMode(this.#env);
-    this.#bashGuard = resolveBashGuardMode(this.#env);
     this.#enforceLease = options.enforceLease ?? false;
     this.#sessionOverrides = definedProps({
       queryFn: options.queryFn,
@@ -1122,7 +1105,6 @@ class Host implements RunnerHost {
           });
     this.#announcedAnthropicRoute = JSON.stringify(this.anthropicRoute());
     this.#log = options.log;
-    this.#announcedBashShapeGuard = this.bashShapeGuardLine();
     this.#announcedReportLanguage = this.reportLanguageLine();
   }
 
@@ -1553,22 +1535,8 @@ class Host implements RunnerHost {
     }
     const result = await this.#profile.apply(script);
     this.#announceAnthropicRoute();
-    this.#announceBashShapeGuard();
     this.#announceReportLanguage();
     return result;
-  }
-
-  // 起動行に出す1行。不正な値でも投げない（起動は落とさない）
-  bashShapeGuardLine(): string {
-    return describeBashShapeGuard(this.#env, this.#profile?.env() ?? {});
-  }
-
-  // 実効の値が前回と変わったときだけ1行出し直す（新しいプロトコルの出来事は足さない）
-  #announceBashShapeGuard(): void {
-    const line = this.bashShapeGuardLine();
-    if (line === this.#announcedBashShapeGuard) return;
-    this.#announcedBashShapeGuard = line;
-    this.#log?.(`alteroid-runner: ${line}`);
   }
 
   // 起動行に出す1行。不正な値でも投げない（起動は落とさない）
@@ -1798,7 +1766,6 @@ class Host implements RunnerHost {
       env: this.#env,
       withheldEnvKeys: this.#withheldEnvKeys,
       permissionMode: this.#permissionMode,
-      bashGuard: this.#bashGuard,
       // 組むたびに読み直す口を渡す: 開閉は資格が届く・外れるたびに変わるため
       ...(this.#peer === undefined
         ? {}
@@ -2657,7 +2624,6 @@ interface RunnerSessionOptions {
   /** デーモンの設定が決めたモデル（`runnerStartCommandSchema.models`）。在る層は runner の環境変数より優先する。 */
   models?: PlacedModels;
   permissionMode: ManagerPermissionMode;
-  bashGuard: BashGuardMode;
   codexAuth: CodexChatgptAuthHandle;
   // 値で渡さない（関数で受ける）: 走行中に差し替わるので、後から起こしたマネージャーだけが古い環境で走るため
   profileEnv: () => Record<string, string>;
@@ -2743,7 +2709,6 @@ class RunnerSession {
   // 例外はデーモンの `setModel`（委譲ごとの切り替え）だけ: 切り替えた後の開き直し（鍵の回転・手が空いて畳んだ CLI の起こし直し）が古いモデルへ戻らないよう、manager を書き換える
   #models: PlacedModels | undefined;
   readonly #permissionMode: ManagerPermissionMode;
-  readonly #bashGuard: BashGuardMode;
   readonly #bashGuardInspector: RunnerBashGuard;
   readonly #stopObserver: RunnerStopObserver;
   readonly #subagentStopObserver: RunnerSubagentStopObserver;
@@ -2811,7 +2776,6 @@ class RunnerSession {
     reseed?: { chars: number; md5: string },
   ) => { id: string; chars: number };
   readonly #pidsPressureNotices = new PidsPressureNotices();
-  readonly #staleUntrackedNotices = new StaleUntrackedNotices();
   readonly #peerApprovalNotices = new PeerApprovalNotices();
   /** 作業者だけが利用上限で落ちた事実。ターンの集計とは別に、ターンをまたいで持つ（#4903）。 */
   readonly #workerLimitNotices = new WorkerLimitNotices();
@@ -2991,12 +2955,10 @@ class RunnerSession {
     this.#agentToken = options.agentToken;
     this.#models = options.models;
     this.#permissionMode = options.permissionMode;
-    this.#bashGuard = options.bashGuard;
     this.#profileEnv = options.profileEnv;
     this.#bashGuardInspector = new RunnerBashGuard({
       env: this.#env,
       profileEnv: () => this.#profileEnv(),
-      bashGuard: this.#bashGuard,
       actorOf: (record) => actorOf(this.#id, record),
       note: (text) => this.#note(text),
       tryObservation: (label, fn) => this.#tryObservation(label, fn),
@@ -3009,11 +2971,14 @@ class RunnerSession {
       workerTools: this.#workerTools,
       tryObservation: (label, fn) => this.#tryObservation(label, fn),
       stopState: this.#stopState,
-      sdkSession: this.#sdkSession,
       cutOffWorkers: this.#cutOffWorkers,
+      notifyManager: (text) => {
+        if (this.#sdkSession.stopped) return;
+        // `waiting_human` では送らない（`#deliverPeerNotices` と同じ理由）。完了の知らせは、終わったときに別に届く
+        if (this.#sdkSession.status === 'waiting_human') return;
+        this.push(text, undefined, { synthetic: true });
+      },
       note: (text) => this.#note(text),
-      emit: (event) => this.#emit(event),
-      managerId: this.#id,
       resumeGuidance: (agentId) => this.#resumeGuidance(agentId),
     });
     this.#denialNotice = new RunnerDenialNotice({
@@ -4116,18 +4081,10 @@ class RunnerSession {
    * セッションを開く時点の歯の状態（#5017）。担当・作業者のプロンプトに、断られる形の一覧を載せるかを決める。
    * 判定が投げたら載せない: プロンプトを作れなくするより、載せないほうへ倒す。
    * 既知の限界: 開いた後に設定（プロファイルを含む）が変わっても、プロンプトは作り直さない。歯そのものは呼び出しのたびに読むので、断る・断らないは変わるが、告知の一覧は開いた時点のまま。
-   * 形の歯が off（判定が投げた場合も含む）なら `shapeOff` を立てる: 歯が断らない分、Claude Code の分類器に止められる形を先に知らせる。
+   * 形の歯・待ちの歯は外した（#7035）ので、残る歯は環境変数の門だけ。`classifier` は常に立てる: Claude Code の分類器に止められる形を先に知らせる。
    * そのため常に値を返す（`undefined` を返して1文字も増やさないのは、プロンプトを作る側へ渡さないときだけ）。
    */
   #sessionBashGuards(): BashGuardsInPrompt {
-    const shape = ((): boolean => {
-      try {
-        return resolveEffectiveBashShapeGuard(this.#env, this.#profileEnv()) === 'on';
-      } catch {
-        return false;
-      }
-    })();
-    const wait = this.#bashGuard !== 'off';
     // 判定が投げる（綴り違い）なら載せる: 歯は投げたとき確認か拒否へ倒れるので、断られる側として案内するほうが実際に近い
     const env = ((): boolean => {
       try {
@@ -4136,7 +4093,7 @@ class RunnerSession {
         return true;
       }
     })();
-    return { shape, wait, ...(shape ? {} : { shapeOff: true }), ...(env ? { env: true } : {}) };
+    return { classifier: true, ...(env ? { env: true } : {}) };
   }
 
   // 開く時点と発言の観測の両方から呼ぶ。同じ値は1回だけ書く: 設定の誤りは1つで、日誌を2行にしないため
@@ -5319,9 +5276,7 @@ class RunnerSession {
       }
     }
 
-    if (taskId !== undefined && this.#cutOffWorkers.consumeCutOff(taskId)) {
-      this.#cutOffWorkers.recordPendingNotification(taskId);
-    }
+    // 経緯（#7035）: ここに、打ち切った作業者の完了通知を Task の結果への注記へ付け替える行（#901）が在った。注記をやめたので外した
 
     if (taskId !== undefined) {
       const owner = this.#stopState.backgroundTaskOwner(taskId);
@@ -5488,39 +5443,16 @@ class RunnerSession {
     );
   }
 
-  // `waiting_human` では起こさない（`done` のときだけ）: `push()` が状態を `running` へ戻し、確認待ちが残ったまま「確認待ちではない」と名乗って `answer()` の宛先との対応が崩れるため
+  // `waiting_human` では起こさない: `push()` が状態を `running` へ戻し、確認待ちが残ったまま「確認待ちではない」と名乗って `answer()` の宛先との対応が崩れるため。
+  // 経緯（#7035）: かつては `done` のときだけ起こし、`running` の間は次の道具の結果への追記で届けていた。追記をやめたので、`running` でも入力の流れで届ける
+  // （`waiting_human` の間に控えた分は、報告の区切りの `deliverPeerNotices` と同じ口から届く）
   #wakeForFinishedBackgroundTaskOutputs(): void {
-    if (this.#sdkSession.stopped || this.#sdkSession.status !== 'done') return;
-    const drained = this.#drainFinishedBackgroundTaskOutputs();
-    if (drained === null) return;
-    const { body, hasCutOff, hasWorkerFinished } = drained;
-    // 理由ごとに頭を書き分ける。打ち切りだけのときは、日誌・push とも #1554 の文面のまま（1文字も変えない）
-    if (!hasWorkerFinished) {
-      this.#note('打ち切った作業者の背景処理の完了で、止まっていたマネージャーを起こした（#1554）');
-      this.push(
-        'alteroid が自動で送った知らせである（#1554）。作業者は打ち切られていて、' +
-          `自分では再開しない。\n\n${body}`,
-        undefined,
-        { synthetic: true },
-      );
-      return;
-    }
-    if (!hasCutOff) {
-      this.#note('終わった作業者が残した背景処理の完了で、止まっていたマネージャーを起こした');
-      this.push(
-        'alteroid が自動で送った知らせである。この背景処理を起こした作業者は既に終わっていて、' +
-          `完了の知らせを受け取る者が居ない。\n\n${body}`,
-        undefined,
-        { synthetic: true },
-      );
-      return;
-    }
-    this.#note(
-      '打ち切った作業者と終わった作業者の背景処理の完了で、止まっていたマネージャーを起こした（#1554）',
-    );
+    if (this.#sdkSession.stopped || this.#sdkSession.status === 'waiting_human') return;
+    const body = this.#drainFinishedBackgroundTaskOutputs();
+    if (body === null) return;
+    this.#note('作業者が残した背景処理の完了を、マネージャーへ知らせた');
     this.push(
-      'alteroid が自動で送った知らせである（#1554）。背景処理が終わった。打ち切られた作業者の分は、' +
-        '作業者が自分では再開しない。終わった作業者の分は、この背景処理を起こした作業者が既に終わっていて、' +
+      'alteroid が自動で送った知らせである。この背景処理を起こした作業者は既に終わっていて、' +
         `完了の知らせを受け取る者が居ない。\n\n${body}`,
       undefined,
       { synthetic: true },
@@ -5827,7 +5759,6 @@ class RunnerSession {
 
     const guard = this.#bashGuardInspector.decide(record);
     if (guard.kind === 'decided') return guard.decision;
-    const guardAsk = guard.kind === 'guardAsk' ? guard.guardAsk : undefined;
 
     // ガードの deny より後に置く: 弾いた呼び出しは Post も拒否の合図も来ないので、置くと片付かないため
     this.#tryObservation('作業者の道具の見張り', () => {
@@ -5851,71 +5782,8 @@ class RunnerSession {
     });
 
     // `deny` の守りを書かない: `#consumeOneShotAllow` は戻り値の型で `deny` を返さず、将来返すようになれば `tsc` がここで落ちるため
-    const decision = this.#consumeOneShotAllow(record);
-    const rewrite = this.#planBashToolTimeoutRewrite(record);
-    // 門の確認（`ask`）はクローンの1回だけの許可が開ける: 許可は同じ呼び出しに明示して出されたもので、確認に上げた答えと同じ重さのため
-    const resolved: Exclude<AgentPreToolDecision, { kind: 'deny' }> =
-      guardAsk !== undefined && decision.kind === 'continue'
-        ? { kind: 'ask', reason: guardAsk.reason }
-        : decision;
-    if (rewrite === undefined) return resolved;
-    return { ...resolved, rewrite };
-  }
-
-  // 弾かず入力を書き換える（`timeout` の欄の引き上げと、`gh run watch` への `--compact`。#5322）。判定が投げても呼び出しを止めない: 書き換えは安全弁ではなく便宜なので、倒れる先は「書き換えない」
-  #planBashToolTimeoutRewrite(record: AgentPreToolRecord): AgentPreToolRewrite | undefined {
-    if (record.toolName !== 'Bash') return undefined;
-    const toolInput = record.toolInput;
-    if (toolInput === null || typeof toolInput !== 'object' || Array.isArray(toolInput)) {
-      return undefined;
-    }
-    const original = toolInput as Record<string, unknown>;
-    const actor = actorOf(this.#id, record);
-
-    // `gh run watch` の `--compact` は、`timeout` 引数の引き上げより先に当てる: 引き上げは書き換え後の入力を見るため（どちらも `timeout <秒>` の値は変えない）
-    let input = original;
-    const notes: string[] = [];
-    try {
-      const compact = planRunWatchCompact(original);
-      if (compact !== undefined) {
-        input = { ...original, command: compact.command };
-        notes.push(describeRunWatchRewrite(compact));
-        const added = [
-          ...(compact.addedCompact ? ['--compact'] : []),
-          ...(compact.addedInterval ? ['--interval 30'] : []),
-        ].join(' と ');
-        this.#tryObservation('gh run watch の --compact / --interval の note の送り出し', () => {
-          this.#note(`gh run watch に ${added} を足した（${actor}・形=run-watch-compact）。`);
-        });
-      }
-    } catch (error) {
-      writeStderrLine(
-        `alteroid: gh run watch の --compact の判定が失敗した（書き換えない）: ${reasonOf(error)}\n`,
-      );
-    }
-
-    let raise: ReturnType<typeof planBashToolTimeoutRaise>;
-    try {
-      raise = planBashToolTimeoutRaise(input);
-    } catch (error) {
-      writeStderrLine(
-        `alteroid: Bash の timeout 引数の判定が失敗した（書き換えない）: ${reasonOf(error)}\n`,
-      );
-      raise = undefined;
-    }
-    if (raise !== undefined) {
-      const from = raise.fromMs === undefined ? '未指定' : `${raise.fromMs}ms`;
-      const toMs = raise.toMs;
-      this.#tryObservation('timeout 引数の引き上げの note の送り出し', () => {
-        this.#note(
-          `Bash の呼び出しの timeout 引数を引き上げた（${actor}・形=bash-tool-timeout-raised・${from}→${toMs}ms）。`,
-        );
-      });
-      input = { ...input, timeout: raise.toMs };
-      notes.push(describeBashToolTimeoutRaise(raise));
-    }
-    if (notes.length === 0) return undefined;
-    return { input, note: notes.join(' ') };
+    // 入力の書き換え（`timeout` の引き上げ・`gh run watch --compact`）は外した（#7035）: 呼び出しの内容を alteroid が書き換えない
+    return this.#consumeOneShotAllow(record);
   }
 
   #settleWorkerTool(toolUseId: string): void {
@@ -6293,93 +6161,71 @@ class RunnerSession {
 
     this.#recordBackgroundTaskOwner(record.toolResponse, record.agentId, record.toolInput);
 
-    // 道具の種類を問わない: `#pendingCutOffNotifications` はどの道具の呼び出しにも相乗りし、先に届いた別の完了通知を配達するだけのため
-    const additionalContext =
-      record.agentId === undefined ? this.#annotateCutOffWorkers(record.toolResponse) : null;
-    // 担当本人にも作業者にも添える: dev サーバーや E2E を起こすのは作業者のことが多い
-    const pressure = await this.#pidsPressureNotice(record.agentId);
-    const staleUntracked = this.#staleUntrackedNotice(record.agentId);
-    const peerApproval = this.#peerApprovalNotice(record.agentId);
-    const workerLimit = this.#workerLimitNotice(record.agentId);
+    // 経緯（#7035）: ここは道具の結果へ段落を足していた（打ち切った作業者・pids の圧迫・未追跡が30分残っている・確認待ちの peer・作業者の上限・
+    // 管の終了コード・分類器の拒否の連続）。マネージャーの振る舞いを変える追記なので外した。
+    // - 確認待ちの peer・作業者の上限: 担当本人の分だけ、入力の流れで1回知らせる（`#pushManagerNotices`）
+    // - 作業者の背景処理が残った・終わった: `SubagentStop` と完了通知から、同じく入力の流れで知らせる（`#wakeForFinishedBackgroundTaskOutputs`）
+    // - pids の圧迫: クローンへの知らせ（日誌）だけ残した
+    // - 未追跡が30分残っている・管の終了コード・分類器の拒否の連続の追記: 外した（拒否の連続は、クローンへの確認に添える側が残る）
+    if (record.agentId === undefined) this.#pushManagerNotices();
+    await this.#pidsPressureNote();
     const reportLanguage = this.#reportLanguageNotice(record.agentId);
-    const pipeExit = pipeExitNotice(record.toolName, command);
-    // 分類器の拒否が続いた後に初めて通った道具に、事情と取れる道を添える
-    const streakActor = record.agentId ?? 'manager';
-    const denialStreak = this.#denialStreaks.takeNotice(streakActor, Date.now());
-    this.#denialStreaks.noteProgress(streakActor);
-    const parts = [
-      additionalContext,
-      pressure,
-      staleUntracked,
-      peerApproval,
-      workerLimit,
-      reportLanguage,
-      pipeExit,
-      denialStreak,
-    ].filter((part): part is string => part !== null);
-    if (parts.length === 0) return { kind: 'continue' };
-    return { kind: 'addContext', text: parts.join('\n\n') };
+    this.#denialStreaks.noteProgress(record.agentId ?? 'manager');
+    if (reportLanguage === null) return { kind: 'continue' };
+    return { kind: 'addContext', text: reportLanguage };
   }
 
   /**
-   * 器の pids が上限に近ければ、知らせの段落を返す（`runner-pids-pressure.ts`）。相手（担当本人・作業者ごと）に5分に1回まで。
-   * 担当本人に添えた回は、日誌にも1行残す: 添えたかどうかがクローンから見えないと、本番で効いたかを確かめられないため。
-   * 読めない・投げたときは何も添えない: 知らせのために道具の結果を壊さないため。
+   * 担当本人の道具の区切りで、確認待ちの peer・作業者の利用上限を、入力の流れでマネージャーへ1回知らせる（#4886・#4903。`WORKER_LIMIT_REOPENED_NUDGE` と同じ形）。
+   * 同じ事柄は10分に1回まで（`runner-peer-approval-notice.ts`・`runner-worker-limit-notice.ts`）。`waiting_human` では送らない（`#deliverPeerNotices` と同じ理由）。
    */
-  async #pidsPressureNotice(agentId: string | undefined): Promise<string | null> {
-    if (this.#pidsPressureFn === undefined) return null;
-    let reading: PidsPressureReading | undefined;
-    try {
-      reading = await this.#pidsPressureFn();
-    } catch {
-      return null;
-    }
-    const text = this.#pidsPressureNotices.next(agentId ?? 'manager', reading, Date.now());
-    if (text !== null && agentId === undefined && reading !== undefined) {
-      this.#note(
-        `器の pids が ${String(reading.current)}/${String(reading.max)}（この器で手を動かしている担当 ${String(reading.delegations)} 本）で上限に近いので、` +
-          'この担当の道具の結果に「重い処理を重ねる前に、要らない背景処理を止めることを考えよ」という知らせを添えた（止める指示ではない）。',
-      );
-    }
-    return text;
-  }
-
-  /**
-   * 作業ツリーに 30 分以上 commit されていない未追跡のファイルが残っていれば、知らせの段落を返す（`runner-stale-untracked.ts`、#4863 案C）。
-   * 相手（担当本人・作業者ごと）に30分に1回まで。担当本人に添えた回は日誌にも1行残す。投げたときは何も添えない。
-   */
-  #staleUntrackedNotice(agentId: string | undefined): string | null {
-    return noticeOrNull(() => {
-      const stale = this.#rescueMemory.staleUntracked(UNTRACKED_STALE_AFTER_MS);
-      const text = this.#staleUntrackedNotices.next(agentId ?? 'manager', stale, Date.now());
-      if (text !== null && agentId === undefined) {
-        this.#note(
-          `作業ツリーに 30 分以上 commit されていない未追跡のファイルがある（${String(stale.length)} 本の作業ツリー）ので、` +
-            'この担当の道具の結果に「commit して push するか出し箱へ写すこと」という知らせを添えた（止める指示ではない）。',
-        );
-      }
-      return text;
+  #pushManagerNotices(): void {
+    if (this.#sdkSession.stopped || this.#sdkSession.status === 'waiting_human') return;
+    const texts = [this.#peerApprovalNotice(), this.#workerLimitNotice()].filter(
+      (text): text is string => text !== null,
+    );
+    if (texts.length === 0) return;
+    this.push(`alteroid が自動で送った知らせである。\n\n${texts.join('\n\n')}`, undefined, {
+      synthetic: true,
     });
   }
 
   /**
-   * 確認待ちの peer が 10 分以上残っていれば、知らせの段落を返す（`runner-peer-approval-notice.ts`、#4886）。
-   * 確認に期限は無く、自動では閉じない（見える化だけ）。相手（担当本人・作業者ごと）に10分に1回まで。担当本人に添えた回は日誌にも1行残す。
-   * 投げたときは何も添えない。
+   * 器の pids が上限に近ければ、日誌に1行残す（`runner-pids-pressure.ts`）。5分に1回まで。クローンへの知らせで、マネージャーへは送らない。
+   * 読めない・投げたときは何もしない。
    */
-  #peerApprovalNotice(agentId: string | undefined): string | null {
+  async #pidsPressureNote(): Promise<void> {
+    if (this.#pidsPressureFn === undefined) return;
+    let reading: PidsPressureReading | undefined;
+    try {
+      reading = await this.#pidsPressureFn();
+    } catch {
+      return;
+    }
+    const text = this.#pidsPressureNotices.next('manager', reading, Date.now());
+    if (text !== null && reading !== undefined) {
+      this.#note(
+        `器の pids が ${String(reading.current)}/${String(reading.max)}（この器で手を動かしている担当 ${String(reading.delegations)} 本）で上限に近い。` +
+          'マネージャーには送っていない（クローンへの知らせだけ）。',
+      );
+    }
+  }
+
+  // 経緯（#7035）: ここに `#staleUntrackedNotice`（未追跡が30分残っている知らせ、#4863 案C）が在った。道具の結果への追記なので外した。
+
+  /**
+   * 確認待ちの peer が 10 分以上残っていれば、知らせの段落を返す（`runner-peer-approval-notice.ts`、#4886）。
+   * 確認に期限は無く、自動では閉じない（見える化だけ）。10分に1回まで。送った回は日誌にも1行残す。投げたときは返さない。
+   */
+  #peerApprovalNotice(): string | null {
     const broker = this.#peerBroker;
     if (broker === undefined) return null;
     return noticeOrNull(() => {
-      const notice = this.#peerApprovalNotices.next(
-        agentId ?? 'manager',
-        broker.pendingApprovals(),
-        Date.now(),
-      );
-      if (notice !== null && agentId === undefined) {
+      const notice = this.#peerApprovalNotices.next('manager', broker.pendingApprovals(), Date.now());
+      if (notice !== null) {
         this.#note(
           `確認待ちの peer が 10 分以上残っている（${String(notice.count)} 本）ので、` +
-            'この担当の道具の結果に「peer_approve で答えるか閉じること」という知らせを添えた（止める指示ではない）。',
+            'マネージャーへ「peer_approve で答えるか閉じること」という知らせを送った（止める指示ではない）。',
         );
       }
       return notice?.text ?? null;
@@ -6446,47 +6292,22 @@ class RunnerSession {
 
   /**
    * 作業者が利用上限で落ちていれば、知らせの段落を返す（`runner-worker-limit-notice.ts`、#4903）。
-   * 相手（担当本人・作業者ごと）に10分に1回まで。担当本人に添えた回は日誌にも1行残す。投げたときは何も添えない。
+   * 10分に1回まで。送った回は日誌にも1行残す。投げたときは返さない。
    */
-  #workerLimitNotice(agentId: string | undefined): string | null {
+  #workerLimitNotice(): string | null {
     return noticeOrNull(() => {
       const preRotationKey = this.#sdkSession.onPreRotationClaudeKey;
-      const notice = this.#workerLimitNotices.next(
-        agentId ?? 'manager',
-        agentId === undefined,
-        Date.now(),
-        preRotationKey,
-      );
-      if (notice !== null && agentId === undefined) {
+      const notice = this.#workerLimitNotices.next('manager', true, Date.now(), preRotationKey);
+      if (notice !== null) {
         this.#note(
-          `作業者が利用上限で落ちている（${String(notice.count)} 体）ので、` +
+          `作業者が利用上限で落ちている（${String(notice.count)} 体）ので、マネージャーへ` +
             (preRotationKey
-              ? 'この担当の道具の結果に「鍵は回っているので、このターンを終えれば新しい鍵で開き直る」という知らせを添えた（止める指示ではない）。'
-              : 'この担当の道具の結果に「戻るまで作業者を立て直しても同じく落ちうる」という知らせを添えた（止める指示ではない）。'),
+              ? '「鍵は回っているので、このターンを終えれば新しい鍵で開き直る」という知らせを送った（止める指示ではない）。'
+              : '「戻るまで作業者を立て直しても同じく落ちうる」という知らせを送った（止める指示ではない）。'),
         );
       }
       return notice?.text ?? null;
     });
-  }
-
-  #annotateCutOffWorkers(toolResponse: unknown): string | null {
-    const parts: string[] = [];
-    const sync = this.#annotateCutOffWorker(toolResponse);
-    if (sync !== null) parts.push(sync);
-    const pending = this.#drainPendingCutOffNotifications();
-    if (pending !== null) parts.push(pending);
-    const finished = this.#drainFinishedBackgroundTaskOutputs();
-    if (finished !== null) parts.push(finished.body);
-    return parts.length === 0 ? null : parts.join('\n\n');
-  }
-
-  // `#renderSubagentStopTaskLines` を使い回さない: 型も出所も違うため
-  #renderCutOffTaskLines(agentId: string): string[] {
-    return this.#cutOffWorkers
-      .cutOffTasks(agentId)
-      .map(
-        (task) => `- id=${task.id}${task.command === undefined ? '' : ` command=${task.command}`}`,
-      );
   }
 
   // 案内の文面を場所ごとに変えない: 読む場所によって変わると、どこで読んでも同じ手を思い出せるという利点が消えるため
@@ -6499,92 +6320,30 @@ class RunnerSession {
     );
   }
 
-  // 打ち切りの分の行・日誌は #1554 のまま、終わった作業者の分だけ別の形で書く（`reason` で分ける）
-  // 終わった作業者の分には「待たずに続きを進めよ」を添える: 担当は完了の知らせを待ってターンを閉じており、
+  // 終わった作業者の背景処理が終わったことの知らせの本文。「待たずに続きを進めよ」を添える: 担当は完了の知らせを待ってターンを閉じており、
   // 任意に読めと言うと「待つだけ」へ戻るため（`owedWakeReopenedNudge` と同じ理由）
-  #drainFinishedBackgroundTaskOutputs(): {
-    body: string;
-    hasCutOff: boolean;
-    hasWorkerFinished: boolean;
-  } | null {
+  // 経緯（#7035）: 作業者の畳みを背景処理の完了まで待たせるのをやめた（`SubagentStop`）ので「打ち切った作業者」（#901・#1554）は生まれなくなり、
+  // その分の文面・Task の結果への注記（`#annotateCutOffWorker`・`#drainPendingCutOffNotifications`）は外した。ここへ来るのは全て、作業者が畳んだ後に終わった背景処理
+  #drainFinishedBackgroundTaskOutputs(): string | null {
     const items = this.#cutOffWorkers.drainPendingBackgroundTaskOutputs();
     if (items.length === 0) return null;
     const outputOf = (item: PendingBackgroundTaskOutput): string =>
       item.outputFile === null ? '取れなかった' : ` ${item.outputFile}`;
-    const describe = (item: PendingBackgroundTaskOutput): string =>
-      `agent_id=${item.agentId} が残した背景処理（id=${item.taskId}` +
-      `${item.command === undefined ? '' : `・command=${item.command}`}）`;
     const lines = items.map((item) => {
-      if (item.reason === 'worker_finished') {
-        this.#note(
-          `終わった作業者の背景処理が終わった: ${describe(item)}が完了した。出力は${outputOf(item)}`,
-        );
-        return (
-          `⚠️ 終わった作業者の背景処理: id=${item.taskId}${item.command === undefined ? '' : ` command=${item.command}`} が終わった。` +
-          `出力は${outputOf(item)}。 ${this.#resumeGuidance(item.agentId)}`
-        );
-      }
       this.#note(
-        `打ち切った作業者の背景処理が終わった（#1554）: ${describe(item)}が完了した。出力は${outputOf(item)}`,
+        `作業者が残した背景処理が終わった: agent_id=${item.agentId} の背景処理（id=${item.taskId}` +
+          `${item.command === undefined ? '' : `・command=${item.command}`}）が完了した。出力は${outputOf(item)}`,
       );
-      return `⚠️ ${describe(item)}が終わった。出力は${outputOf(item)}。 ${this.#resumeGuidance(item.agentId)}`;
+      return (
+        `⚠️ 終わった作業者の背景処理: id=${item.taskId}${item.command === undefined ? '' : ` command=${item.command}`} が終わった。` +
+        `出力は${outputOf(item)}。 ${this.#resumeGuidance(item.agentId)}`
+      );
     });
-    const hasWorkerFinished = items.some((item) => item.reason === 'worker_finished');
-    const hasCutOff = items.some((item) => item.reason !== 'worker_finished');
-    if (hasWorkerFinished) {
-      lines.push(
-        '「終わった作業者の背景処理」の項は、待たずに出力を読み、' +
-          '続き（結果の確認・報告で約束したこと）を進めること。完了の知らせは他に来ない。',
-      );
-    }
-    return { body: lines.join('\n\n'), hasCutOff, hasWorkerFinished };
-  }
-
-  // フックの `agent_id` どうしで結ばない: `Task` の `PostToolUse` はマネージャー側で発火するので `agent_id` が付かないため（`tool_response.agentId` と `SubagentStop` の `agent_id` で結ぶ）
-  #annotateCutOffWorker(toolResponse: unknown): string | null {
-    if (typeof toolResponse !== 'object' || toolResponse === null) return null;
-    const response = toolResponse as { status?: unknown; agentId?: unknown };
-    if (response.status !== 'completed' || typeof response.agentId !== 'string') return null;
-    if (!this.#cutOffWorkers.consumeCutOff(response.agentId)) return null;
-    const agentId = response.agentId;
-    this.#note(
-      `Task の結果に注記した（#901）: agent_id=${agentId} は背景処理の待ちの上限（30分）で打ち切られていた`,
+    lines.push(
+      '「終わった作業者の背景処理」の項は、待たずに出力を読み、' +
+        '続き（結果の確認・報告で約束したこと）を進めること。完了の知らせは他に来ない。',
     );
-    return [
-      `⚠️ この作業者（agent_id=${agentId}）は、自分で起こした背景処理を残したまま` +
-        '畳もうとした後、背景処理の完了を待つ上限（30分）に達したため、alteroid が打ち切った。' +
-        '**上の報告は完結していない可能性がある**（最後の発言が「待っています」の類でも、' +
-        'その待ちはもう誰も続けない）。成果（commit / push / 検証）が実際に在るかを確かめてから次を決めること。',
-      ...this.#renderCutOffTaskLines(agentId),
-      '出力の置き場所は、処理が終わったら知らせる（#1554）。',
-      this.#resumeGuidance(agentId),
-    ].join('\n');
-  }
-
-  // note は配達時点で出す（控えた時点では出さない）: 控えただけの段階で同じ文言を出すと「もう注記した」と読めてしまうため
-  #drainPendingCutOffNotifications(): string | null {
-    const agentIds = this.#cutOffWorkers.drainPendingNotifications();
-    if (agentIds.length === 0) return null;
-    for (const agentId of agentIds) {
-      this.#note(
-        `Task の結果に注記した（#901・task_notification 経由）: ` +
-          `agent_id=${agentId} は背景処理の待ちの上限（30分）で打ち切られていた`,
-      );
-    }
-    return agentIds
-      .map((agentId) =>
-        [
-          `⚠️ 作業者（agent_id=${agentId}）は、自分で起こした背景処理を残したまま` +
-            '畳もうとした後、背景処理の完了を待つ上限（30分）に達したため、alteroid が打ち切った。' +
-            '**先に届いたその完了通知（task-notification）の報告は完結していない可能性がある**' +
-            '（最後の発言が「待っています」の類でも、その待ちはもう誰も続けない）。' +
-            '成果（commit / push / 検証）が実際に在るかを確かめてから次を決めること。',
-          ...this.#renderCutOffTaskLines(agentId),
-          '出力の置き場所は、処理が終わったら知らせる（#1554）。',
-          this.#resumeGuidance(agentId),
-        ].join('\n'),
-      )
-      .join('\n\n');
+    return lines.join('\n\n');
   }
 
   // `tool_use` に `outcome` を足さず `note` で出す: 旧 daemon の `runnerEventSchema` は未知の欄を黙って落とし、失敗が成功の顔で日誌に残る（1件も記録しないより悪い）ため

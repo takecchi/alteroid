@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { makeTempDirSync } from '../../../vitest.tmpdir.js';
 
-import { BASH_GUARD_ENV } from './bash-guard-mode.js';
 import { createRunnerHost, type RunnerHost } from './runner.js';
 import type { RunnerEvent } from './runner-protocol.js';
 import type { WorkerToolWatchClock } from './runner-worker-tool-watch.js';
@@ -17,7 +16,8 @@ import type { WorkerToolWatchClock } from './runner-worker-tool-watch.js';
 // 期待の値は切り出し後の作りの出力を目で読んで置いた（仕様を先に書いたものではない）。実時間では待たない。
 // フェイクの SDK と rig は pin のものと同じ形（pin は変えないので写した）。
 
-const DENY_ENV = { [BASH_GUARD_ENV]: 'deny' };
+// 経緯（#7035）: `ALTEROID_BASH_GUARD=deny`（待ちの歯を deny にする設定）を渡していた。待ちの歯を外したので、何も渡さない
+const DENY_ENV: NodeJS.ProcessEnv = {};
 
 interface Started {
   options: Options;

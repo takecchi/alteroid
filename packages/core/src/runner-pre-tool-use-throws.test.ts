@@ -9,23 +9,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { makeTempDirSync } from '../../../vitest.tmpdir.js';
 
-import { BASH_GUARD_ENV } from './bash-guard-mode.js';
 import { createRunnerHost, type RunnerHost } from './runner.js';
 
-// `runner-pre-tool-use.test.ts` に混ぜない: `vi.mock` はファイル全体に効き、向こうの歯まで差し替えた実装の上で走る。
+// 経緯（#7035）: 待ちの歯の判定（`inspectBashCommand`）が投げたときの ask / deny の倒し方（#2884・#1980）をここで縛っていた。待ちの歯を外したので、
+// 同じ形の保証を、残った環境変数の門（`inspectBashEnvDump`）に対して縛る。deny の設定（`ALTEROID_BASH_GUARD=deny`）は無くなったので、投げたときは確認（ask）に倒す1本だけ。
+// `runner-pre-tool-use.test.ts` に混ぜない: `vi.mock` はファイル全体に効き、向こうの門まで差し替えた実装の上で走る。
 const throwing = vi.hoisted(() => ({
   inspect: false,
   inputHead: false,
   inspectMessage: '判定器が落ちた（テスト用）',
 }));
 
-vi.mock('./bash-wait-guard.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./bash-wait-guard.js')>();
+vi.mock('./bash-env-guard.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./bash-env-guard.js')>();
   return {
     ...actual,
-    inspectBashCommand: (...args: Parameters<typeof actual.inspectBashCommand>) => {
+    inspectBashEnvDump: (...args: Parameters<typeof actual.inspectBashEnvDump>) => {
       if (throwing.inspect) throw new Error(throwing.inspectMessage);
-      return actual.inspectBashCommand(...args);
+      return actual.inspectBashEnvDump(...args);
     },
   };
 });
@@ -75,7 +76,7 @@ async function firePreToolUse(
 }
 
 const PRE_TOOL_USE_BASE = { hook_event_name: 'PreToolUse', tool_use_id: 'tu-1' };
-const BLOCKED_COMMAND = 'tail -f /tmp/run.log';
+const BLOCKED_COMMAND = 'cat /proc/1/environ';
 const ALLOWED_COMMAND = 'echo hi';
 
 let dir: string;
@@ -95,10 +96,7 @@ afterEach(async () => {
   await host?.shutdown().catch(() => undefined);
 });
 
-/** 既定（`ask`）では判定が例外で終わっても確認に倒れるので、deny の歯は `deny` の設定で固定する。 */
-async function startedOptions(
-  env: NodeJS.ProcessEnv = { [BASH_GUARD_ENV]: 'deny' },
-): Promise<Options> {
+async function startedOptions(env: NodeJS.ProcessEnv = {}): Promise<Options> {
   const { fn, started } = fakeRunnerSdk();
   host = createRunnerHost({
     runnerId: 'runner-test',
@@ -119,9 +117,9 @@ function bash(command: string): Record<string, unknown> {
 
 const DENY = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny' } };
 
-describe('ガードの判定そのものが投げたら、既定では確認に倒す（issue #2884）', () => {
-  it('inspectBashCommand が投げると、弾かない形の Bash でも ask を返す（上がらずに止めない）', async () => {
-    const options = await startedOptions({});
+describe('ガードの判定そのものが投げたら、確認に倒す（issue #2884）', () => {
+  it('inspectBashEnvDump が投げると、弾かない形の Bash でも ask を返す（上がらずに止めない）', async () => {
+    const options = await startedOptions();
     throwing.inspect = true;
 
     const result = await firePreToolUse(options, bash(ALLOWED_COMMAND));
@@ -130,32 +128,23 @@ describe('ガードの判定そのものが投げたら、既定では確認に�
       hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask' },
     });
   });
-});
 
-describe('ガードの判定そのものが投げたら、deny の設定では閉じる側（deny）へ倒す（issue #1980 の 2）', () => {
-  it('inspectBashCommand が投げると、弾かない形の Bash でも deny を返す', async () => {
-    const options = await startedOptions();
-    throwing.inspect = true;
-
-    const result = await firePreToolUse(options, bash(ALLOWED_COMMAND));
-
-    expect(result).toMatchObject(DENY);
-  });
-
-  it('deny の理由は伏せ字を通す: 例外の2行目以降は CLI・モデル側へ出ない（issue #2559）', async () => {
+  it('ask の理由は伏せ字を通す: 例外の2行目以降は CLI・モデル側へ出ない（issue #2559）', async () => {
     const options = await startedOptions();
     throwing.inspect = true;
     throwing.inspectMessage = '判定器が落ちた（テスト用）\nparams: FAKE_SECRET_VALUE_2559';
 
     const result = await firePreToolUse(options, bash(ALLOWED_COMMAND));
 
-    expect(result).toMatchObject(DENY);
+    expect(result).toMatchObject({
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask' },
+    });
     const text = JSON.stringify(result);
     expect(text).toContain('判定器が落ちた（テスト用）');
     expect(text).not.toContain('FAKE_SECRET_VALUE_2559');
   });
 
-  it('対照: inspectBashCommand が投げなければ、弾かない形の Bash は今までどおり通す', async () => {
+  it('対照: inspectBashEnvDump が投げなければ、弾かない形の Bash は今までどおり通す', async () => {
     const options = await startedOptions();
 
     const result = await firePreToolUse(options, bash(ALLOWED_COMMAND));

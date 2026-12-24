@@ -879,7 +879,6 @@ describe('Host.constructor のタイマーと起動順の固定', () => {
   describe('announced の 3 つ（#profile の後に置かれる）', () => {
     const PROFILE_ENV = {
       ANTHROPIC_BASE_URL: 'https://proxy.example.test',
-      ALTEROID_BASH_SHAPE_GUARD: 'off',
       ALTEROID_REPORT_LANGUAGE: 'ja',
     };
 
@@ -909,12 +908,10 @@ describe('Host.constructor のタイマーと起動順の固定', () => {
       expect({
         withProfile: {
           anthropicRoute: withProfile.anthropicRoute(),
-          bashShapeGuardLine: withProfile.bashShapeGuardLine(),
           reportLanguageLine: withProfile.reportLanguageLine(),
         },
         without: {
           anthropicRoute: without.anthropicRoute(),
-          bashShapeGuardLine: without.bashShapeGuardLine(),
           reportLanguageLine: without.reportLanguageLine(),
         },
       }).toMatchInlineSnapshot(`
@@ -924,12 +921,10 @@ describe('Host.constructor のタイマーと起動順の固定', () => {
               "⚠️ ANTHROPIC_BASE_URL が https://proxy.example.test を指しているが、接続先用の鍵（ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY）が置かれていない。Claude のログインの鍵（CLAUDE_CODE_OAUTH_TOKEN）がこの接続先へ送られる（いまは置かれていないが、置かれれば送られる）。接続先が Claude の鍵を中継する gateway でないなら、接続先用の鍵を置くこと（settings の apiKeyHelper は見ていない）（#4263）",
               "ANTHROPIC_BASE_URL=https://proxy.example.test（出所: プロファイル）— 送り先が変わっている。別名の先で Claude 以外のモデルが答えうる（#4261）",
             ],
-            "bashShapeGuardLine": "Bash の形の歯: off（ALTEROID_BASH_SHAPE_GUARD。実行環境プロファイルの値。runner の env より優先される）",
             "reportLanguageLine": "報告の言語の知らせ: ja（ALTEROID_REPORT_LANGUAGE。実行環境プロファイルの値。runner の env より優先される）",
           },
           "without": {
             "anthropicRoute": [],
-            "bashShapeGuardLine": "Bash の形の歯: off（ALTEROID_BASH_SHAPE_GUARD。runner の env の値。実行環境プロファイルに置けばそちらが優先される）",
             "reportLanguageLine": "報告の言語の知らせ: off（ALTEROID_REPORT_LANGUAGE。runner の env の値。実行環境プロファイルに置けばそちらが優先される）",
           },
         }

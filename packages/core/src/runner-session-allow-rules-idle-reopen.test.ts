@@ -11,7 +11,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { makeTempDirSync } from '../../../vitest.tmpdir.js';
 
-import { BASH_GUARD_ENV } from './bash-guard-mode.js';
 import { createCredentialStore } from './credentials.js';
 import { createRunnerHost, type RunnerHost } from './runner.js';
 import type { RunnerEvent } from './runner-protocol.js';
@@ -153,7 +152,7 @@ function setup(fake: { failApplyAt?: ReadonlySet<number> } = {}) {
     workspacePath: '/work/project',
     emit: (event) => events.push(event),
     queryFn: sdk.fn,
-    env: { PATH: '/usr/bin', [BASH_GUARD_ENV]: 'deny' },
+    env: { PATH: '/usr/bin' },
     credentials: createCredentialStore({
       dir: join(dir, 'creds'),
       seed: { CLAUDE_CODE_OAUTH_TOKEN: 'token-fake-000' },
