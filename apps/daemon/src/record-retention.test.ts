@@ -61,6 +61,7 @@ function fakeTail(initial: FakeSession[]) {
     failOn: undefined as string | undefined,
     failMeasureOn: new Set<string>(),
     presenceKeys: [] as string[][],
+    failPresence: false,
     measured: [] as string[],
   };
   const tail = {
@@ -72,6 +73,9 @@ function fakeTail(initial: FakeSession[]) {
     },
     async sessionPresence(keys: readonly { projectKey: string; sessionId: string }[]) {
       control.presenceKeys.push(keys.map((key) => key.sessionId));
+      if (control.failPresence) {
+        throw new Error('PostgreSQL の問い合わせが 30000ms 以内に返らなかった');
+      }
       return keys.flatMap((key) => {
         const fp = rows.get(`${key.projectKey}/${key.sessionId}`);
         return fp === undefined || fp.rows === 0
@@ -583,6 +587,22 @@ describe('session_entries — 委譲の生ログ', () => {
 
     expect(control.measured).toEqual(['sess-mgr-a', 'sess-mgr-b']);
     expect(control.presenceKeys.flat().sort()).toEqual(['sess-mgr-a', 'sess-mgr-b', 'sess-mgr-c']);
+  });
+
+  it('生ログの対象を決められなくても、退避は消し、error には生ログの分だけを書く', async () => {
+    const { stores, run, purged, control } = setup([footprint('sess-mgr-a', ago(20))]);
+    await stores.jobs.putJob(job('mgr-a'));
+    const body = await putArchive(stores, 'old-clone', ago(20));
+    control.failPresence = true;
+
+    const { entry } = await run();
+
+    expect(await isBodyKept(stores, body)).toBe(false);
+    expect(entry.records?.archive.deleted.count).toBe(1);
+    expect(purged).toEqual([]);
+    expect(entry.records?.sessionEntries.target.count).toBe(0);
+    expect(entry.error).toMatch(/^生ログの対象を決められなかった: .*30000ms/);
+    expect(entry.error).not.toMatch(/退避/);
   });
 
   it('1つの鍵が数えられなくても、その鍵だけを外して残りは消し、外した鍵は次の回に消す', async () => {

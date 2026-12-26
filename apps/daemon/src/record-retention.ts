@@ -70,6 +70,8 @@ interface KindPlan<T> {
   readonly selected: readonly T[];
   readonly deferred: number;
   readonly excluded: Readonly<Record<string, number>>;
+  /** 対象を決められなかった理由。このときは何も選ばない（もう一方の種類は進める） */
+  readonly error?: string;
 }
 
 export interface RecordRetentionPlan {
@@ -373,10 +375,42 @@ export async function planRecordRetention(
   now: Date,
 ): Promise<RecordRetentionPlan> {
   const nowMs = now.getTime();
-  return {
-    archive: await planArchive(settings, nowMs),
-    sessionEntries: await planSessionEntries(settings, nowMs),
+  // 種類ごとに受け止める: 片方の問い合わせが落ちただけで両方を止めると、決められた側まで1件も進まない（#7043 では生ログの集計の失敗で退避も止まった）
+  const guarded = async <T>(
+    days: number,
+    plan: () => Promise<KindPlan<T>>,
+  ): Promise<KindPlan<T>> => {
+    try {
+      return await plan();
+    } catch (cause) {
+      return {
+        days,
+        before: beforeOf(nowMs, days),
+        selected: [],
+        deferred: 0,
+        excluded: {},
+        error: reasonOf(cause),
+      };
+    }
   };
+  return {
+    archive: await guarded(settings.days.archive, () => planArchive(settings, nowMs)),
+    sessionEntries: await guarded(settings.days.sessionEntries, () =>
+      planSessionEntries(settings, nowMs),
+    ),
+  };
+}
+
+/** plan で対象を決められなかった種類ごとの1行（日誌の `error` へ足す）。 */
+export function recordPlanErrors(plan: RecordRetentionPlan): string[] {
+  const errors: string[] = [];
+  if (plan.archive.error !== undefined) {
+    errors.push(`退避の対象を決められなかった: ${plan.archive.error}`);
+  }
+  if (plan.sessionEntries.error !== undefined) {
+    errors.push(`生ログの対象を決められなかった: ${plan.sessionEntries.error}`);
+  }
+  return errors;
 }
 
 function totalOf<T>(
