@@ -6,7 +6,8 @@ import {
   type JournalEntryInput,
   type ManagerPool,
   type RecordRetentionExclusion,
-  type SessionFootprint,
+  type SessionPresence,
+  type SessionTranscriptTail,
   type Stores,
 } from '@alteroid/core';
 
@@ -193,9 +194,25 @@ function keyOf(projectKey: string, sessionId: string): string {
   return `${projectKey}\u0000${sessionId}`;
 }
 
+type PurgeableTail = SessionTranscriptTail &
+  Required<Pick<SessionTranscriptTail, 'sessionPresence' | 'sessionFootprint' | 'purgeSession'>>;
+
+function purgeableTail(ports: RecordRetentionPorts): PurgeableTail | undefined {
+  const tail = ports.stores.sessionTranscriptTail;
+  if (
+    tail?.sessionPresence === undefined ||
+    tail.sessionFootprint === undefined ||
+    tail.purgeSession === undefined
+  ) {
+    return undefined;
+  }
+  return tail as PurgeableTail;
+}
+
 interface SessionContext {
   readonly jobs: readonly Job[];
-  readonly footprints: ReadonlyMap<string, SessionFootprint>;
+  /** 生ログが1行でも残っている鍵だけ（委譲の鍵に限って引く。全セッションは数えない） */
+  readonly presence: ReadonlyMap<string, SessionPresence>;
   readonly cloneKey: { projectKey: string; sessionId: string } | null;
   readonly graveKeys: ReadonlySet<string>;
   /** (projectKey, sessionId) ごとの、その鍵を持つ委譲の数（同じ鍵を持つ委譲が複数あるとき、片方だけ消さない） */
@@ -204,7 +221,7 @@ interface SessionContext {
 
 async function loadSessionContext(
   ports: RecordRetentionPorts,
-  footprints: readonly SessionFootprint[],
+  tail: PurgeableTail,
 ): Promise<SessionContext> {
   const { stores } = ports;
   const [jobs, cloneSessionId, projectKey, graves] = await Promise.all([
@@ -214,14 +231,17 @@ async function loadSessionContext(
     stores.sessions.listLostSessionGraves(),
   ]);
   const jobsPerKey = new Map<string, Job[]>();
+  const keys: { projectKey: string; sessionId: string }[] = [];
   for (const job of jobs) {
     if (job.sessionId === undefined || job.projectKey === undefined) continue;
     const key = keyOf(job.projectKey, job.sessionId);
+    if (!jobsPerKey.has(key)) keys.push({ projectKey: job.projectKey, sessionId: job.sessionId });
     jobsPerKey.set(key, [...(jobsPerKey.get(key) ?? []), job]);
   }
+  const presence = await tail.sessionPresence(keys);
   return {
     jobs,
-    footprints: new Map(footprints.map((fp) => [keyOf(fp.projectKey, fp.sessionId), fp])),
+    presence: new Map(presence.map((row) => [keyOf(row.projectKey, row.sessionId), row])),
     cloneKey:
       projectKey === null || cloneSessionId === null
         ? null
@@ -248,15 +268,15 @@ async function sessionJobExclusion(
   }
   const key = keyOf(job.projectKey, job.sessionId);
   if (ctx.graveKeys.has(key)) return 'grave';
-  const footprint = ctx.footprints.get(key);
+  const present = ctx.presence.get(key);
   if (job.sessionPurgedAt !== undefined) {
-    return footprint === undefined || footprint.rows === 0 ? 'already_purged' : undefined;
+    return present === undefined ? 'already_purged' : undefined;
   }
   const check = await ports.managers.retentionCheckOf(job.id, { updatedBefore: before });
   if (check.kind === 'excluded') return check.reason;
   if (check.kind === 'missing') return 'unreadable_job';
-  if (footprint === undefined || footprint.rows === 0) return 'no_rows';
-  if (footprint.updatedAt !== null && Date.parse(footprint.updatedAt) >= Date.parse(before)) {
+  if (present === undefined) return 'no_rows';
+  if (present.updatedAt !== null && Date.parse(present.updatedAt) >= Date.parse(before)) {
     return 'not_old_enough';
   }
   return undefined;
@@ -270,11 +290,9 @@ async function planSessionEntries(
   const before = beforeOf(nowMs, days);
   if (days === 0) return emptyPlan(days, before, 'disabled');
   const { ports } = settings;
-  const tail = ports.stores.sessionTranscriptTail;
-  if (tail?.sessionFootprints === undefined || tail.purgeSession === undefined) {
-    return emptyPlan(days, before, 'unsupported');
-  }
-  const ctx = await loadSessionContext(ports, await tail.sessionFootprints());
+  const tail = purgeableTail(ports);
+  if (tail === undefined) return emptyPlan(days, before, 'unsupported');
+  const ctx = await loadSessionContext(ports, tail);
   const excluded: Record<string, number> = {};
   const passed = new Map<string, Job[]>();
   const failedKeys = new Set<string>();
@@ -291,38 +309,59 @@ async function planSessionEntries(
       failedKeys.add(keyOf(job.projectKey!, job.sessionId!));
     }
   }
-  const eligible: (SessionCandidate & { priority: number; at: number })[] = [];
+  const eligible: {
+    jobIds: string[];
+    projectKey: string;
+    sessionId: string;
+    priority: number;
+    at: number;
+  }[] = [];
   for (const [key, jobs] of passed) {
     if (failedKeys.has(key)) {
       for (let i = 0; i < jobs.length; i += 1) bump(excluded, 'shared_session');
       continue;
     }
-    const footprint = ctx.footprints.get(key);
+    const present = ctx.presence.get(key);
     const first = jobs[0]!;
     eligible.push({
       jobIds: jobs.map((job) => job.id),
       projectKey: first.projectKey!,
       sessionId: first.sessionId!,
-      rows: footprint?.rows ?? 0,
-      bytes: footprint?.bytes ?? 0,
       // 印が立っている（前回消す途中で落ちた）ものを先に消す
       priority: jobs.some((job) => job.sessionPurgedAt !== undefined) ? 0 : 1,
-      at: Date.parse(footprint?.updatedAt ?? first.updatedAt),
+      at: Date.parse(present?.updatedAt ?? first.updatedAt),
     });
   }
   eligible.sort((a, b) => a.priority - b.priority || a.at - b.at);
   const max = settings.maxSessions ?? RECORD_RETENTION_SESSION_MAX_COUNT;
-  return {
-    days,
-    before,
+  // 行数と大きさは今回選ぶ分だけ、1鍵ずつ数える（全セッションを1文で数えると表の大きさに比例して期限を越えた）。
+  // 1鍵が数えられなくても、その鍵だけを外して残りは進める: 1件の失敗で全部を止めると、生ログが1行も減らないまま毎日同じ所で止まる。
+  // 外した鍵は消さない（印も立てない）ので、次の回にまた先頭から数え直す
+  const selected: SessionCandidate[] = [];
+  for (const item of eligible.slice(0, max)) {
+    let footprint;
+    try {
+      footprint = await tail.sessionFootprint({
+        projectKey: item.projectKey,
+        sessionId: item.sessionId,
+      });
+    } catch {
+      for (let i = 0; i < item.jobIds.length; i += 1) bump(excluded, 'unmeasured');
+      continue;
+    }
     // 並べ替えの材料（priority / at）は載せない
-    selected: eligible.slice(0, max).map((item) => ({
+    selected.push({
       jobIds: item.jobIds,
       projectKey: item.projectKey,
       sessionId: item.sessionId,
-      rows: item.rows,
-      bytes: item.bytes,
-    })),
+      rows: footprint.rows,
+      bytes: footprint.bytes,
+    });
+  }
+  return {
+    days,
+    before,
+    selected,
     deferred: Math.max(0, eligible.length - max),
     excluded,
   };
@@ -470,11 +509,9 @@ export async function executeRecordRetention(
       }
     }
     if (error === undefined && stoppedBy === undefined && plan.sessionEntries.selected.length > 0) {
-      const tail = ports.stores.sessionTranscriptTail;
-      if (tail?.purgeSession === undefined || tail.sessionFootprints === undefined) {
-        throw new Error('生ログの預け先が消す口を持たない');
-      }
-      const ctx = await loadSessionContext(ports, await tail.sessionFootprints());
+      const tail = purgeableTail(ports);
+      if (tail === undefined) throw new Error('生ログの預け先が消す口を持たない');
+      const ctx = await loadSessionContext(ports, tail);
       for (const candidate of plan.sessionEntries.selected) {
         if (stopped()) break;
         const key = keyOf(candidate.projectKey, candidate.sessionId);

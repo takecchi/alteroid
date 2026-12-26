@@ -27,6 +27,7 @@ export const RECORD_RETENTION_EXCLUSION_LABELS = {
   no_session_key: 'セッションの鍵（sessionId / projectKey）が無い',
   unreadable_job: '読めない台帳の行',
   no_rows: '消す行が無い',
+  unmeasured: '行数と大きさを数えられなかった（次の回にやり直す）',
   already_purged: '消し済み',
   shared_session: '同じセッションを持つ別の委譲が対象外',
   changed_since_plan: '計画の後で状態が変わった',

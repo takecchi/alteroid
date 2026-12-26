@@ -1,3 +1,4 @@
+import { and, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { Db } from './db.js';
@@ -28,23 +29,89 @@ async function seed(): Promise<void> {
   await stores.sessionStore.append(OTHER, [{ type: 'user', uuid: 'other-1', text: 'd' }]);
 }
 
-describe('PgSessionStore.sessionFootprints() — 本文を読まずにセッションごとの大きさを数える', () => {
+describe('PgSessionStore.sessionPresence() — 渡した鍵のうち生ログが残っている鍵と索引の時刻を引く', () => {
+  it('渡した鍵だけを返し、渡していない鍵は行があっても返さない', async () => {
+    await seed();
+
+    const presence = await stores.sessionStore.sessionPresence([KEY]);
+
+    expect(presence).toHaveLength(1);
+    expect(presence[0]).toMatchObject({ projectKey: 'proj-1', sessionId: 'sess-1' });
+    // 索引（`sessions`）は主と子で別の行だが、時刻は鍵ごとの最新に1つへまとまる
+    expect(presence[0]?.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
+
+  it('索引の時刻は主と子のうち最新の行のもの', async () => {
+    await seed();
+    await db
+      .update(sessions)
+      .set({ updatedAt: new Date('2026-01-01T00:00:00.000Z') })
+      .where(and(eq(sessions.sessionId, 'sess-1'), eq(sessions.subpath, '')));
+    await db
+      .update(sessions)
+      .set({ updatedAt: new Date('2026-02-01T00:00:00.000Z') })
+      .where(and(eq(sessions.sessionId, 'sess-1'), eq(sessions.subpath, 'subagents/agent-1')));
+
+    const [row] = await stores.sessionStore.sessionPresence([KEY]);
+
+    expect(row?.updatedAt).toBe('2026-02-01T00:00:00.000Z');
+  });
+
+  it('行の無い鍵・NUL を含む鍵は返さず、同じ鍵を重ねて渡しても1行', async () => {
+    await seed();
+
+    const presence = await stores.sessionStore.sessionPresence([
+      KEY,
+      KEY,
+      OTHER,
+      { projectKey: 'proj-1', sessionId: 'never-written' },
+      { projectKey: 'proj-1', sessionId: 'sess\u00001' },
+    ]);
+
+    expect(presence.map((row) => row.sessionId).sort()).toEqual(['sess-1', 'sess-2']);
+  });
+
+  it('索引（sessions）の行が無くても、生ログが残っていれば時刻 null で返す', async () => {
+    await seed();
+    await db.delete(sessions).where(eq(sessions.sessionId, 'sess-2'));
+
+    expect(await stores.sessionStore.sessionPresence([OTHER])).toEqual([
+      { projectKey: 'proj-1', sessionId: 'sess-2', updatedAt: null },
+    ]);
+  });
+
+  it('1文の束（500鍵）を越える数の鍵を渡しても、束の境の向こうの鍵を落とさない', async () => {
+    await seed();
+    const filler = Array.from({ length: 1_000 }, (_, i) => ({
+      projectKey: 'proj-1',
+      sessionId: `missing-${i}`,
+    }));
+
+    const presence = await stores.sessionStore.sessionPresence([...filler, KEY, OTHER]);
+
+    expect(presence.map((row) => row.sessionId).sort()).toEqual(['sess-1', 'sess-2']);
+  });
+
+  it('鍵を渡さなければ空', async () => {
+    await seed();
+    expect(await stores.sessionStore.sessionPresence([])).toEqual([]);
+  });
+});
+
+describe('PgSessionStore.sessionFootprint() — 本文を読まずに1つの鍵の大きさを数える', () => {
   it('主と子（subpath）の行を1つの鍵にまとめ、別の鍵とは混ぜない', async () => {
     await seed();
 
-    const footprints = await stores.sessionStore.sessionFootprints();
+    const main = await stores.sessionStore.sessionFootprint(KEY);
+    const other = await stores.sessionStore.sessionFootprint(OTHER);
 
-    const byKey = new Map(footprints.map((fp) => [`${fp.projectKey}/${fp.sessionId}`, fp]));
-    expect(byKey.get('proj-1/sess-1')?.rows).toBe(3);
-    expect(byKey.get('proj-1/sess-2')?.rows).toBe(1);
-    expect(byKey.get('proj-1/sess-1')?.bytes).toBeGreaterThan(0);
-    // 索引（`sessions`）は主と子で別の行だが、時刻は鍵ごとの最新に1つへまとまる
-    expect(byKey.get('proj-1/sess-1')?.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
-    expect(footprints).toHaveLength(2);
+    expect(main.rows).toBe(3);
+    expect(main.bytes).toBeGreaterThan(0);
+    expect(other.rows).toBe(1);
   });
 
-  it('行が無ければ空', async () => {
-    expect(await stores.sessionStore.sessionFootprints()).toEqual([]);
+  it('行が無ければ 0 行・0 バイト', async () => {
+    expect(await stores.sessionStore.sessionFootprint(KEY)).toEqual({ rows: 0, bytes: 0 });
   });
 });
 
