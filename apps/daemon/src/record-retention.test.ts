@@ -5,6 +5,7 @@ import {
   type Job,
   type JournalEntry,
   type SessionFootprint,
+  type SessionPresence,
   type SessionTranscriptTail,
   type Stores,
 } from '@alteroid/core';
@@ -49,11 +50,20 @@ function job(id: string, over: Partial<Job> = {}): Job {
   };
 }
 
+/** 偽の預け先が持つ、(projectKey, sessionId) ごとの行数・大きさ・索引の時刻。 */
+type FakeSession = SessionFootprint & SessionPresence;
+
 /** メモリの生ログの預け先。(projectKey, sessionId) ごとの行数・大きさ・索引の時刻だけを持つ。 */
-function fakeTail(initial: SessionFootprint[]) {
+function fakeTail(initial: FakeSession[]) {
   const rows = new Map(initial.map((fp) => [`${fp.projectKey}/${fp.sessionId}`, { ...fp }]));
   const purged: string[] = [];
-  const control = { failOn: undefined as string | undefined };
+  const control = {
+    failOn: undefined as string | undefined,
+    failMeasureOn: new Set<string>(),
+    presenceKeys: [] as string[][],
+    failPresence: false,
+    measured: [] as string[],
+  };
   const tail = {
     async readTail() {
       return null;
@@ -61,8 +71,25 @@ function fakeTail(initial: SessionFootprint[]) {
     async measureSize() {
       return null;
     },
-    async sessionFootprints() {
-      return [...rows.values()].map((fp) => ({ ...fp }));
+    async sessionPresence(keys: readonly { projectKey: string; sessionId: string }[]) {
+      control.presenceKeys.push(keys.map((key) => key.sessionId));
+      if (control.failPresence) {
+        throw new Error('PostgreSQL の問い合わせが 30000ms 以内に返らなかった');
+      }
+      return keys.flatMap((key) => {
+        const fp = rows.get(`${key.projectKey}/${key.sessionId}`);
+        return fp === undefined || fp.rows === 0
+          ? []
+          : [{ projectKey: fp.projectKey, sessionId: fp.sessionId, updatedAt: fp.updatedAt }];
+      });
+    },
+    async sessionFootprint(key: { projectKey: string; sessionId: string }) {
+      control.measured.push(key.sessionId);
+      if (control.failMeasureOn.has(key.sessionId)) {
+        throw new Error('PostgreSQL の問い合わせが 30000ms 以内に返らなかった');
+      }
+      const fp = rows.get(`${key.projectKey}/${key.sessionId}`);
+      return { rows: fp?.rows ?? 0, bytes: fp?.bytes ?? 0 };
     },
     async purgeSession(key: { projectKey: string; sessionId: string }) {
       const id = `${key.projectKey}/${key.sessionId}`;
@@ -76,11 +103,11 @@ function fakeTail(initial: SessionFootprint[]) {
   return { tail, rows, purged, control };
 }
 
-function footprint(sessionId: string, updatedAt: Date, rows = 3, bytes = 3000): SessionFootprint {
+function footprint(sessionId: string, updatedAt: Date, rows = 3, bytes = 3000): FakeSession {
   return { projectKey: PROJECT, sessionId, rows, bytes, updatedAt: updatedAt.toISOString() };
 }
 
-function setup(footprints: SessionFootprint[] = [], over: Partial<RecordRetentionSettings> = {}) {
+function setup(footprints: FakeSession[] = [], over: Partial<RecordRetentionSettings> = {}) {
   const stores = createMemoryStores();
   const managers = createManagerPool({
     stores,
@@ -535,6 +562,74 @@ describe('session_entries — 委譲の生ログ', () => {
     expect(purged).toEqual(['sess-mgr-c', 'sess-mgr-a']);
     expect(entry.records?.sessionEntries.deferred).toBe(1);
     expect(entry.stoppedBy).toBe('max_rows');
+  });
+
+  it('行数と大きさは今回選ぶ分の鍵だけを数え、残っているかは委譲の鍵だけに聞く（全セッションを数えない）', async () => {
+    const { stores, settings, control } = setup([
+      footprint('sess-mgr-a', ago(30)),
+      footprint('sess-mgr-b', ago(25)),
+      footprint('sess-mgr-c', ago(20)),
+      // 委譲の台帳に無いセッション（クローンの生ログなど）
+      footprint('sess-orphan', ago(40)),
+    ]);
+    await stores.jobs.putJob(job('mgr-a'));
+    await stores.jobs.putJob(job('mgr-b'));
+    await stores.jobs.putJob(job('mgr-c'));
+
+    await runJournalRetentionOnce({
+      journal: stores.journal,
+      mode: 'dry',
+      days: DAYS,
+      maxRows: 1000,
+      now: () => NOW,
+      records: { ...settings, maxSessions: 2 },
+    });
+
+    expect(control.measured).toEqual(['sess-mgr-a', 'sess-mgr-b']);
+    expect(control.presenceKeys.flat().sort()).toEqual(['sess-mgr-a', 'sess-mgr-b', 'sess-mgr-c']);
+  });
+
+  it('生ログの対象を決められなくても、退避は消し、error には生ログの分だけを書く', async () => {
+    const { stores, run, purged, control } = setup([footprint('sess-mgr-a', ago(20))]);
+    await stores.jobs.putJob(job('mgr-a'));
+    const body = await putArchive(stores, 'old-clone', ago(20));
+    control.failPresence = true;
+
+    const { entry } = await run();
+
+    expect(await isBodyKept(stores, body)).toBe(false);
+    expect(entry.records?.archive.deleted.count).toBe(1);
+    expect(purged).toEqual([]);
+    expect(entry.records?.sessionEntries.target.count).toBe(0);
+    expect(entry.error).toMatch(/^生ログの対象を決められなかった: .*30000ms/);
+    expect(entry.error).not.toMatch(/退避/);
+  });
+
+  it('1つの鍵が数えられなくても、その鍵だけを外して残りは消し、外した鍵は次の回に消す', async () => {
+    const { stores, run, purged, rows, control } = setup([
+      footprint('sess-mgr-a', ago(30)),
+      footprint('sess-mgr-b', ago(25)),
+    ]);
+    await stores.jobs.putJob(job('mgr-a'));
+    await stores.jobs.putJob(job('mgr-b'));
+    control.failMeasureOn.add('sess-mgr-a');
+
+    const first = await run();
+
+    expect(first.entry.error).toBeUndefined();
+    expect(purged).toEqual(['sess-mgr-b']);
+    expect(first.entry.records?.sessionEntries.excluded).toEqual({ unmeasured: 1 });
+    expect(first.entry.records?.sessionEntries.deleted.count).toBe(1);
+    // 数えられなかった鍵は印も立てず、行も残す
+    expect((await stores.jobs.getJob('mgr-a'))?.sessionPurgedAt).toBeUndefined();
+    expect(rows.has(`${PROJECT}/sess-mgr-a`)).toBe(true);
+
+    control.failMeasureOn.clear();
+    const second = await run();
+
+    expect(purged).toEqual(['sess-mgr-b', 'sess-mgr-a']);
+    expect(second.entry.records?.sessionEntries.excluded).toEqual({ already_purged: 1 });
+    expect(rows.size).toBe(0);
   });
 
   it('生ログの預け先が消す口を持たない構成（fs）は unsupported と書き、何も消さない', async () => {

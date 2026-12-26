@@ -1923,10 +1923,21 @@ export interface SessionTranscriptTail {
   loadForResume?(key: LostSessionGrave): Promise<ResumeSeedLoad | null>;
 
   /**
-   * 保持期間の掃除（`apps/daemon/src/record-retention.ts`）が、消す対象を選ぶために、預かっている生ログを (projectKey, sessionId) ごとに数える。
-   * 主と子（subpath）の全行を合わせる。本文は読まない。省略可能: 対応しない預かり先では掃除が走らない（`unsupported`）。
+   * 保持期間の掃除（`apps/daemon/src/record-retention.ts`）が、消す対象を選ぶために、渡した (projectKey, sessionId) のうち
+   * 生ログが1行でも残っている鍵と、その索引（`sessions`）の最新時刻を引く。主と子（subpath）を合わせる。行は数えず、本文も読まない。
+   * 行の無い鍵は返さない。NUL を含む鍵は返さない。
+   * 預かっている全セッションを数える形にしない: 生ログの表は保持で削る前提の大きな表で、全行を集計すると問い合わせの期限（30 秒）を越えて
+   * 掃除が丸ごと止まった（2026-12-25 の本番）。数えるのは消すと決めた鍵だけ（{@link sessionFootprint}）。
+   * 省略可能: 対応しない預かり先では掃除が走らない（`unsupported`）。
    */
-  sessionFootprints?(): Promise<SessionFootprint[]>;
+  sessionPresence?(keys: readonly LostSessionGrave[]): Promise<SessionPresence[]>;
+
+  /**
+   * 1つの (projectKey, sessionId) の主と子（subpath）の全行の、行数と大きさを数える。本文は読まない。
+   * 保持期間の掃除が、消すと決めた鍵の記録（plan の `rows` / `bytes`）を作るためだけに呼ぶ。行が無ければ 0 行・0 バイト。
+   * 省略可能: 対応しない預かり先では掃除が走らない（`unsupported`）。
+   */
+  sessionFootprint?(key: LostSessionGrave): Promise<SessionFootprint>;
 
   /**
    * (projectKey, sessionId) の主と子（subpath）の全行と、索引（`sessions`）の行を**1トランザクションで**消す。
@@ -1936,16 +1947,20 @@ export interface SessionTranscriptTail {
   purgeSession?(key: LostSessionGrave): Promise<SessionPurge>;
 }
 
-/** {@link SessionTranscriptTail.sessionFootprints} の1行。 */
-export interface SessionFootprint {
+/** {@link SessionTranscriptTail.sessionPresence} の1行。生ログが残っている鍵だけが載る。 */
+export interface SessionPresence {
   projectKey: string;
   sessionId: string;
+  /** `sessions.updated_at` の最新（そのキーの全 subpath）。索引の行が無ければ `null` */
+  updatedAt: string | null;
+}
+
+/** {@link SessionTranscriptTail.sessionFootprint} の結果。 */
+export interface SessionFootprint {
   /** 主と子の行数の合計 */
   rows: number;
   /** `line_bytes` の合計（未判定の行は格納上の大きさで補う） */
   bytes: number;
-  /** `sessions.updated_at` の最新（そのキーの全 subpath）。索引の行が無ければ `null` */
-  updatedAt: string | null;
 }
 
 /** {@link SessionTranscriptTail.purgeSession} の結果。 */

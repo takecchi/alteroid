@@ -10,6 +10,7 @@ import type {
   LostSessionGrave,
   ResumeSeedLoad,
   SessionFootprint,
+  SessionPresence,
   SessionPurge,
   SessionTranscriptTail,
 } from '@alteroid/core';
@@ -17,7 +18,7 @@ import type { SessionKey, SessionStore, SessionStoreEntry } from '@anthropic-ai/
 import { and, asc, desc, eq, gt, isNull, lt, lte, ne, or, gte, sql } from 'drizzle-orm';
 
 import type { Db } from './db.js';
-import { stripNulls, toNumber } from './db.js';
+import { rowsOf, stripNulls, toIso, toNumber } from './db.js';
 import { STATEMENT_TIMEOUT_MS, withStatementTimeout } from './footprint.js';
 import { sessionEntries, sessions } from './schema.js';
 
@@ -28,6 +29,8 @@ const TAIL_FIRST_BATCH_ROWS = 16;
 const BACKFILL_STATEMENT_TIMEOUT_MS = 10_000;
 // 埋め直しの1束の予算（entry の格納上の大きさ）。`pg_column_size` は圧縮後で実体より小さく見えるので、JS へ戻すと数倍になりうる前提で 8MB に絞った
 const BACKFILL_BATCH_BYTES = 8 * 1024 * 1024;
+// 生ログが残っているかを1文で確かめる鍵の数。1鍵は索引を1回引くだけなので、1文の費用は鍵の数に比例して小さい
+const PRESENCE_BATCH_KEYS = 500;
 
 function hasKeyNul(key: { projectKey: string; sessionId: string; subpath?: string }): boolean {
   return (
@@ -398,43 +401,67 @@ export class PgSessionStore implements SessionStore, SessionTranscriptTail {
     });
   }
 
-  // 本文を読まずに数える。2文に分ける: `sessions` と結合すると、行数が subpath の数だけ掛かって数え間違えるため。
+  // 鍵ごとに `exists` で1行だけ確かめる（`session_entries_key_idx` の先頭2列に乗る）: 全行を group by すると、表の大きさに比例して
+  // 問い合わせの期限（30 秒）を越え、保持の掃除が丸ごと止まった（2026-12-25 の本番）。時刻も鍵ごとに `sessions` の主キーで引く。
+  // 束に分ける: 鍵の数は委譲の数だけ増え、1文の引数の配列を際限なく大きくしないため。
+  async sessionPresence(keys: readonly LostSessionGrave[]): Promise<SessionPresence[]> {
+    const unique = new Map<string, LostSessionGrave>();
+    for (const key of keys) {
+      if (hasKeyNul(key)) continue;
+      unique.set(`${key.projectKey}\u0000${key.sessionId}`, key);
+    }
+    const all = [...unique.values()];
+    const found: SessionPresence[] = [];
+    for (let start = 0; start < all.length; start += PRESENCE_BATCH_KEYS) {
+      const batch = all.slice(start, start + PRESENCE_BATCH_KEYS);
+      const result = await this.#db.execute(sql`
+        select k.project_key as "projectKey", k.session_id as "sessionId",
+          (select max(${sessions.updatedAt}) from ${sessions}
+            where ${sessions.projectKey} = k.project_key and ${sessions.sessionId} = k.session_id) as "updatedAt"
+        from unnest(${sql.param(batch.map((key) => key.projectKey))}::text[], ${sql.param(batch.map((key) => key.sessionId))}::text[])
+          as k(project_key, session_id)
+        where exists (
+          select 1 from ${sessionEntries}
+          where ${sessionEntries.projectKey} = k.project_key and ${sessionEntries.sessionId} = k.session_id
+        )
+      `);
+      for (const row of rowsOf(result) as {
+        projectKey: string;
+        sessionId: string;
+        updatedAt: Date | string | null;
+      }[]) {
+        found.push({
+          projectKey: row.projectKey,
+          sessionId: row.sessionId,
+          updatedAt: row.updatedAt === null ? null : toIso(row.updatedAt),
+        });
+      }
+    }
+    return found;
+  }
+
+  // 本文を読まずに数える。鍵1つ分だけ（`session_entries_key_idx` の範囲）なので、表全体の大きさに比例しない。
   // `line_bytes` が無い行（未判定）は格納上の大きさで補う（0 にすると、埋め直しの前は大きさを過小に言う）
-  async sessionFootprints(): Promise<SessionFootprint[]> {
-    const entryRows = await this.#db
+  async sessionFootprint(key: LostSessionGrave): Promise<SessionFootprint> {
+    if (hasKeyNul(key)) return { rows: 0, bytes: 0 };
+    const [row] = await this.#db
       .select({
-        projectKey: sessionEntries.projectKey,
-        sessionId: sessionEntries.sessionId,
         rows: sql<number | string>`count(*)`,
         bytes: sql<
           number | string | null
         >`sum(coalesce(${sessionEntries.lineBytes}, pg_column_size(${sessionEntries.entry})))`,
       })
       .from(sessionEntries)
-      .groupBy(sessionEntries.projectKey, sessionEntries.sessionId);
-    const indexRows = await this.#db
-      .select({
-        projectKey: sessions.projectKey,
-        sessionId: sessions.sessionId,
-        updatedAt: sql<Date | string | null>`max(${sessions.updatedAt})`,
-      })
-      .from(sessions)
-      .groupBy(sessions.projectKey, sessions.sessionId);
-    const updatedAtOf = new Map<string, string>();
-    for (const row of indexRows) {
-      if (row.updatedAt === null) continue;
-      updatedAtOf.set(
-        `${row.projectKey}\u0000${row.sessionId}`,
-        new Date(row.updatedAt).toISOString(),
+      .where(
+        and(
+          eq(sessionEntries.projectKey, key.projectKey),
+          eq(sessionEntries.sessionId, key.sessionId),
+        ),
       );
-    }
-    return entryRows.map((row) => ({
-      projectKey: row.projectKey,
-      sessionId: row.sessionId,
-      rows: toNumber(row.rows),
-      bytes: row.bytes === null ? 0 : toNumber(row.bytes),
-      updatedAt: updatedAtOf.get(`${row.projectKey}\u0000${row.sessionId}`) ?? null,
-    }));
+    return {
+      rows: row === undefined ? 0 : toNumber(row.rows),
+      bytes: row === undefined || row.bytes === null ? 0 : toNumber(row.bytes),
+    };
   }
 
   // `delete()` を subpath ごとに呼ばない: 途中で落ちると主だけ消えて子が残る。全 subpath を1つのトランザクションで消す。

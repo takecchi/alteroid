@@ -18,6 +18,7 @@ import { startPeriodicRun } from './periodic-runner.js';
 import {
   executeRecordRetention,
   planRecordRetention,
+  recordPlanErrors,
   recordsOfPlan,
   type RecordRetentionPlan,
   type RecordRetentionRecords,
@@ -213,6 +214,7 @@ export async function runJournalRetentionOnce(
       recordPlan = await planRecords();
       if (recordSettings !== undefined && recordPlan !== undefined) {
         records = recordsOfPlan(recordSettings, recordPlan);
+        for (const message of recordPlanErrors(recordPlan)) addError(message);
       }
     } else {
       // 上限は区分ごとに按分する: 先頭の区分（計測）が上限を使い切ると、行数の大半を占める tool_use がいつまでも消えないため。
@@ -307,6 +309,10 @@ export async function runJournalRetentionOnce(
         else if (execution.deferred) stoppedBy ??= 'max_rows';
       } else if (recordSettings !== undefined && recordPlan !== undefined) {
         records = recordsOfPlan(recordSettings, recordPlan);
+      }
+      // 消した後に足す: 先に足すと `error` が立ち、決められた側の種類まで消すのを止めてしまう
+      if (recordPlan !== undefined) {
+        for (const message of recordPlanErrors(recordPlan)) addError(message);
       }
     }
   } catch (cause) {
