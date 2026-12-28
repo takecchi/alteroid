@@ -1648,6 +1648,12 @@ export interface ManagerRecord {
     count: number;
     /** 長引きの知らせをクローンへ出した時刻。有るあいだは同じ episode で再度出さない。通ったら refusal ごと消える。 */
     prolongedNotifiedAt?: number;
+    /**
+     * 最後に断られた引き取りを挑んだ器（`#claimForResume` の `runner.runnerId`）。
+     * 移送をやめたときに片付けてよいのは移送の挑み（委譲の宛先 `job.runnerId` 以外の器からの挑み）で積んだ断りだけで、
+     * 宛先の器自身の挑みで積んだ断り（宛先が名乗っていても別の器の貸し出しに断られ続ける `held`・台帳に書けない `persist-failed`）は片付けない。
+     */
+    claimantRunnerId: string;
   };
   /**
    * `#resume()` は応答が返るまで倒れたかどうかを知らないので、呼び出し元が resume より前に組み立てる

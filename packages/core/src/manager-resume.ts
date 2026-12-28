@@ -230,6 +230,7 @@ export class ManagerResume {
     kind: LeaseRefusalKind,
     detail: string,
     now: number,
+    claimantRunnerId: string,
     extra: { claimableAt?: number } = {},
   ): void {
     const prior = record.leaseRefusal;
@@ -237,6 +238,7 @@ export class ManagerResume {
     const next: NonNullable<ManagerRecord['leaseRefusal']> = {
       detail,
       kind,
+      claimantRunnerId,
       ...extra,
       since: episode?.since ?? now,
       count: (episode?.count ?? 0) + 1,
@@ -257,7 +259,24 @@ export class ManagerResume {
     this.#noteProlonged(record.job.id, kind, next, now);
   }
 
-  /** 通った（引き取れた）。長引きを知らせた episode に限り「解けた」を1回言う。 */
+  /**
+   * 関門を通らないまま挑み直しが止んだときの片付け（取り直しの梯子 `ManagerReattach#reattach` から呼ぶ）。
+   * 消さないと、挑み直しが止んだ後も始まりの時刻と回数が像に残り、ずっと後の別の断り1回で「N 分以上断られ続けている」と
+   * 事実と違う長引きを知らせる（器が名簿から一時的に外れて名乗り直すたびに起きる）。残った断りは無音の見張りもその委譲から外し続ける。
+   * - `relocationOnly: true`（移送の元の器が名乗り直して、移送をやめた）: 移送の挑みで積んだ断り（`claimantRunnerId` が宛先以外）だけを片付ける。
+   *   宛先の器自身の挑みが別の器の貸し出しに断られ続けている場面は、宛先が名乗っていても長引きとして知らせるべきなので残す。
+   * - `relocationOnly: false`（器が委譲を抱えていると答えた）: 引き取る相手がもう居ないので、どの器の挑みで積んだ断りも片付ける。
+   * `ambiguous` は触らない: 併存の「解けた」は runner 単位の別の経路（`noteAmbiguousResolved`）が持つ。
+   * 片付けの入口は `#clearRefusal` 1つに寄せる（長引きを知らせた episode なら、引き取れたときと同じ「解けた」で閉じる）。
+   */
+  clearRefusalWithoutClaim(record: ManagerRecord, options: { relocationOnly: boolean }): void {
+    const refusal = record.leaseRefusal;
+    if (refusal === undefined || refusal.kind === 'ambiguous') return;
+    if (options.relocationOnly && refusal.claimantRunnerId === record.job.runnerId) return;
+    this.#clearRefusal(record, this.#now());
+  }
+
+  /** 通った（引き取れた）か、関門を通らないまま挑み直しが止んだ（`clearRefusalWithoutClaim`）。長引きを知らせた episode に限り「解けた」を1回言う。 */
   #clearRefusal(record: ManagerRecord, now: number): void {
     const prior = record.leaseRefusal;
     delete record.leaseRefusal;
@@ -324,7 +343,7 @@ export class ManagerResume {
     if (!mayClaim(verdict)) {
       // 未知の判定が増えて落ちてきても `ambiguous`（時間では解けない側）に倒す: `mayClaim` の「名指ししなかった判定は断る」と同じ安全側。
       const kind: LeaseRefusalKind = verdict.kind === 'held' ? 'held' : 'ambiguous';
-      this.#recordRefusal(record, kind, describeVerdict(verdict), now, {
+      this.#recordRefusal(record, kind, describeVerdict(verdict), now, runner.runnerId, {
         ...(verdict.kind === 'held' ? { claimableAt: verdict.claimableAt } : {}),
       });
       if (kind === 'ambiguous') {
@@ -371,6 +390,7 @@ export class ManagerResume {
         'persist-failed',
         `貸し出しを台帳へ書けなかったので引き取らない（書けないまま走らせると、次の契機が同じ委譲を無条件で奪える）: ${reasonOf(error)}`,
         now,
+        runner.runnerId,
       );
       return false;
     }

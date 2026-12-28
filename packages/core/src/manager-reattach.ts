@@ -51,6 +51,7 @@ interface ManagerReattachDeps {
     | 'hasNotifiedAmbiguous'
     | 'noteAmbiguousSighting'
     | 'noteAmbiguousResolved'
+    | 'clearRefusalWithoutClaim'
   >;
   resumeWindows: Pick<ResumeEventWindows, 'openRelocation' | 'openSameRunner' | 'close'>;
   restored: Pick<RestoredWindows, 'notify'>;
@@ -244,6 +245,12 @@ export class ManagerReattach {
         if (alive.has(job.id)) {
           this.#reattachBusyRetries.delete(job.id);
           const livingState = listing.states.find((state) => state.managerId === job.id);
+          // 器が抱えていると答えた（状態まで読めた）委譲は、もう誰も引き取りを挑まないので、関門の断りの記録を片付ける。
+          // 状態を読めなかった委譲（`unreadableIds`）では片付けない: 「居る」側に数えるのは壊さないためで、抱えていると確かめたわけではない。
+          const known = this.#records.get(job.id);
+          if (livingState !== undefined && known !== undefined) {
+            this.#resumeCore.clearRefusalWithoutClaim(known, { relocationOnly: false });
+          }
           if (
             livingState !== undefined &&
             job.runnerId !== undefined &&
@@ -259,7 +266,16 @@ export class ManagerReattach {
         if (job.runnerId === undefined) continue;
         const relocating = job.runnerId !== runnerId;
         // 移送してよいのは記録された宛先が `lost` または `vacating` のときだけ: `unreachable`（まだ開けていない）は抱えている仕事が無く、名簿に行が無い（＝確かめられていない）ときは移送しない。
-        if (relocating && !this.#shouldRelocateFrom(job.runnerId)) continue;
+        if (relocating && !this.#shouldRelocateFrom(job.runnerId)) {
+          // 元の器が名乗り直した（`lost` / `vacating` でなくなった）ので移送をやめる。移送の挑みで積んだ断りはここで片付ける:
+          // 梯子はこの周で止まり、関門を通らないので `#claimForResume` の片付けには届かない。元の器の `hello` は SSE が
+          // 繋がったままなら来ず（名簿の `#markSeen` は購読者を呼ばない）、上の「抱えている」枝も通るとは限らない。
+          const known = this.#records.get(job.id);
+          if (known !== undefined) {
+            this.#resumeCore.clearRefusalWithoutClaim(known, { relocationOnly: true });
+          }
+          continue;
+        }
 
         // 一度「挑み直さない」と決めたものは自動では二度と触らない: 抜かすと、同じ runner の別ジョブの予約のたびに無意味な resume と同じ通知が繰り返される。
         if (this.#unresumable.has(job.id)) continue;
