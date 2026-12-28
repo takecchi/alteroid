@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { createManagerPool } from './manager.js';
 import { fakeRunnerClient } from './runner-client.test-support.js';
 import {
   createRunnerRegistry,
   type RunnerClient,
+  type RunnerEvent,
+  type RunnerManagerState,
   type RunnerResumeCommand,
 } from './runner-protocol.js';
 import type { Job } from './schema.js';
@@ -113,6 +115,81 @@ describe('retentionCheckOf() — 保持の掃除が消してはいけない委�
       kind: 'excluded',
       reason: 'sending',
     });
+  });
+});
+
+describe('retentionCheckOf({ excludeAttached }) — 退避の保持だけが、runner で生きているセッションを守る', () => {
+  /** runner で走っていた委譲を拾い直し、report で done にする（セッションは閉じない＝ attached のまま）。 */
+  async function attachedDone() {
+    const stores = createMemoryStores();
+    await stores.jobs.putJob(doneJob('mgr-a', { status: 'running', cwd: '/work/project' }));
+    let emit: ((event: RunnerEvent) => void) | null = null;
+    const alive: RunnerManagerState[] = [
+      {
+        liveBackgroundTasks: 0,
+        managerId: 'mgr-a',
+        status: 'running',
+        cwd: '/work/project',
+        request: '調べて',
+        waiting: [],
+        sessionId: 'sess-mgr-a',
+      },
+    ];
+    const runner = fakeRunnerClient({
+      runnerId: 'runner-primary',
+      async connect(onEvent) {
+        emit = onEvent;
+      },
+      async list() {
+        return [...alive];
+      },
+      async setProfile() {
+        return { ok: true as const };
+      },
+    });
+    // 拾い直しと report は OLD に起きた（`updatedAt` が古いまま、日数の理由に当たらない）
+    const pool = createManagerPool({
+      stores,
+      post: () => {},
+      runners: createRunnerRegistry([runner]),
+      now: () => Date.parse(OLD),
+    });
+    await pool.restore();
+    emit!({ type: 'report', managerId: 'mgr-a', text: '終わった', status: 'done' });
+    await vi.waitFor(async () => {
+      expect((await stores.jobs.getJob('mgr-a'))?.status).toBe('done');
+    });
+    return { pool, stores };
+  }
+
+  it('attached の done の像は、excludeAttached を渡すと live_session で除外される', async () => {
+    const { pool } = await attachedDone();
+
+    expect(
+      await pool.retentionCheckOf('mgr-a', { updatedBefore: BEFORE, excludeAttached: true }),
+    ).toEqual({ kind: 'excluded', reason: 'live_session' });
+  });
+
+  it('excludeAttached を渡さない判定（生ログの消去・markSessionPurged）は attached を見ない（この変更で生ログの側の条件を変えていない）', async () => {
+    const { pool } = await attachedDone();
+
+    expect(await pool.retentionCheckOf('mgr-a', { updatedBefore: BEFORE })).toEqual({ kind: 'ok' });
+  });
+
+  it('状態の理由が先: running の像は attached でも running と数える（live_session へ潰さない）', async () => {
+    const { pool } = await setup([doneJob('mgr-a', { status: 'running' })]);
+
+    expect(
+      await pool.retentionCheckOf('mgr-a', { updatedBefore: BEFORE, excludeAttached: true }),
+    ).toEqual({ kind: 'excluded', reason: 'running' });
+  });
+
+  it('runner にセッションの無い done の像（restore が載せただけ）は、excludeAttached を渡しても ok', async () => {
+    const { pool } = await setup([doneJob('mgr-a')]);
+
+    expect(
+      await pool.retentionCheckOf('mgr-a', { updatedBefore: BEFORE, excludeAttached: true }),
+    ).toEqual({ kind: 'ok' });
   });
 });
 

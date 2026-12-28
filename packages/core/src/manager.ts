@@ -1143,10 +1143,12 @@ export interface ManagerPool {
    * 保持期間の掃除（`apps/daemon/src/record-retention.ts`）が、委譲の記録（退避・生ログ）を消してよいかを、プロセスの像（無ければ台帳）で確かめる。何も書かない。
    * 消してはいけない状態（走行中・返事待ち・lost・背景処理待ち・預かりあり・枠待ち・送信中・resume 中）は理由を返す。
    * `updatedBefore` を渡すと、`job.updatedAt` がそれ以降の委譲は `not_old_enough`。
+   * `excludeAttached` を渡すと、状態の理由に当たらなくても、runner でセッションが生きている像（`attached`）は `live_session`。
+   * 渡すのは退避の保持だけ（生ログの消去と `markSessionPurged` の条件は変えない）。
    */
   retentionCheckOf(
     managerId: string,
-    options?: { updatedBefore?: string },
+    options?: { updatedBefore?: string; excludeAttached?: boolean },
   ): Promise<RetentionCheck>;
   /**
    * 委譲の生ログ（session_entries）を消す前の印（`Job.sessionPurgedAt`）を、条件を確かめてから立てる。台帳はプロセスが像を持つので、外から `putJob` せずここを通す。
@@ -4117,7 +4119,7 @@ class Pool implements ManagerPool {
 
   async retentionCheckOf(
     managerId: string,
-    options: { updatedBefore?: string } = {},
+    options: { updatedBefore?: string; excludeAttached?: boolean } = {},
   ): Promise<RetentionCheck> {
     // `#load` を使わない: 終端の委譲の像を `#records` へ積み続けない（`#retire` の逆）
     const job = this.#records.get(managerId)?.job ?? (await this.#findJob(managerId));
@@ -4125,7 +4127,13 @@ class Pool implements ManagerPool {
     // 読んだ後の `await` の間に像が現れたら、そちらが新しい
     const current = this.#records.get(managerId)?.job ?? job;
     const reason = this.#retentionExclusionOf(managerId, current, options.updatedBefore);
-    return reason === undefined ? { kind: 'ok' } : { kind: 'excluded', reason };
+    if (reason !== undefined) return { kind: 'excluded', reason };
+    // 状態の理由より後に見る: `running` の像も `attached` を持つので、先に見ると状態ごとの数え分けが `live_session` へ潰れる。
+    // `#retentionExclusionOf` へ入れない: `markSessionPurged` と生ログの消去も同じ判定を使い、そちらの条件は変えないため
+    if (options.excludeAttached === true && this.#records.get(managerId)?.attached === true) {
+      return { kind: 'excluded', reason: 'live_session' };
+    }
+    return { kind: 'ok' };
   }
 
   // 同期で判定する: 呼び出し側（`markSessionPurged`）が判定から印を立てるまでを `await` で割らないため。
