@@ -161,4 +161,32 @@ describe('manager_list: usageStoppedAt の注記は status で言い分ける（
       '起こし直すには manager_send で resume を試みるしかなく、届く保証は無い',
     );
   });
+
+  // #7048: 預かりがあっても manager_send は resume を試すようになった。起こし直しの手を「manager_send しかない」と言わず、
+  // 自動の起こし直しと manager_send のどちらで起きても預かった順に届くことを、同じ行で1回で読める形にする
+  it.each(['failed', 'lost'] as const)(
+    'status: %s では、自動の起こし直しと manager_send の両方を言い、預かりがあればどちらでも届くと言う',
+    async (status) => {
+      const h = harness();
+      await h.call('manager_start', { request: 'A' });
+      const target = h.managers[0];
+      if (!target) throw new Error('準備に失敗');
+      target.usageStoppedAt = '2026-09-25T01:23:45.000Z';
+      target.status = status;
+
+      const withoutHeld = await h.call('manager_list', {});
+      expect(withoutHeld).toContain('枠の起こし直し（鍵の回転・周期の掃き）が resume で起こし直す');
+      expect(withoutHeld).toContain(
+        '待たずに起こすなら manager_send（resume を試す。届く保証は無い',
+      );
+      expect(withoutHeld).not.toContain('manager_send で resume を試みるしかなく');
+      expect(withoutHeld).not.toContain('預かっている伝言 2 通は、どちらで起き直しても');
+
+      target.heldMessages = { count: 2, oldestHeldAt: '2026-09-25T01:30:00.000Z' };
+      const withHeld = await h.call('manager_list', {});
+      expect(withHeld).toContain('預かっている伝言 2 通は、どちらで起き直しても預かった順に届ける');
+      expect(withHeld).toContain('manager_send が resume に失敗しても本文は捨てない');
+      expect(withHeld).not.toContain('残っている背景処理を捨ててよいなら');
+    },
+  );
 });

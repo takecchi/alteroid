@@ -71,6 +71,35 @@ function composeHeldStuckNotice(
   return lines.join('\n');
 }
 
+/** 枠の印の付いた failed・lost で、預かりがどう届くか（いつ・何をすればよいか）。`hold` と `deliver` の返事で同じ言い方をする。 */
+const USAGE_WAKE_HELD_OUTLOOK =
+  '現役の鍵が通るようになったときの枠の起こし直し（鍵の回転・周期の掃き）で起き直したら、預かった順に自動で届け、届けたら知らせる。' +
+  '送り直さないこと（二重に届く）。' +
+  '待たずにもう一度起こしたいなら、新しい伝言を manager_send すれば、そのときまた resume を試す（届く保証は無い）。' +
+  '仕事ごと引き継ぐなら manager_stop → manager_start で後継を起こす（預かりは本文ごと返す）。';
+
+/** セッションの終わった（failed・lost）委譲へ預かったときの、届き方と次の手。 */
+function terminatedHeldOutlook(
+  managerId: string,
+  status: 'failed' | 'lost',
+  usageMarked: boolean,
+): string {
+  if (usageMarked) {
+    return (
+      `${managerId} のセッションは枠(利用上限)で止まったまま終わっている（status=${status}）。届け先は、起こし直した後のセッションになる。` +
+      USAGE_WAKE_HELD_OUTLOOK
+    );
+  }
+  return (
+    `${managerId} のセッションは終わっている（status=${status}）。resume で起こして、預かった順に届けを試す。` +
+    'resume が断られたら、預かりは本文ごと返す。送り直さないこと（二重に届く）。'
+  );
+}
+
+function batchClause(batch: readonly { heldAt: string }[]): string {
+  return `預かっている ${String(batch.length)} 通は捨てずに持っている（最初の預かり ${batch[0]?.heldAt ?? '?'}）。`;
+}
+
 interface HeldMessagesDeps {
   records: ReadonlyMap<string, ManagerRecord>;
   load: (managerId: string) => Promise<ManagerRecord | null>;
@@ -86,6 +115,12 @@ interface HeldMessagesDeps {
   usageStopped: ReadonlySet<string>;
   /** 器の入れ替えで取り直している最中の委譲（`Pool#resuming`）。読むだけ。 */
   resuming: ReadonlySet<string>;
+  /**
+   * いま走っている枠の起こし直し（`Pool#usageNudgeInFlight`。`UsageWake#nudgeForUsageRotation` と共有する）。
+   * 枠の印の付いた failed・lost を `manager_send` の届け直しで起こす間は、ここへ自分を載せる: 同時に来た枠の起こし直しは
+   * 載っている1本を待って `joined` を返し、印に触れず resume も重ねない（#5205 と同じ口）。
+   */
+  usageNudgeInFlight: Map<string, Promise<unknown>>;
 }
 
 /**
@@ -118,6 +153,7 @@ export class HeldMessages {
   readonly #stopped: () => boolean;
   readonly #usageStopped: ReadonlySet<string>;
   readonly #resuming: ReadonlySet<string>;
+  readonly #usageNudgeInFlight: Map<string, Promise<unknown>>;
 
   constructor(deps: HeldMessagesDeps) {
     this.#records = deps.records;
@@ -131,6 +167,7 @@ export class HeldMessages {
     this.#stopped = deps.stopped;
     this.#usageStopped = deps.usageStopped;
     this.#resuming = deps.resuming;
+    this.#usageNudgeInFlight = deps.usageNudgeInFlight;
   }
 
   /** 預かりを持つ委譲の索引。呼び手は読むだけ（`AutoFold#beforeWakes` が起こし直しの対象から外す）。 */
@@ -214,6 +251,17 @@ export class HeldMessages {
       grounds: `managerId=${managerId} 理由=${excerptLine(reason, NOTIFY_REPORT_EXCERPT)}`,
     });
     const expiresAt = new Date(Date.parse(heldAt) + HELD_MESSAGE_TTL_MS).toISOString();
+    const status = record.job.status;
+    // 終わったセッションには、背景処理・確認待ちが片付くのを待つ言い方をしない: 背景処理はセッションと一緒に消えていて、
+    // 「捨ててよいなら」は捨てる物が無い手を勧めることになるため（#7048）
+    if (status === 'failed' || status === 'lost') {
+      return {
+        outcome: 'held',
+        detail:
+          `${reason}\n\nこの伝言は捨てずに預かった（${managerId} の預かり ${String(count)} 通目。期限 ${expiresAt}）。` +
+          terminatedHeldOutlook(managerId, status, this.#usageStopped.has(managerId)),
+      };
+    }
     const deadlineClause =
       foldDueAt === undefined
         ? ''
@@ -261,7 +309,8 @@ export class HeldMessages {
 
       const status = record.job.status;
       // 枠で止まった印の付いた failed・lost は終端ではない（#4854）: 鍵の回転で新しい鍵で起こし直す対象なので、預かりを保ち、起こし直して status が戻った後の見回りで届ける（預かった時点の「自動で届ける」の約束どおり）。
-      // 期限切れの返却は下で今どおり効かせる: 起こし直されないまま残ると、本文が期限を過ぎても返らないため
+      // 期限切れの返却は下で今どおり効かせる: 起こし直されないまま残ると、本文が期限を過ぎても返らないため。
+      // 待つのは見回り（poll）だけで、`manager_send`（caller）は下で resume を試す（#7048）
       const awaitingUsageWake =
         (status === 'lost' || status === 'failed') && this.#usageStopped.has(managerId);
       // 止められた委譲と、後継へ引き継いだ委譲だけは届け先が無い: 本文を返す。
@@ -292,21 +341,71 @@ export class HeldMessages {
       }
       const batch = record.job.heldMessages ?? [];
       if (batch.length === 0) return undefined;
-      if (awaitingUsageWake) return undefined;
+      // 見回りは枠の起こし直しを待つ（#4854）。`manager_send` から来た回（caller）だけ resume を試す（#7048）:
+      // 預かりの無い `manager_send` は印つきの failed・lost でも resume を試すので、預かりがあるだけで起こせなくなるのは食い違いであり、
+      // 一覧（`describeUsageStopped`）が勧める手（manager_send で起こす）も効かなくなる
+      if (awaitingUsageWake && trigger === 'poll') return undefined;
+      if (awaitingUsageWake && this.#usageNudgeInFlight.has(managerId)) {
+        return {
+          outcome: 'held',
+          detail:
+            `${managerId} は枠(利用上限)で止まったまま終わっていて（status=${status}）、いま枠の起こし直し（resume）が走っている。` +
+            '同じセッションを二本起こさないため、重ねて resume しなかった。' +
+            batchClause(batch) +
+            '起き直せたら、預かった順に自動で届け、届けたら知らせる。送り直さないこと（二重に届く）。',
+        };
+      }
+      // 枠の起こし直しと同じ口へ載せる（has から set まで await を挟まない）: 同時に来た枠の起こし直しは、この1本を待って `joined` を返し、
+      // 印にも触れず resume も重ねない（#5205）。外すのは自分が載せた1本のときだけ
+      let leaveUsageWakeSlot: (() => void) | undefined;
+      if (awaitingUsageWake) {
+        let settleSlot: () => void = () => undefined;
+        const slot = new Promise<void>((resolve) => {
+          settleSlot = resolve;
+        });
+        this.#usageNudgeInFlight.set(managerId, slot);
+        leaveUsageWakeSlot = () => {
+          if (this.#usageNudgeInFlight.get(managerId) === slot) {
+            this.#usageNudgeInFlight.delete(managerId);
+          }
+          settleSlot();
+        };
+      }
 
       let foldedBackgroundTasks = 0;
       let stuck: StaleHoldStuck | undefined;
-      const result = await this.#send(managerId, composeHeldDelivery(batch), {
-        mode: 'held-delivery',
-        onFoldNoticeDelivered: (backgroundTasks) => {
-          foldedBackgroundTasks = backgroundTasks;
-        },
-        pollRetry: trigger === 'poll',
-        onStuck: (material) => {
-          stuck = material;
-        },
-      });
+      let result: ManagerSendResult;
+      try {
+        result = await this.#send(managerId, composeHeldDelivery(batch), {
+          mode: 'held-delivery',
+          onFoldNoticeDelivered: (backgroundTasks) => {
+            foldedBackgroundTasks = backgroundTasks;
+          },
+          pollRetry: trigger === 'poll',
+          onStuck: (material) => {
+            stuck = material;
+          },
+        });
+      } catch (error) {
+        // 枠の起こし直しを待っている回だけ、落ちた理由を返事に変える: 投げると manager_send の応答が例外になり、
+        // 預かったまま残っていることも、待っている理由も呼び手へ届かない。他の回は今どおり投げる（見回りが握る）
+        if (!awaitingUsageWake) throw error;
+        result = { outcome: 'unknown', detail: `resume が例外で落ちた: ${reasonOf(error)}` };
+      } finally {
+        leaveUsageWakeSlot?.();
+      }
       if (result.outcome !== 'delivered' && result.outcome !== 'answered') {
+        if (awaitingUsageWake) {
+          // 本文は返さない: 枠の起こし直しはまだ残っていて、鍵が通るようになれば届く見込みがある（resumeToDeliver の枝と違う）
+          return {
+            outcome: 'held',
+            detail:
+              `${managerId} は枠(利用上限)で止まったまま終わっている（status=${status}）。枠の起こし直しを待っている。` +
+              `いま resume を試したが届かなかった（${result.detail}）。` +
+              batchClause(batch) +
+              USAGE_WAKE_HELD_OUTLOOK,
+          };
+        }
         if (resumeToDeliver) {
           // 終わった委譲を resume で起こして届けようとしたが届かなかった: 待っても届く見込みが無いので、本文を返す
           await this.release(
