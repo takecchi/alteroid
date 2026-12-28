@@ -13,7 +13,7 @@ import { UNPUSHED_WORK_OBSERVATION_TIMEOUT_MS } from './unpushed-work-observatio
 //   - 6 つが何個・どの順で作られるか（前後の協力者 `TurnEndWatch`・`PushLedger` との相対順、構築後に作り直されないことを含む）
 //   - `HeldMessages` が `AutoFold` の口の lazy な参照先であること（`AutoFold` の構築の時点では `#held` が未定義で、呼ぶ時点で読み直す）
 //   - 渡る ports の欄の全部（欄名・関数か値か・関数の名前と引数の数）
-//   - 共有参照（`#records`・`#usageStopped`・`#resuming`・`stores`・`runners`・`attachmentLimits`）が `Pool` の持つ同じ物（`toBe`）で、コピーでないこと
+//   - 共有参照（`#records`・`#usageStopped`・`#resuming`・`#usageNudgeInFlight`・`stores`・`runners`・`attachmentLimits`）が `Pool` の持つ同じ物（`toBe`）で、コピーでないこと
 //   - 関数の口を呼ぶと `Pool` の側で引き直した結果になること（時計・`#stopped`・hello の名乗り・`Pool` の公開メソッドへの引数の順）
 //   - 同期の口が Promise を返さないこと（async の皮で包まない）、非同期の口の microtask の周回数
 //   - `Pool#send` へ渡す届け方（`{ mode: 'caller' }` と `{}`）の取り違えがないこと
@@ -403,6 +403,7 @@ describe('Pool の constructor の配線: AutoFold・DenialRenotifier・RescueSw
           "resuming": "Set",
           "send": "function",
           "stopped": "function",
+          "usageNudgeInFlight": "Map",
           "usageStopped": "Set",
         },
         "ManagerRescueStash": {
@@ -525,6 +526,9 @@ describe('Pool の constructor の配線: AutoFold・DenialRenotifier・RescueSw
     expect(held.resuming).toBeInstanceOf(Set);
     expect(held.resuming).not.toBe(held.usageStopped);
     expect(held.resuming).not.toBe(wake.workerLimitStopped);
+    // いま走っている枠の起こし直し: `UsageWake` と同じ Map（#7048。manager_send の resume と枠の起こし直しを重ねない口）
+    expect(held.usageNudgeInFlight).toBe(wake.usageNudgeInFlight);
+    expect(held.usageNudgeInFlight).toBeInstanceOf(Map);
     // 引数で渡した物はそのまま
     expect(portsOf('AutoFold').runners).toBe(registry);
     expect(portsOf('RescueSweeper').stores).toBe(stores);

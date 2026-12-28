@@ -151,13 +151,21 @@ export function describeManagerFailure(
 export function describeUsageStopped(manager: ManagerSummary): string | null {
   if (manager.usageStoppedAt === undefined) return null;
   if (isManagerOutcomeUnobserved(manager.status)) {
+    // 起こし直す手を「manager_send しかない」と言わない（#7048）: 鍵が通るようになれば枠の起こし直しが自動で resume する（`UsageWake`）。
+    // 預かりがあるときは、どちらで起きても預かった順に届くことを同じ行で言う: 言わないと、送り直して二重に届くか、届く条件が読めない
+    const held = manager.heldMessages;
     return (
       `⚠ 枠(利用上限)で止まっている（${manager.usageStoppedAt} から）。` +
       `ただし status: ${manager.status}——セッションそのものが、依頼者が望まない` +
       '終わり方で既に終端している。「セッションは生きているので鍵が回れば続く」' +
-      'はここでは成り立たない——起こし直すには manager_send で resume を試みる' +
-      'しかなく、届く保証は無い（届いた事実の判定は `systemErrorLine` 等の' +
-      '別の行を見ること）。'
+      'はここでは成り立たない。現役の鍵が通るようになれば、枠の起こし直し' +
+      '（鍵の回転・周期の掃き）が resume で起こし直す。待たずに起こすなら manager_send' +
+      '（resume を試す。届く保証は無い。届いた事実の判定は `systemErrorLine` 等の' +
+      '別の行を見ること）。' +
+      (held === undefined
+        ? ''
+        : `預かっている伝言 ${String(held.count)} 通は、どちらで起き直しても預かった順に届ける` +
+          '（manager_send が resume に失敗しても本文は捨てない）。同じ本文を送り直さないこと（二重に届く）。')
     );
   }
   if (manager.status === 'stopped') {

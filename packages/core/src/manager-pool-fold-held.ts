@@ -15,7 +15,7 @@ type HeldPorts = ConstructorParameters<typeof HeldMessages>[0];
 /**
  * `Pool` の constructor の 6 協力者（`AutoFold`・`DenialRenotifier`・`RescueSweeper`・`AttachmentStager`・`ManagerRescueStash`・`HeldMessages`）へ渡す口の束。
  * 口（関数）は `Pool` 側で作った物をそのまま渡す（このファイルは `Pool` を知らない）。
- * `records`・`usageStopped` は `Pool` の持つ同じ参照。`runners`・`stores`・`attachmentLimits` は引数の値そのまま。
+ * `records`・`usageStopped`・`usageNudgeInFlight` は `Pool` の持つ同じ参照。`runners`・`stores`・`attachmentLimits` は引数の値そのまま。
  * `retainedIds` は `Pool` 側の式（`#held` への lazy 参照を含む）で、呼ぶまで評価されない: `HeldMessages` はこの関数の最後に作るので、構築の瞬間に呼ぶと `#held` はまだ無い。
  * `emit`・`send` は引数を取りこぼさない形で受け、協力者ごとに必要な引数（`'report'` 固定・届け方の固定・`{}` 固定）へ絞って渡す。
  */
@@ -26,6 +26,7 @@ export interface FoldHeldDeps {
   records: DenialPorts['records'];
   usageStopped: HeldPorts['usageStopped'];
   resuming: HeldPorts['resuming'];
+  usageNudgeInFlight: HeldPorts['usageNudgeInFlight'];
   now: AutoFoldPorts['now'];
   nowIso: SweeperPorts['nowIso'];
   stopped: AutoFoldPorts['stopped'];
@@ -130,6 +131,7 @@ export function createFoldHeld(deps: FoldHeldDeps): FoldHeld {
     stopped: deps.stopped,
     usageStopped: deps.usageStopped,
     resuming: deps.resuming,
+    usageNudgeInFlight: deps.usageNudgeInFlight,
   });
   return { autoFold, denialRenotifier, rescueSweeper, attachmentStager, rescueStash, held };
 }

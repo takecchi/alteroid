@@ -101,6 +101,7 @@ function fakeDeps(overrides: Partial<Record<string, unknown>> = {}) {
     records: new Map(),
     usageStopped: new Set<string>(),
     resuming: new Set<string>(),
+    usageNudgeInFlight: new Map<string, Promise<unknown>>(),
     now: vi.fn(() => 1),
     nowIso: vi.fn(() => '2026-11-01T00:00:00.000Z'),
     stopped: vi.fn(() => false),
@@ -220,6 +221,7 @@ describe('createFoldHeld', () => {
         'stopped',
         'usageStopped',
         'resuming',
+        'usageNudgeInFlight',
       ],
     });
   });
@@ -280,6 +282,7 @@ describe('createFoldHeld', () => {
     }
     expect(portsOf('HeldMessages').usageStopped).toBe(deps.usageStopped);
     expect(portsOf('HeldMessages').resuming).toBe(deps.resuming);
+    expect(portsOf('HeldMessages').usageNudgeInFlight).toBe(deps.usageNudgeInFlight);
     expect(portsOf('AutoFold').runners).toBe(deps.runners);
     expect(portsOf('RescueSweeper').stores).toBe(deps.stores);
     expect(portsOf('ManagerRescueStash').stores).toBe(deps.stores);

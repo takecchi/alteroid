@@ -2092,6 +2092,7 @@ class Pool implements ManagerPool {
       records: this.#records,
       usageStopped: this.#usageStopped,
       resuming: this.#resumeCore.resuming,
+      usageNudgeInFlight: this.#usageNudgeInFlight,
       now: () => this.#now(),
       nowIso: () => this.#nowIso(),
       stopped: () => this.#stopped,
