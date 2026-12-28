@@ -140,8 +140,8 @@ async function archiveExclusion(
 ): Promise<RecordRetentionExclusion | undefined> {
   if (ctx.graveIds.has(entry.id)) return 'grave';
   // 像の持ち主は `guardArchiveRemoval` で引く（`archive-folder.ts` と同じ判定所。override は渡さない）。
-  // ただし拒否をそのまま「消さない」にしない: `restore()` は話しかけられるだけの `done` も像へ載せる
-  // （`grep -Fn -- '待機（`done`）だったものは' packages/core/src/manager.ts` の経緯。#3611）ので、像があることは走っていることを言わない。
+  // ただし拒否をそのまま「消さない」にしない: `restore()` は resume するかを決める前に像を載せ、話しかけられるだけの `done` も像に残る
+  // （`grep -Fn -- 'if (!isResumableAfterSwap(fresh, () => this.#now())) continue;' packages/core/src/manager.ts` の直前。#3611 から）ので、像があることは走っていることを言わない。
   // 拒否で止めていた間は、委譲の退避が 7 日を過ぎても1行も減らず、除外も全部 `guard_denied` に潰れて内訳が読めなかった。
   // 守るかは持ち主の状態（`retentionCheckOf`）と、セッションが runner で生きているか（`attached`）で決める。
   // 退避は resume の材料ではない（材料は session_entries。`session-loaders.ts` の `loadSession`）ので、終端の像の退避を消しても続きは送れる

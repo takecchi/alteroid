@@ -369,7 +369,7 @@ describe('archive — 委譲の退避と、クローンの退避', () => {
 });
 
 // 偽の持ち主（スタブの `runningManagerOwning`）では測れない形を、本物の ManagerPool の `restore()` で作る:
-// 像へ載るのは走っている委譲だけではなく、話しかけられるだけの `done` も載る（#3611 の「待機（`done`）だったものは台帳に載せるだけ」）。
+// 像へ載るのは走っている委譲だけではなく、話しかけられるだけの `done` も載る（`restore()` は resume するかを決める前に像を載せる。#3611 から）。
 describe('archive — 像のある委譲の退避（本物の ManagerPool を restore() させる）', () => {
   const RUNNER = 'runner-primary';
 
