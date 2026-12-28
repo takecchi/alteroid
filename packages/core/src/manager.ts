@@ -1510,7 +1510,13 @@ export type ResumeOutcome =
    * `resumeFailureDetail` は「新しく起こし直すこと」と言わない（止まったままでよい）。**恒久である。**
    * resume を挑むかどうかは `send()` の `!attached` 分岐に任せ、ここでは何も予約しない。
    */
-  | 'stopped-meanwhile';
+  | 'stopped-meanwhile'
+  /**
+   * 枠の起こし直し（`mode === 'usage-rotation'`）が resume している最中に、その委譲を `supersedes` に渡した後継が立った
+   * （立てている最中だった）回（#7050）。後継の側の判断を優先し、受理を写さずに返す。畳むのは `Pool#sendCore` が持つ。
+   * 起こし直しの入口の確かめ（#4861 / #4865）は resume より前の1回だけなので、その後に始まった引き継ぎはここでしか拾えない。
+   */
+  | 'superseded-meanwhile';
 
 function isSessionScopedEvent(
   event: RunnerEvent,
@@ -2803,6 +2809,13 @@ class Pool implements ManagerPool {
       if (missing) attached = false;
     }
 
+    // 枠の起こし直しだけが見直す（#7050）: 入口の確かめ（`UsageWake#nudgeForUsageRotationOnce`）の後に始まった引き継ぎを、
+    // resume を出す直前と `running` を書く直前に拾う。依頼者の言葉（`caller` / `held-delivery`）は前任へ送る意思なので見送らない。
+    const supersededMeanwhile =
+      mode === 'usage-rotation'
+        ? () => record.job.supersededBy !== undefined || this.#supersedePending.has(managerId)
+        : undefined;
+
     // 直前に 404 で訂正した相手も同じここを通す: 別経路を作ると、同じ session を二本起こさないための歯止めが片方にだけ効く。
     if (!attached) {
       const reentry = await this.#reenterByResume(
@@ -2813,6 +2826,7 @@ class Pool implements ManagerPool {
         sendAttachments,
         fingerprintMatched,
         synthetic,
+        supersededMeanwhile,
       );
       if ('outcome' in reentry) return reentry;
       reentered = reentry.reentered;
@@ -2832,6 +2846,9 @@ class Pool implements ManagerPool {
      */
     if (record.stopConfirmedAt !== undefined) {
       return await this.#settleStoppedMeanwhile(record, runner, managerId);
+    }
+    if (supersededMeanwhile?.() === true) {
+      return await this.#foldSupersededMeanwhile(record, runner, managerId);
     }
 
     return await this.#recordDelivery(
@@ -3143,6 +3160,7 @@ class Pool implements ManagerPool {
     sendAttachments: RunnerAttachment[],
     fingerprintMatched: boolean,
     synthetic: boolean,
+    supersededMeanwhile: (() => boolean) | undefined,
   ): Promise<ManagerSendResult | { reentered: boolean }> {
     let reentered = false;
     // `sessionMissingSince` が立っている回は「持っていない」と確かめてあるので、失敗は `'unknown'` ではない。
@@ -3176,7 +3194,11 @@ class Pool implements ManagerPool {
       sendAttachments,
       undefined,
       synthetic,
+      supersededMeanwhile,
     );
+    if (resumed === 'superseded-meanwhile') {
+      return await this.#foldSupersededMeanwhile(record, runner, managerId);
+    }
     if (resumed !== 'resumed') {
       /*
        * `stopped-meanwhile` は `abort()` と同時に走って `#resume` が畳み直した回で、セッションが無いことは確かめてある:
@@ -3236,6 +3258,52 @@ class Pool implements ManagerPool {
       outcome: 'session_missing',
       detail: resumeFailureDetail(managerId, 'stopped-meanwhile', record.leaseRefusal),
     };
+  }
+
+  /**
+   * 段I'（後継の確かめ。#7050）: 枠の起こし直しの途中で後継が立った（立てている最中だった）前任を畳み、`declined` を返す。
+   * `record.job.status` は書かない（元の `failed` / `lost` のまま）: `running` を書くと、後継と並んで前任が「走っている」を名乗る。
+   * 引き継ぎの最中だった回は、枠の印を下ろさない（下ろすのは `UsageWake` の呼び手）: 後継の起動が失敗したら、次の起こし直しで前任を起こす。
+   * 畳めたと確かめられなかった回は黙らない: runner に前任のセッションが残っていると、後継と二重に走る。
+   */
+  async #foldSupersededMeanwhile(
+    record: ManagerRecord,
+    runner: RunnerClient,
+    managerId: string,
+  ): Promise<ManagerSendResult> {
+    const { outcome: foldOutcome } = await this.#confirmStoppedAndReleaseLease(
+      record,
+      runner,
+      managerId,
+    );
+    if (foldOutcome === 'stopped') {
+      record.attached = false;
+      await this.#persist(record);
+    } else {
+      noteResumeAfterStopFoldFailed(managerId, foldOutcome);
+    }
+    const successor = record.job.supersededBy;
+    const status = record.job.status;
+    const head =
+      successor !== undefined
+        ? `[${managerId}] 後継 ${successor} が立ったので、枠の起こし直しで起こさなかった` +
+          `（resume の途中だった分は畳んだ。status=${status} のまま）。続きは後継で進める。`
+        : `[${managerId}] 後継を立てている最中だったので、枠の起こし直しを見送った` +
+          `（resume の途中だった分は畳んだ。status=${status} のまま）。後継が立たなかったら、次の起こし直しで改めて起こす。`;
+    const text =
+      foldOutcome === 'stopped'
+        ? head
+        : `${head}⚠ ただし前任のセッションが止まったと確かめられなかった（${foldOutcome}）。` +
+          'runner に残っている可能性があるので、後継と二重に走らないよう manager_stop で止めること。';
+    await this.#journal({
+      type: 'decision',
+      decision: text,
+      grounds:
+        `managerId=${managerId} successor=${successor ?? '（立てている最中）'} fold=${foldOutcome}` +
+        '（#7050。起こし直しの入口で後継の有無を見た後に、後継が立った）',
+    });
+    this.#queueSynthesizedNotice(managerId, 'usage_wake_superseded', text);
+    return { outcome: 'declined', detail: text };
   }
 
   /** 段J（書いて返す）: 台帳へ届いたことを書き、日誌へ残して `delivered` を返す。 */

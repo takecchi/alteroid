@@ -168,13 +168,26 @@ export class ManagerResume {
     onClaimed?: () => void,
     /** `message` が alteroid だけで組んだ1通なら真（{@link AgentUserInput.synthetic}）。依頼者の言葉を含む1通は偽・省略。 */
     messageSynthetic = false,
+    /**
+     * 真を返したら、resume を出す直前なら出さずに、出した後なら受理を写さずに `superseded-meanwhile` を返す（#7050）。
+     * 枠の起こし直しが、後継の立った（立てている最中の）前任を起こさないための口。畳むのは呼び手（`Pool`）が持つ。
+     */
+    abandonWhen?: () => boolean,
   ): Promise<ResumeOutcome> {
     const id = record.job.id;
     // 理由は真偽値ではなく返り値（`ResumeOutcome`）で運ぶ: 呼び手が残っていた断りから推測して「待てば通る」と誤って言うため。
     if (this.resuming.has(id)) return 'busy';
     this.resuming.add(id);
     try {
-      return await this.#resume(record, runner, message, attachments, onClaimed, messageSynthetic);
+      return await this.#resume(
+        record,
+        runner,
+        message,
+        attachments,
+        onClaimed,
+        messageSynthetic,
+        abandonWhen,
+      );
     } finally {
       this.resuming.delete(id);
     }
@@ -416,6 +429,7 @@ export class ManagerResume {
     attachments?: RunnerAttachment[],
     onClaimed?: () => void,
     messageSynthetic = false,
+    abandonWhen?: () => boolean,
   ): Promise<ResumeOutcome> {
     const { sessionId, cwd, request, projectKey } = record.job;
     if (sessionId === undefined) return 'no-session';
@@ -441,6 +455,7 @@ export class ManagerResume {
 
     // チェックポイント1: `#claimForResume` の後・`runner.resume()` の直前に置く。前に置くと確認から呼び出しまでの窓が開くだけで得が無く、呼ぶ前に見送れる回は実 I/O を減らす。
     if (record.stopConfirmedAt !== undefined) return 'stopped-meanwhile';
+    if (abandonWhen?.() === true) return 'superseded-meanwhile';
 
     // 応答の `cwd` と比べる基準は `record.job.cwd`（`undefined` のことがある）ではなくこの値。
     const requestedCwd = cwd ?? runner.workspacePath;
@@ -462,6 +477,11 @@ export class ManagerResume {
     if (record.stopConfirmedAt !== undefined) {
       await this.#settleStoppedAfterResume(record, runner);
       return 'stopped-meanwhile';
+    }
+    // 受理を写さない（`attached` も世代も書かない）: 呼び手が畳むセッションに「走っているはず」を名乗らせないため。
+    if (abandonWhen?.() === true) {
+      this.#restored.end(record.job.id);
+      return 'superseded-meanwhile';
     }
 
     this.#recordResumed(record, runner, resumed, material, projectKey);
