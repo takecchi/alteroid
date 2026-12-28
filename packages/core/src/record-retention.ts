@@ -21,7 +21,10 @@ export const RECORD_RETENTION_EXCLUSION_LABELS = {
   resuming: 'resume 中',
   clone_session: '今のクローンのセッション',
   grave: '墓標（拾い直しの材料）',
-  guard_denied: '走行中の委譲が持つ行（guard が拒否）',
+  // 退避の保持は、像のある委譲の行をここへ数えなくなった（守るかは委譲の状態で決め、上の理由と `live_session` に数える）。
+  // 鍵は過去の行と数え合わせるために残し、文言は過去の行（像のある委譲の行をすべてここへ数えていた）を読み違えない形にする
+  guard_denied: 'guard が拒否（古い走行では、像のある委譲の行をすべてここへ数えていた）',
+  live_session: 'runner でセッションが生きている委譲（attached の像）',
   not_old_enough: 'まだ日数に達していない',
   recent_activity: '24時間以内に動きがある',
   no_session_key: 'セッションの鍵（sessionId / projectKey）が無い',

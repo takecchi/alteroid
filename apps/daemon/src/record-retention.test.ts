@@ -2,8 +2,11 @@ import {
   createManagerPool,
   createMemoryStores,
   createRunnerRegistry,
+  fakeRunnerClient,
   type Job,
   type JournalEntry,
+  type RunnerEvent,
+  type RunnerManagerState,
   type SessionFootprint,
   type SessionPresence,
   type SessionTranscriptTail,
@@ -248,7 +251,11 @@ describe('archive — 委譲の退避と、クローンの退避', () => {
     });
   });
 
-  it('guardArchiveRemoval が拒む行（走行中の委譲が持つ行）は消さず guard_denied と数える', async () => {
+  // 元の題名は「guardArchiveRemoval が拒む行（走行中の委譲が持つ行）は消さず guard_denied と数える」で、拒否をそのまま「消さない」として縛っていた。
+  // 期待値を反転した経緯: `restore()` は話しかけられるだけの `done` も像へ載せるので、像があること（＝ guard の拒否）は走っていることを言わない。
+  // 本番（2026-12-27T20:05Z の走行）では、それで委譲の退避 1,112 行が 7 日を過ぎても消えず、除外も全部 `guard_denied` に潰れていた。
+  // いまは拒否で持ち主を引き、守るかは持ち主の状態で決める。持ち主が終端で古く attached でもなければ消す（守る側の歯は下の「像のある委譲の退避」）
+  it('guardArchiveRemoval が拒む行でも、持ち主が終端で古く何も保留していなければ消す（guard_denied に数えない）', async () => {
     const { stores, managers, settings } = setup();
     await stores.jobs.putJob(job('mgr-owner', { updatedAt: ago(20).toISOString() }));
     const owned = await putArchive(stores, 'mgr-owner', ago(20));
@@ -274,8 +281,9 @@ describe('archive — 委譲の退避と、クローンの退避', () => {
       records: guarded,
     });
 
-    expect(await isBodyKept(stores, owned)).toBe(true);
-    expect(entry.records?.archive.excluded).toEqual({ guard_denied: 1 });
+    expect(await isBodyKept(stores, owned)).toBe(false);
+    expect(entry.records?.archive.deleted.count).toBe(1);
+    expect(entry.records?.archive.excluded).toEqual({});
   });
 
   it('既に本文を空にした行は数えない', async () => {
@@ -357,6 +365,112 @@ describe('archive — 委譲の退避と、クローンの退避', () => {
     expect(second.entry.error).toBeUndefined();
     expect(second.entry.records?.archive.deleted.count).toBe(2);
     for (const id of ids) expect((await stores.archive.read(id)).kind).toBe('removed');
+  });
+});
+
+// 偽の持ち主（スタブの `runningManagerOwning`）では測れない形を、本物の ManagerPool の `restore()` で作る:
+// 像へ載るのは走っている委譲だけではなく、話しかけられるだけの `done` も載る（#3611 の「待機（`done`）だったものは台帳に載せるだけ」）。
+describe('archive — 像のある委譲の退避（本物の ManagerPool を restore() させる）', () => {
+  const RUNNER = 'runner-primary';
+
+  function livingRunner(alive: readonly RunnerManagerState[]) {
+    let emit: ((event: RunnerEvent) => void) | null = null;
+    const runner = fakeRunnerClient({
+      runnerId: RUNNER,
+      async connect(onEvent) {
+        emit = onEvent;
+      },
+      async list() {
+        return [...alive];
+      },
+      async setProfile() {
+        return { ok: true as const };
+      },
+    });
+    return { runner, emit: (event: RunnerEvent) => emit?.(event) };
+  }
+
+  function living(id: string): RunnerManagerState {
+    return {
+      liveBackgroundTasks: 0,
+      managerId: id,
+      status: 'running',
+      cwd: '/work/project',
+      request: '調べて',
+      waiting: [],
+      sessionId: `sess-${id}`,
+    };
+  }
+
+  it('拾い直した done の像の退避は 7 日を過ぎたら消え、running・attached・7 日以内の像の退避は消えない。除外は理由ごとに数える', async () => {
+    const stores = createMemoryStores();
+    // 拾い直しと report は 10 日前に起きた（その時刻で `updatedAt` が書かれる）。保持の走行は今
+    let clock = ago(10).getTime();
+    const tenDaysAgo = ago(10).toISOString();
+    const ids = ['mgr-done', 'mgr-running', 'mgr-attached-done', 'mgr-done-young'] as const;
+    const archived: Record<string, string> = {};
+    for (const id of ids) archived[id] = await putArchive(stores, id, ago(10));
+    const delegated = (id: string, over: Partial<Job>): Job =>
+      job(id, {
+        runnerId: RUNNER,
+        cwd: '/work/project',
+        request: '調べて',
+        archiveIds: [archived[id]!],
+        updatedAt: tenDaysAgo,
+        ...over,
+      });
+    // runner にセッションが無い done（話しかけられたら resume する）
+    await stores.jobs.putJob(delegated('mgr-done', {}));
+    // runner で走っている
+    await stores.jobs.putJob(delegated('mgr-running', { status: 'running' }));
+    // runner で走っていて、拾い直した後に report で done になる（セッションは閉じていない）
+    await stores.jobs.putJob(delegated('mgr-attached-done', { status: 'running' }));
+    // runner にセッションが無い done で、まだ 7 日に達していない
+    await stores.jobs.putJob(delegated('mgr-done-young', { updatedAt: ago(3).toISOString() }));
+    const fake = livingRunner([living('mgr-running'), living('mgr-attached-done')]);
+    const pool = createManagerPool({
+      stores,
+      post: () => {},
+      runners: createRunnerRegistry([fake.runner]),
+      now: () => clock,
+    });
+    await pool.restore();
+    fake.emit({ type: 'report', managerId: 'mgr-attached-done', text: '終わった', status: 'done' });
+    await vi.waitFor(async () => {
+      expect((await stores.jobs.getJob('mgr-attached-done'))?.status).toBe('done');
+    });
+    // 前提: 4行とも guard が拒む行（像のある委譲が持つ行）である。直す前の形なら4行とも guard_denied に潰れていた
+    for (const id of ids) expect(pool.runningManagerOwning(archived[id]!), id).toBe(id);
+    expect((await stores.jobs.getJob('mgr-done'))?.status).toBe('done');
+    expect((await stores.jobs.getJob('mgr-running'))?.status).toBe('running');
+
+    clock = NOW.getTime();
+    const { entry } = await runJournalRetentionOnce({
+      journal: stores.journal,
+      mode: 'on',
+      days: DAYS,
+      maxRows: 1000,
+      now: () => NOW,
+      records: {
+        ports: {
+          stores: { ...stores, sessionTranscriptTail: fakeTail([]).tail } as Stores,
+          managers: pool,
+        },
+        days: { archive: 7, sessionEntries: 14 },
+      },
+    });
+
+    expect((await stores.archive.read(archived['mgr-done']!)).kind).toBe('removed');
+    for (const id of ['mgr-running', 'mgr-attached-done', 'mgr-done-young'] as const) {
+      expect(await isBodyKept(stores, archived[id]!), id).toBe(true);
+    }
+    const archive = entry.records?.archive;
+    expect(archive?.deleted.count).toBe(1);
+    expect(archive?.excluded).toEqual({ running: 1, live_session: 1, not_old_enough: 1 });
+    // 消した後も、done の委譲へは続きを送れる見込みが残る: 台帳の状態も生ログの印も動かしていない
+    const done = await stores.jobs.getJob('mgr-done');
+    expect(done?.status).toBe('done');
+    expect(done?.sessionPurgedAt).toBeUndefined();
   });
 });
 

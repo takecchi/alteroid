@@ -57,7 +57,9 @@ describe('summarizeJournalRetention — 退避・生ログの保持（records）
   it('done は消した件数・大きさと、除外の理由別の件数を言う', () => {
     const line = summarizeJournalRetention(entry());
     expect(line).toContain('退避（7日） 2件（2.0MB）を消した');
-    expect(line).toContain('除外 走行中 4 / 走行中の委譲が持つ行（guard が拒否） 1');
+    expect(line).toContain(
+      '除外 走行中 4 / guard が拒否（古い走行では、像のある委譲の行をすべてここへ数えていた） 1',
+    );
     expect(line).toContain('委譲の生ログ 消さない設定（0日）');
   });
 

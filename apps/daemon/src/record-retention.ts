@@ -139,14 +139,24 @@ async function archiveExclusion(
   before: string,
 ): Promise<RecordRetentionExclusion | undefined> {
   if (ctx.graveIds.has(entry.id)) return 'grave';
-  // 判定所は `guardArchiveRemoval` の1箇所だけ（`archive-folder.ts` と同じ。override は渡さない）
-  if (guardArchiveRemoval(ports.managers, entry.id, undefined, false).kind !== 'allowed') {
-    return 'guard_denied';
-  }
+  // 像の持ち主は `guardArchiveRemoval` で引く（`archive-folder.ts` と同じ判定所。override は渡さない）。
+  // ただし拒否をそのまま「消さない」にしない: `restore()` は話しかけられるだけの `done` も像へ載せる
+  // （`grep -Fn -- '待機（`done`）だったものは' packages/core/src/manager.ts` の経緯。#3611）ので、像があることは走っていることを言わない。
+  // 拒否で止めていた間は、委譲の退避が 7 日を過ぎても1行も減らず、除外も全部 `guard_denied` に潰れて内訳が読めなかった。
+  // 守るかは持ち主の状態（`retentionCheckOf`）と、セッションが runner で生きているか（`attached`）で決める。
+  // 退避は resume の材料ではない（材料は session_entries。`session-loaders.ts` の `loadSession`）ので、終端の像の退避を消しても続きは送れる
+  const guard = guardArchiveRemoval(ports.managers, entry.id, undefined, false);
+  // 配線が無く持ち主を確かめられない（`unknown`）ときは、確かめられないまま消さない
+  if (guard.kind === 'unknown') return 'guard_denied';
   const { sessionId } = entry;
-  if (ctx.unreadableIds.has(sessionId)) return 'unreadable_job';
-  if (ctx.jobIds.has(sessionId)) {
-    const check = await ports.managers.retentionCheckOf(sessionId, { updatedBefore: before });
+  const owner =
+    guard.kind === 'denied' ? guard.managerId : ctx.jobIds.has(sessionId) ? sessionId : undefined;
+  if (guard.kind !== 'denied' && ctx.unreadableIds.has(sessionId)) return 'unreadable_job';
+  if (owner !== undefined) {
+    const check = await ports.managers.retentionCheckOf(owner, {
+      updatedBefore: before,
+      excludeAttached: true,
+    });
     if (check.kind === 'excluded') return check.reason;
     if (check.kind === 'missing') return 'unreadable_job';
     return undefined;
