@@ -294,6 +294,12 @@ export function resumeFailureDetail(
         '`stopped` のまま——新しく起こし直さないこと。再開してよいかは、止めた側' +
         '（人間・クローン）の判断に従うこと。'
       );
+    case 'superseded-meanwhile':
+      // 「新しく起こし直すこと」を言わない: 続きは後継が持っている。起こし直すと後継と二重に走る。
+      return (
+        `${managerId} は枠の起こし直しで resume している最中に、後継が立った（立てている最中だった）ので、` +
+        '起こさずに止めた。新しく起こし直さないこと——続きは後継で進める。'
+      );
     default: {
       const exhaustive: never = outcome;
       throw new Error(`未知の resume の結果: ${JSON.stringify(exhaustive)}`);

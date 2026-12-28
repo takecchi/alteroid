@@ -19,6 +19,8 @@ const KNOWN_SYNTHESIZED_NOTICE_LABELS: Record<string, string> = {
   usage_rewoken: '枠で落ちていた failed / lost の委譲を、新しい鍵で自動で起こし直した',
   usage_rewoken_folded:
     '鍵の入れ替えで背景処理を畳み、新しい鍵で起こし直して、自分で確かめて進めるよう促した',
+  usage_wake_superseded:
+    '枠の起こし直しの途中で後継が立った（立てている最中だった）ので、前任を起こさずに畳んだ',
   resume_fallback: '器の入れ替えで前のセッションへ戻れず、生ログから作り直して続けた',
   resume_failed: '器の入れ替えで前のセッションへ戻れず、再開そのものに失敗した',
   resume_unconfirmed: '器の入れ替えの後の再開が、期限までに戻れたと確かめられなかった',

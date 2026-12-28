@@ -485,6 +485,11 @@ export class UsageWake {
         }
         return 'nudged';
       }
+      // 送っている間に後継が立った（立てている最中だった）回（#7050）: 前任は `send()` の側で畳んで知らせてある（`Pool#foldSupersededMeanwhile`）。
+      // 「届かなかった」の失敗としては数えない。後継が立ったなら印ごと下ろし（`'gone'`）、引き継ぎの最中なら印を残す（`'skipped'`）:
+      // 後継の起動が失敗したら、次の挑み直しで前任を起こすため（畳んだ知らせもそう約束している）。
+      if (record.job.supersededBy !== undefined) return 'gone';
+      if (d.supersedePending.has(managerId)) return 'skipped';
       await this.#journalExchange(
         'outbound',
         `${EXCHANGE_KIND_FAILURE_PREFIX}[${managerId}] 認証トークンが通る状態へ戻ったので続きを促したが、届かなかった` +
