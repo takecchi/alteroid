@@ -724,3 +724,56 @@ describe('reattach: resume の結果から挑み直しの要否（#reattachOne�
     await env.pool.stop();
   });
 });
+
+// ここから下は今の出力を固定した歯ではなく、仕様を先に書いた歯（#7052）。
+describe('reattach: 一時的な失敗で resume が通らなかったことを日誌に残す', () => {
+  it('同じ器のプロセスへの失敗は1回だけ書き、プロセスが入れ替わって再び失敗したら1行増える', async () => {
+    const env = await build({
+      entries: [
+        entryOf('runner-a', {
+          instanceId: 'boot-1',
+          instanceSince: new Date(CLOCK - 60_000).toISOString(),
+        }),
+      ],
+    });
+    env.fake.resumeFailure = () => new Error('fetch failed');
+    const failureLines = async (): Promise<string[]> =>
+      (await journalDecisions(env.stores)).filter((text) =>
+        text.includes('取り直しの resume が一時的な失敗で通らなかった'),
+      );
+
+    await env.pool.reattachRunner('runner-a');
+    await vi.advanceTimersByTimeAsync(130_000);
+    const firstProcess = { attempts: env.fake.resumeTimes.length, lines: await failureLines() };
+
+    // 器が新しいプロセスとして起き直した（resume の最中に落ちた形）
+    env.entries[0] = entryOf('runner-a', {
+      instanceId: 'boot-2',
+      instanceSince: new Date(Date.now()).toISOString(),
+    });
+    await vi.advanceTimersByTimeAsync(LEASE_DRAIN_MS + LEASE_MARGIN_MS + 60_000);
+    const secondProcess = await failureLines();
+
+    // 通った後は書き足さない
+    env.fake.resumeFailure = undefined;
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(firstProcess.attempts).toBeGreaterThan(1);
+    expect(firstProcess.lines).toHaveLength(1);
+    expect(secondProcess).toHaveLength(2);
+    expect(await failureLines()).toHaveLength(2);
+    const grounds = (await env.stores.journal.list({ types: ['decision'] }))
+      .flatMap((entry) =>
+        entry.type === 'decision' &&
+        entry.decision.includes('取り直しの resume が一時的な失敗で通らなかった')
+          ? [entry.grounds ?? '']
+          : [],
+      )
+      .join('\n');
+    expect(grounds).toContain('fetch failed');
+    expect(grounds).toContain('boot-1');
+    expect(grounds).toContain('boot-2');
+    expect((await env.stores.jobs.getJob('mgr-1'))?.status).toBe('running');
+    await env.pool.stop();
+  });
+});
