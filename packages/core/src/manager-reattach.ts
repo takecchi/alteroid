@@ -659,7 +659,11 @@ export class ManagerReattach {
         `${runnerId}（instanceId=${instance}）への resume の失敗: ${reasonOf(error)}。` +
         '同じプロセスへの失敗はこれ以上書かない。器のプロセスが入れ替わるたびにこの行が増えるなら、resume の最中に器が落ちている疑いがある',
     }).catch((journalError: unknown) => {
-      noteDroppedRecord('取り直しの resume の一時的な失敗の日誌', `managerId=${jobId}`, journalError);
+      noteDroppedRecord(
+        '取り直しの resume の一時的な失敗の日誌',
+        `managerId=${jobId}`,
+        journalError,
+      );
     });
   }
 
