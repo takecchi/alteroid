@@ -1,4 +1,4 @@
-import { reasonOf } from './dropped-record.js';
+import { noteDroppedRecord, reasonOf } from './dropped-record.js';
 import { EXCHANGE_KIND_FAILURE_PREFIX, EXCHANGE_KIND_RECOVERY_PREFIX } from './exchange-kind.js';
 import { isResumableAfterSwap } from './job-awaiting-background.js';
 import { isManagerInFlight } from './job-status-running.js';
@@ -100,6 +100,12 @@ export class ManagerReattach {
   readonly #reattachDelays = new Map<string, number>();
   readonly #reattachBusyRetries = new Map<string, number>();
   /**
+   * 一時的な失敗で resume が通らなかったことを、どの器のプロセス（instanceId）について日誌へ書いたか（委譲ごと）。
+   * 失敗のたびに書かない: 梯子は最大 30 秒おきに回るので、同じプロセスのまま失敗が続くと同じ行が積もる。
+   * プロセスごとに1回にする: resume の最中に器が落ちて起き直す形は、プロセスが替わるたびに1行増えることで日誌から読める（#7052）。
+   */
+  readonly #retryableFailureNoted = new Map<string, string>();
+  /**
    * 永続化しない: 試すのを止める印ではなく（断った runner も `hello` のたびに試される）、
    * 再起動後に候補を1巡し直すのは妥当で、無限には試さない。
    */
@@ -172,6 +178,7 @@ export class ManagerReattach {
   clearBackoff(): void {
     this.#reattachDelays.clear();
     this.#reattachBusyRetries.clear();
+    this.#retryableFailureNoted.clear();
   }
 
   /** `#retire()` が、busy の取り直しの数えを消すための口。 */
@@ -446,6 +453,7 @@ export class ManagerReattach {
           markResumeFailed();
         }
         if (outcome === 'resumed') {
+          this.#retryableFailureNoted.delete(job.id);
           // `#resumeOnce` から戻った直後、他の await を挟む前に読む（`#restoreJobs` と同じ理由）。
           const swapNotice = cwdSwapNoticeClause(record);
           // 受理と「戻れた」を取り違えない。
@@ -609,8 +617,10 @@ export class ManagerReattach {
     if (isFencedRunnerError(error)) {
       // 世代で拒まれた（409）は「戻せなかった」ではない: `lost` にして像から外すと、クローンが新しく起こし直し、fencing の失敗経路から二重実行へ到達する。状態は動かさず挑み直さない（同じ世代で投げ直しても同じ答え）が、台帳の書き込み失敗か別のデーモンの存在を人間が知る必要があるので必ず知らせる。
       await this.#refuseFenced(jobId, error, '取り直しを止めた', '取り直し');
-    } else if (isRetryableRunnerError(error)) retry = true;
-    else if (
+    } else if (isRetryableRunnerError(error)) {
+      retry = true;
+      await this.#noteRetryableFailure(jobId, runnerId, error);
+    } else if (
       relocating &&
       isRunnerSpecificRefusal(error) &&
       !(await this.#noteRelocationRefusal(record, runnerId, error))
@@ -631,6 +641,26 @@ export class ManagerReattach {
       await this.confirmLost(record, error);
     }
     return retry;
+  }
+
+  /**
+   * 一時的な失敗（答えの無い断・408・429・5xx）で resume が通らなかったことを、同じ器のプロセスについて1回だけ日誌へ書く（#7052）。
+   * 書かないと、resume の最中に器が落ちて起き直す形が、日誌では「引き取った」の繰り返しにしか見えない。
+   * 書けなくても投げない: 投げると同じ周の残りの委譲の取り直しまで止まる。
+   */
+  async #noteRetryableFailure(jobId: string, runnerId: string, error: unknown): Promise<void> {
+    const instance = this.#sighting(runnerId).instanceId ?? '未名乗り';
+    if (this.#retryableFailureNoted.get(jobId) === instance) return;
+    this.#retryableFailureNoted.set(jobId, instance);
+    await this.#journal({
+      type: 'decision',
+      decision: `[${jobId}] 取り直しの resume が一時的な失敗で通らなかった（挑み直す）`,
+      grounds:
+        `${runnerId}（instanceId=${instance}）への resume の失敗: ${reasonOf(error)}。` +
+        '同じプロセスへの失敗はこれ以上書かない。器のプロセスが入れ替わるたびにこの行が増えるなら、resume の最中に器が落ちている疑いがある',
+    }).catch((journalError: unknown) => {
+      noteDroppedRecord('取り直しの resume の一時的な失敗の日誌', `managerId=${jobId}`, journalError);
+    });
   }
 
   /** 回数で打ち切らない: 残るのは「台帳では走っているのに誰も走っていない仕事」で、この経路が直そうとしている状態そのもの。 */
