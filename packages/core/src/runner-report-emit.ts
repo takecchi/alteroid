@@ -1,4 +1,5 @@
 import type { AgentLiveBackgroundTask, AgentTurnEnded } from './agent-events.js';
+import { describeManagerRefusal } from './clone-refusal.js';
 import { resultTextOf } from './runner-failure-classify.js';
 import type { RunnerEvent, RunnerOutboxFile, RunnerOutboxRejectedFile } from './runner-protocol.js';
 import type { RunnerSdkSession } from './runner-sdk-session.js';
@@ -47,6 +48,8 @@ interface RunnerReportEmitterPorts {
 interface RunnerReportEmitArgs {
   said: readonly string[];
   failure: SdkFailure | undefined;
+  /** 安全分類器に止められたターンか（`refusalOfFailure` の結果。`failure` が在るときだけ立つ）。 */
+  refused?: { category: string | null } | undefined;
   noCredentialDirHint: boolean;
   openedWorkersThisTurn: number;
   workerRejectionsThisTurn: readonly string[];
@@ -89,6 +92,7 @@ export class RunnerReportEmitter {
     {
       said,
       failure,
+      refused,
       noCredentialDirHint,
       openedWorkersThisTurn,
       workerRejectionsThisTurn,
@@ -109,6 +113,7 @@ export class RunnerReportEmitter {
               failedReportText(
                 said,
                 failure,
+                refused === undefined ? '' : `\n（${describeManagerRefusal(refused.category, { managerId: this.#id, alreadyEnded: false })}）`,
                 resultTextOf(event).text,
                 openedWorkersThisTurn,
                 workerRejectionsThisTurn,
@@ -147,6 +152,7 @@ export class RunnerReportEmitter {
               code: failure.code,
               via: failure.via,
               ...(failure.status === undefined ? {} : { status: failure.status }),
+              ...(refused === undefined ? {} : { refusal: { category: refused.category } }),
             },
           }),
       ...(outcome.contentless ? { contentless: true } : {}),
@@ -250,6 +256,7 @@ function withoutWhitespace(text: string): string {
 function failedReportText(
   said: readonly string[],
   failure: SdkFailure,
+  refusalNote: string,
   result: string,
   openedWorkers: number,
   workerRejections: readonly string[] = [],
@@ -281,7 +288,8 @@ function failedReportText(
                 : 'どちらが当たったかは SDK からは分からない'
             }）`
           : '';
-  const head = `（このターンは応答を返さずに終わった: ${failure.code} / ${failure.via}）\n${body}${workerNote}`;
+  // 拒否の注記は SDK の本文の直後・作業者の注記の前に置く: `（` で始まる行なので、本文を切り出す側（`failedReportBodyOf`）はその手前で止まる
+  const head = `（このターンは応答を返さずに終わった: ${failure.code} / ${failure.via}）\n${body}${refusalNote}${workerNote}`;
   const partial = said.join('\n\n').trim();
   return partial.length === 0 ? head : `${head}\n\n${FAILED_REPORT_PARTIAL_MARKER}\n${partial}`;
 }

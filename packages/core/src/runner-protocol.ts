@@ -1003,6 +1003,12 @@ export const runnerEventSchema = z.discriminatedUnion('type', [
         via: z.string(),
         /** `result.api_error_status`（HTTP の状態番号）。読めたときだけ。枠（429）の判定を `code` の文字列を割らずに行うため。旧 runner は送らない。 */
         status: z.number().int().optional(),
+        /**
+         * 安全分類器（safeguards）に止められたターンの印（判定は `refusalOfFailure`: そのターンの `refusal` の合図を主、失敗文の
+         * `safeguards flagged` を弱い補助）。`category` は付かなければ null。`status`（HTTP の番号）には依らない: 値が分かっていないため。
+         * 旧 runner は送らない（そのときは今までどおりの失敗として届く）。
+         */
+        refusal: z.object({ category: z.string().nullable() }).optional(),
       })
       .optional(),
     /**

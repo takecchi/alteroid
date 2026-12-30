@@ -1560,6 +1560,9 @@ export const jobSchema = z.object({
       code: z.string(),
       via: z.string(),
       at: isoDateTime,
+      // 安全分類器（safeguards）に止められたターンの印（runner の報告の `failure.refusal` をそのまま写す）。在れば `describeManagerFailure` は
+      // 「同じセッションへ続きを頼まず、後継を立てる」と案内する。旧 runner の報告と古い行には無い
+      refusal: z.object({ category: z.string().nullable() }).optional(),
     })
     .optional(),
   // `lastFailure` と同じ欄に混ぜない: こちらは SDK からその声明すら届かないまま畳まれた回で、軸が違うため（`reason` は言い換えずそのまま運ぶ）

@@ -339,6 +339,7 @@ import { computeUnpushedWork, worktreeRootsOfDirs } from './unpushed-work.js';
 import type { ContextUsageObservation, JobStatus } from './schema.js';
 // クローンと同じ判定を呼ぶ: 層ごとに書くと片方だけが印を見落として非対称になるため
 import { assistantFailureOf, turnFailureKindOf, type SdkFailure } from './sdk-failure.js';
+import { refusalOfFailure } from './clone-failure-text.js';
 import { systemErrorFactsOf, type SystemErrorFacts } from './system-error.js';
 import { turnReachedModel } from './turn-reached-model.js';
 import { classifyUsageNotice } from './usage-limits.js';
@@ -4981,10 +4982,11 @@ class RunnerSession {
       case 'compaction_started':
         return;
 
-      // 拒否の合図で開き直さない: 数えて開き直すのはクローン層の仕事で、作業者のセッションは使い捨てのため
+      // 拒否の合図で開き直さない: 数えて開き直すのはクローン層の仕事で、作業者のセッションは使い捨てのため。止められたことはクローンへ報告で知らせ、後継を立てるかはクローンが決める
       // 降格して再試行した回だけは控える: 応答の差し替えで走りかけの道具が取り消されうるので、取り消しの記録の材料になるため
       case 'refusal':
         this.#cancelledCalls.noteRefusal(event.fellBack);
+        this.#turnTally.noteRefusal(event.category);
         return;
 
       case 'turn_ended': {
@@ -5088,6 +5090,7 @@ class RunnerSession {
       workerRejectionsThisTurn,
       failedWorkerNotificationsThisTurn,
       failedWorkerNotificationsNamingLimitThisTurn,
+      refusal,
     } = this.#turnTally.takeAtResult();
 
     // 成否で絞らない: 拒否は成功したターンにも失敗したターンにも載り、ゼロ埋めで害が出る値でもないため
@@ -5095,6 +5098,11 @@ class RunnerSession {
 
     // `succeeded` で兼ねない: あちらは台帳の問いで `subtype === 'success'` だけを見るので `is_error: true` の result を成功として通すため
     const failure = event.failure ?? rejected ?? undefined;
+    // 安全分類器に止められたか。判定はクローン層と同じ `refusalOfFailure`（構造の合図を主、失敗文の `safeguards flagged` を弱い補助）。失敗で終わったターンだけを見る
+    const refused =
+      failure === undefined
+        ? undefined
+        : refusalOfFailure({ structuralRefusal: refusal, rawMessage: failure.text });
 
     this.#emitAnsweredUsage(event, failure);
 
@@ -5136,6 +5144,7 @@ class RunnerSession {
     this.#reportEmitter.emit(event, {
       said,
       failure,
+      refused,
       noCredentialDirHint,
       openedWorkersThisTurn,
       workerRejectionsThisTurn,
