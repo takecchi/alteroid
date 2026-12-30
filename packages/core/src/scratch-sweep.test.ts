@@ -893,24 +893,24 @@ describe('/tmp の委譲の作業場の片付け（#3039）', () => {
     it('中身のある非 git ディレクトリとファイルは残り、空のものと node_modules だけのものは消える', async () => {
       await mkdir(path.join(root, 'mgr-aaaa1111', 'sub'), { recursive: true });
       await writeFile(path.join(root, 'mgr-aaaa1111', 'sub', 'result.txt'), 'data');
-      await writeFile(path.join(root, 'mgr-bbbb2222.log'), 'important log');
+      await writeFile(path.join(root, 'mgr-bbbb2222-run.log'), 'important log');
       await mkdir(path.join(root, 'mgr-cccc3333', 'empty-sub'), { recursive: true });
-      await writeFile(path.join(root, 'mgr-dddd4444.log'), '');
+      await writeFile(path.join(root, 'mgr-dddd4444-run.log'), '');
       await mkdir(path.join(root, 'mgr-eeee5555', 'node_modules', 'p'), { recursive: true });
       await writeFile(path.join(root, 'mgr-eeee5555', 'node_modules', 'p', 'i.js'), 'x');
       const s = sweeper();
       await expire(s);
       const event = await s.sweep(ctl.signal, 'r1');
       expect(existsSync(path.join(root, 'mgr-aaaa1111', 'sub', 'result.txt'))).toBe(true);
-      expect(existsSync(path.join(root, 'mgr-bbbb2222.log'))).toBe(true);
+      expect(existsSync(path.join(root, 'mgr-bbbb2222-run.log'))).toBe(true);
       expect(event?.removed.map((i) => i.name).sort()).toEqual([
         'mgr-cccc3333',
-        'mgr-dddd4444.log',
+        'mgr-dddd4444-run.log',
         'mgr-eeee5555',
       ]);
       expect(
         event?.kept.map((i) => `${i.name}:${i.reason ?? ''}:${String(i.files?.count)}`).sort(),
-      ).toEqual(['mgr-aaaa1111:non-git-content:1', 'mgr-bbbb2222.log:non-git-content:1']);
+      ).toEqual(['mgr-aaaa1111:non-git-content:1', 'mgr-bbbb2222-run.log:non-git-content:1']);
       expect(event?.kept.find((i) => i.name === 'mgr-aaaa1111')?.files?.names).toEqual([
         'sub/result.txt',
       ]);
@@ -937,6 +937,66 @@ describe('/tmp の委譲の作業場の片付け（#3039）', () => {
     }
     expect(readdirs).toEqual([]);
     expect(rmCalls).toEqual([]);
+  });
+
+  describe('片付けの名前の規則は、runner が作る作業場の形だけ（#7056）', () => {
+    const NOT_RUNNER_FORMS = [
+      'mgr-2026-12-30-work',
+      'mgr-dead-beef',
+      'mgr-cafe',
+      'mgr-c654e04',
+      'mgr-aaaa1111b',
+      'mgr-aaaa1111.log',
+    ];
+
+    it('E: mgr- ＋16進4桁以上で始まっても runner の形（mgr-<先頭8桁>・mgr-<先頭8桁>-*）でない名前には、node_modules も含めて触らない', async () => {
+      const nms: string[] = [];
+      for (const name of NOT_RUNNER_FORMS.slice(0, -1)) {
+        const repo = await makeClone(name);
+        await writeFile(path.join(repo, '.gitignore'), 'node_modules/\n');
+        g(repo, 'add', '.gitignore');
+        g(repo, 'commit', '-qm', 'ignore nm');
+        g(repo, 'push', '-q', 'origin', 'main');
+        g(repo, 'fetch', '-q', 'origin');
+        await mkdir(path.join(repo, 'node_modules', 'p'), { recursive: true });
+        nms.push(path.join(repo, 'node_modules', 'p'));
+      }
+      await writeFile(path.join(root, 'mgr-aaaa1111.log'), '');
+      live = ['mgr-bbbb2222-0000-0000-0000-000000000000'];
+      const s = sweeper();
+      await expire(s);
+      expect(await s.sweep(ctl.signal, 'r1')).toBeNull();
+      for (const nm of nms) expect(existsSync(nm)).toBe(true);
+      expect(existsSync(path.join(root, 'mgr-aaaa1111.log'))).toBe(true);
+      expect(rmCalls).toEqual([]);
+    });
+
+    it('本物の作業場の形（mgr-<先頭8桁>・mgr-<先頭8桁>-*）は今までどおり猶予後に片付ける', async () => {
+      const repo = await makeClone('mgr-aaaa1111');
+      await mkdir(path.join(root, 'mgr-bbbb2222-verify'));
+      await writeFile(path.join(root, 'mgr-cccc3333-p10.sh'), '');
+      const s = sweeper();
+      await expire(s);
+      const event = await s.sweep(ctl.signal, 'r1');
+      expect(existsSync(repo)).toBe(false);
+      expect(existsSync(path.join(root, 'mgr-bbbb2222-verify'))).toBe(false);
+      expect(existsSync(path.join(root, 'mgr-cccc3333-p10.sh'))).toBe(false);
+      expect(event?.removed.map((i) => i.name).sort()).toEqual([
+        'mgr-aaaa1111',
+        'mgr-bbbb2222-verify',
+        'mgr-cccc3333-p10.sh',
+      ]);
+    });
+
+    it('node_modules を消す直前の安全検査も、runner の形でない作業場の下を拒む', async () => {
+      const real = async (p: string): Promise<string> => p;
+      expect(
+        await unsafeNodeModulesTarget(root, `${root}/mgr-2026-12-30-work/repo/node_modules`, real),
+      ).toBeDefined();
+      expect(
+        await unsafeNodeModulesTarget(root, `${root}/mgr-aaaa1111-wt/repo/node_modules`, real),
+      ).toBeUndefined();
+    });
   });
 
   it('ファイルと .git の無いディレクトリは猶予後に消す。シンボリックリンクは追わず、リンクだけ消す', async () => {
@@ -983,7 +1043,7 @@ describe('/tmp の委譲の作業場の片付け（#3039）', () => {
   });
 
   it('rm が失敗したら残した（rm-failed）として運ぶ', async () => {
-    await writeFile(path.join(root, 'mgr-aaaa1111.log'), '');
+    await writeFile(path.join(root, 'mgr-aaaa1111-run.log'), '');
     const s = sweeper({
       rmFn: async () => {
         throw new Error('EBUSY');
@@ -994,17 +1054,17 @@ describe('/tmp の委譲の作業場の片付け（#3039）', () => {
   });
 
   it('中断された回は何も消さない', async () => {
-    await writeFile(path.join(root, 'mgr-aaaa1111.log'), '');
+    await writeFile(path.join(root, 'mgr-aaaa1111-run.log'), '');
     const s = sweeper();
     await expire(s);
     const aborted = new AbortController();
     aborted.abort();
     await s.sweep(aborted.signal, 'r1');
-    expect(existsSync(path.join(root, 'mgr-aaaa1111.log'))).toBe(true);
+    expect(existsSync(path.join(root, 'mgr-aaaa1111-run.log'))).toBe(true);
   });
 
   it('statfs の観測と、取れなかった理由', async () => {
-    await writeFile(path.join(root, 'mgr-aaaa1111.log'), '');
+    await writeFile(path.join(root, 'mgr-aaaa1111-run.log'), '');
     const ok = sweeper({
       statfsFn: async () => ({ bsize: 4096, blocks: 100, bfree: 40, files: 1000, ffree: 250 }),
     });
@@ -1015,7 +1075,7 @@ describe('/tmp の委譲の作業場の片付け（#3039）', () => {
       totalInodes: 1000,
       usedInodes: 750,
     });
-    await writeFile(path.join(root, 'mgr-bbbb2222.log'), '');
+    await writeFile(path.join(root, 'mgr-bbbb2222-run.log'), '');
     const ng = sweeper({
       statfsFn: async () => {
         throw new Error('ENOSYS');
@@ -1057,17 +1117,18 @@ describe('消す直前の安全検査（基点・対象の形）', () => {
   it.each(['', '/', 'relative/tmp', '.', '/tmp/..'])(
     '基点が %j なら rm を呼ばず残す',
     async (base) => {
-      const { calls, event } = await run(base, ['mgr-aaaa1111.log']);
+      const { calls, event } = await run(base, ['mgr-aaaa1111-run.log']);
       expect(calls).toEqual([]);
       expect(event?.kept).toMatchObject([{ reason: 'unsafe-target' }]);
     },
   );
 
+  // 名前は片付けの名前の規則（`mgr-<先頭8桁>` か `mgr-<先頭8桁>-*`。#7056）に当てる: 当たらない名前は候補の段で落ち、測りたい消す直前の検査まで届かないため
   it.each([
-    ['mgr-aaaa1111/..'],
-    ['mgr-aaaa1111/../..'],
-    ['mgr-aaaa1111/sub'],
-    ['mgr-aaaa1111/../../etc'],
+    ['mgr-aaaa1111-x/..'],
+    ['mgr-aaaa1111-x/../..'],
+    ['mgr-aaaa1111-x/sub'],
+    ['mgr-aaaa1111-x/../../etc'],
   ])('対象 %j が基点の直下でなければ rm を呼ばず残す', async (name) => {
     const { calls, event } = await run('/tmp/scratch-guard-base', [name]);
     expect(calls).toEqual([]);
@@ -1075,8 +1136,8 @@ describe('消す直前の安全検査（基点・対象の形）', () => {
   });
 
   it('正しい形（基点の直下・mgr- 規則）なら rm を呼ぶ', async () => {
-    const { calls } = await run('/tmp/scratch-guard-base', ['mgr-aaaa1111.log']);
-    expect(calls).toEqual(['/tmp/scratch-guard-base/mgr-aaaa1111.log']);
+    const { calls } = await run('/tmp/scratch-guard-base', ['mgr-aaaa1111-run.log']);
+    expect(calls).toEqual(['/tmp/scratch-guard-base/mgr-aaaa1111-run.log']);
   });
 });
 

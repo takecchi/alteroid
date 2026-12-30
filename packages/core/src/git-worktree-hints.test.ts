@@ -68,5 +68,9 @@ describe('作業場の決まりの判定', () => {
     expect(isUnderManagerScratchDir('/tmp/mgr-65a37e68/repo')).toBe(true);
     expect(isUnderManagerScratchDir('/tmp/mgr-alt-dev-k/repo')).toBe(false);
     expect(isUnderManagerScratchDir('/var/tmp/mgr-65a37e68')).toBe(false);
+    // 片付けと同じ規則（#7056）: runner の形（mgr-<先頭8桁>・mgr-<先頭8桁>-*）だけ
+    expect(isUnderManagerScratchDir('/tmp/mgr-65a37e68-wt/repo')).toBe(true);
+    expect(isUnderManagerScratchDir('/tmp/mgr-2026-12-30-work/repo')).toBe(false);
+    expect(isUnderManagerScratchDir('/tmp/mgr-65a3-scratch/repo')).toBe(false);
   });
 });

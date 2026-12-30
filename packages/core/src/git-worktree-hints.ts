@@ -1,7 +1,7 @@
 import path from 'node:path';
 
 import { commandBasename, stripCommandPrefixes } from './outward-commands.js';
-import { isManagerScratchDirName } from './unpushed-work.js';
+import { isSweepableScratchDirName } from './unpushed-work.js';
 
 /** 担当1本あたりに覚える、git を打った場所の数の上限。 */
 export const GIT_DIR_HINTS_MAX = 64;
@@ -14,11 +14,11 @@ export function isSameOrInside(target: string, dir: string): boolean {
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 }
 
-/** `/tmp/mgr-<16進>…` の決まりの作業場の下か。そこは片付け（`scratch-sweep.ts`）が扱う。 */
+/** 片付け（`scratch-sweep.ts`）が扱う作業場（`/tmp/mgr-<先頭8桁>` と `/tmp/mgr-<先頭8桁>-*`）の下か。片付けと同じ規則で見る: 外だと知らせる note（片付けは消さない）を、片付けが実際に扱う範囲と揃えるため（#7056）。 */
 export function isUnderManagerScratchDir(target: string): boolean {
   if (!isSameOrInside(target, '/tmp')) return false;
   const first = path.relative('/tmp', path.resolve(target)).split(path.sep)[0] ?? '';
-  return isManagerScratchDirName(first);
+  return isSweepableScratchDirName(first);
 }
 
 /**
