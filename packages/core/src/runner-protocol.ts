@@ -885,11 +885,25 @@ const scratchSweepItemSchema = z.object({
 });
 export type ScratchSweepItem = z.infer<typeof scratchSweepItemSchema>;
 
+/**
+ * 猶予を過ぎたが、使われている最中かもしれないので今回は片付けを見送った作業場（#7054）。人の手は要らない（次の回にまた見る）。
+ * `kept` の `reason` に混ぜない: 旧 daemon は未知の列挙値を含む `scratch_sweep` を丸ごと落とすが、未知の欄は捨てるだけなため。受信箱へも出さない。
+ */
+const scratchSweepDeferredSchema = z.object({
+  name: z.string(),
+  managerId: z.string().optional(),
+  scope: z.enum(['directory', 'node_modules']),
+  reason: z.enum(['in-use', 'recently-modified', 'undecidable']),
+  detail: z.string().optional(),
+});
+export type ScratchSweepDeferred = z.infer<typeof scratchSweepDeferredSchema>;
+
 const scratchSweepEventSchema = z.object({
   type: z.literal('scratch_sweep'),
   runnerId: z.string(),
   removed: z.array(scratchSweepItemSchema),
   kept: z.array(scratchSweepItemSchema),
+  deferred: z.array(scratchSweepDeferredSchema).optional(),
   scanError: z.string().optional(),
   statfs: z
     .union([
