@@ -256,12 +256,8 @@ export class ScratchSweeper {
     return undefined;
   }
 
-  /** 猶予のあいだに node_modules か作業ツリーの直下が更新されていれば、使われている最中と読む（#7054）。未来の時刻も更新と読む。 */
-  async #recentlyModified(
-    nm: string,
-    treeRoot: string,
-    now: number,
-  ): Promise<DeferReason | undefined> {
+  /** 猶予のあいだに、渡したディレクトリ（node_modules・作業ツリーの根など）か直下の物が更新されていれば、使われている最中と読む（#7054）。未来の時刻も更新と読む。 */
+  async #recentlyModified(dirs: readonly string[], now: number): Promise<DeferReason | undefined> {
     const since = now - this.#o.graceMs;
     const lstatFn = this.#o.lstatFn ?? lstat;
     const listDir = this.#listDir();
@@ -272,7 +268,7 @@ export class ScratchSweeper {
             detail: `${path.relative(this.#o.tmpRoot, p) || p} が猶予のあいだに更新されている（${new Date(mtimeMs).toISOString()}）`,
           }
         : undefined;
-    for (const dir of [nm, treeRoot]) {
+    for (const dir of dirs) {
       let entries;
       try {
         const hit = fresh(dir, (await lstatFn(dir)).mtimeMs);
@@ -552,6 +548,38 @@ export class ScratchSweeper {
       const dirInspections = new Map<string, DirInspection>();
       const dirPath = (c: ScratchDirEntry): string => path.join(this.#o.tmpRoot, c.name);
 
+      const deferDirectory = (name: string, why: DeferReason): void => {
+        const managerId = this.#knownIdFor(name);
+        deferred.push({
+          name,
+          ...(managerId === undefined ? {} : { managerId }),
+          scope: 'directory',
+          reason: why.reason,
+          detail: clip(why.detail),
+        });
+      };
+
+      // 丸ごと消すと決める前に、使用中と猶予のあいだの更新を見る（#7055）: runner が作り直されて既知の担当の記憶が消えると、後継が引き継いで使っている作業場も孤児に見えるため。
+      // worktree の依存の不動点より前で決める: 後で見送ると、見送った linked worktree の主だけが消え、使われている worktree が壊れるため
+      const planDirectory = async (
+        c: ScratchDirEntry,
+        insp: DirInspection,
+        untracked: Verdict & { kind: 'remove' },
+      ): Promise<void> => {
+        const dir = dirPath(c);
+        const why =
+          (await this.#inUseReason(c.name, insp, ctx)) ??
+          (await this.#recentlyModified(
+            [dir, ...insp.trees.map((t) => t.root), ...(await this.#findNodeModules(dir))],
+            now,
+          ));
+        if (why !== undefined) {
+          deferDirectory(c.name, why);
+          return;
+        }
+        planned.set(c.name, { entry: c, untracked });
+      };
+
       const keepItem = (c: ScratchDirEntry, verdict: Verdict & { kind: 'keep' }): void => {
         kept.push({
           ...itemOf(c),
@@ -602,15 +630,12 @@ export class ScratchSweeper {
             });
             continue;
           }
-          planned.set(c.name, {
-            entry: c,
-            untracked: { kind: 'remove', untracked: [], untrackedCount: 0 },
-          });
+          await planDirectory(c, insp, { kind: 'remove', untracked: [], untrackedCount: 0 });
           continue;
         }
         const verdict = this.#verdictOf(insp);
         if (verdict.kind === 'keep') keepItem(c, verdict);
-        else planned.set(c.name, { entry: c, untracked: verdict });
+        else await planDirectory(c, insp, verdict);
       }
 
       const exists = this.#o.existsFn ?? defaultExists;
@@ -666,16 +691,10 @@ export class ScratchSweeper {
           this.#unclaimedSince.delete(name);
           continue;
         }
+        // 消す直前にもう一度見る: 調べている間に担当が入ってくることがあるため
         const inUse = await this.#inUseReason(name, dirInspections.get(name), ctx);
         if (inUse !== undefined) {
-          const managerId = this.#knownIdFor(name);
-          deferred.push({
-            name,
-            ...(managerId === undefined ? {} : { managerId }),
-            scope: 'directory',
-            reason: inUse.reason,
-            detail: clip(inUse.detail),
-          });
+          deferDirectory(name, inUse);
           continue;
         }
         const target = dirPath(p.entry);
@@ -872,7 +891,7 @@ export class ScratchSweeper {
         defer(inUse);
         return paths.length === 0 ? undefined : this.#nodeModulesItem(name, paths);
       }
-      const recent = await this.#recentlyModified(nm, owner.root, ctx.now);
+      const recent = await this.#recentlyModified([nm, owner.root], ctx.now);
       if (recent !== undefined) {
         defer({ ...recent, detail: `${path.relative(dir, nm)}: ${recent.detail}` });
         continue;
