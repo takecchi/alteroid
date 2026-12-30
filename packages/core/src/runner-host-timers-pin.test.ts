@@ -593,7 +593,7 @@ describe('Host.constructor のタイマーと起動順の固定', () => {
       expect(h.log).toEqual([]);
     });
 
-    it('ScratchSweeper へ渡す値: 上書きは scratchSweep の値が勝ち、起動時刻・生きた担当・既知の担当の口を持つ', async () => {
+    it('ScratchSweeper へ渡す値: 上書きは scratchSweep の値が勝ち、起動時刻・生きた担当・既知の担当・生きた担当の作業場所の口を持つ', async () => {
       const { host } = build({
         scratchSweep: { intervalMs: SCRATCH_MS, tmpRoot: '/over', graceMs: 7 },
       });
@@ -606,6 +606,7 @@ describe('Host.constructor のタイマーと起動順の固定', () => {
         env: Record<string, string | undefined>;
         liveManagerIds: () => string[];
         knownManagerIds: () => string[];
+        liveWorkDirs: () => string[];
       };
       expect(options.tmpRoot).toBe('/over');
       expect(options.graceMs).toBe(7);
@@ -617,6 +618,7 @@ describe('Host.constructor のタイマーと起動順の固定', () => {
           "mgr-aaaa1111",
         ]
       `);
+      expect(options.liveWorkDirs()).toEqual(['/work/project']);
       expect(options.env.PATH).toBe('/usr/bin');
       expect(Object.keys(options).sort()).toMatchInlineSnapshot(`
         [
@@ -624,6 +626,7 @@ describe('Host.constructor のタイマーと起動順の固定', () => {
           "graceMs",
           "knownManagerIds",
           "liveManagerIds",
+          "liveWorkDirs",
           "spawn",
           "startedAt",
           "tmpRoot",

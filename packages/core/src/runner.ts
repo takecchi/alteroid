@@ -13,7 +13,7 @@ import {
 import { copyFile, mkdtemp, readFile } from 'node:fs/promises';
 import { readRedactedTranscriptTail } from './transcript-tail.js';
 import { homedir, tmpdir } from 'node:os';
-import { basename, join as joinPath } from 'node:path';
+import { basename, isAbsolute, join as joinPath } from 'node:path';
 
 import type {
   AgentContentBlock,
@@ -197,6 +197,7 @@ import {
 } from './runner-resume-recovery.js';
 import {
   GIT_DIR_HINTS_MAX,
+  TOOL_CWDS_MAX,
   gitDirsFromBashCommand,
   isSameOrInside,
   isUnderManagerScratchDir,
@@ -1052,6 +1053,7 @@ class Host implements RunnerHost {
         env: this.#baseChildEnv(),
         liveManagerIds: () => [...this.#sessions.keys()],
         knownManagerIds: () => [...this.#knownManagerIds],
+        liveWorkDirs: () => [...this.#sessions.values()].flatMap((session) => session.workDirs),
       });
       // タイマーの 1 周期（添付 → 出し箱 → MCP 設定 → scratch の掃き）は `RunnerScratchTick` へ出した。同期で呼ぶ（`await` を足さない・`async` で包まない: 同じ tick の中で順に呼ぶため）
       const scratchTick = new RunnerScratchTick({
@@ -2830,6 +2832,11 @@ class RunnerSession {
    * 覚えるのはこのプロセスの中だけ: 器が替われば作業ツリーも一緒に消えるため。数に上限を置く: 作業場は数か所で、増え続けるのは拾い方の誤りのため。
    */
   readonly #gitDirHints: string[] = [];
+  /**
+   * 担い手（作業者を含む）が道具を呼んだ場所（フックの `cwd`）の、新しいものから上限まで。片付け（`scratch-sweep.ts`）が「この作業場は使われている最中か」を見るのに使う（#7054）。
+   * git を打った場所だけでは足りない: 引き継いだ clone へ `cd` して `pnpm test` だけを打つ使い方を拾えないため。
+   */
+  readonly #toolCwds: string[] = [];
   /** 鍵の回転で入力を閉じる前に、resume の一時ディレクトリから読んだ生ログ。`#reopenForTokenRotation` が受け取って消す。 */
   #rotationSeed: unknown[] | undefined;
   /**
@@ -3117,6 +3124,11 @@ class RunnerSession {
 
   get cwd(): string {
     return this.#cwd;
+  }
+
+  /** この担当が作業している場所（作業ディレクトリ・道具を呼んだ場所・git を打った場所）。片付けが使用中の判定に使う。 */
+  get workDirs(): readonly string[] {
+    return [this.#cwd, ...this.#toolCwds, ...this.#gitDirHints];
   }
 
   // `lease` が無ければ何もしない: 名乗らない古いデーモンの命令は素通しするため。世代は比べない（Host が比べる）
@@ -6172,6 +6184,12 @@ class RunnerSession {
 
     // 作業者の分も数える: マージや push を打つのは作業者のことが多い
     // PreToolUse ではなくここで拾う: 拒否されて走らなかったコマンドを「外へ出した」と言わないため
+    if (record.cwd !== undefined && isAbsolute(record.cwd)) {
+      const at = this.#toolCwds.indexOf(record.cwd);
+      if (at !== -1) this.#toolCwds.splice(at, 1);
+      this.#toolCwds.push(record.cwd);
+      if (this.#toolCwds.length > TOOL_CWDS_MAX) this.#toolCwds.shift();
+    }
     const command = (record.toolInput as { command?: unknown } | undefined)?.command;
     if (record.toolName === 'Bash' && typeof command === 'string') {
       for (const label of outwardCommandsIn(command)) {
