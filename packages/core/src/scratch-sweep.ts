@@ -4,7 +4,11 @@ import path from 'node:path';
 import { reasonOf } from './dropped-record.js';
 import { readNumberEnv } from './env-value-not-used.js';
 import { clipWithEllipsis } from './excerpt.js';
-import type { ScratchSweepEvent, ScratchSweepItem } from './runner-protocol.js';
+import type {
+  ScratchSweepDeferred,
+  ScratchSweepEvent,
+  ScratchSweepItem,
+} from './runner-protocol.js';
 import {
   findGitDirs,
   isManagerScratchDirName,
@@ -28,6 +32,8 @@ const SCRATCH_SWEEP_NAME_MAX_LENGTH = 200;
 const SCRATCH_SWEEP_MAX_DEPTH = 12;
 const SCRATCH_SWEEP_CONTENT_SCAN_LIMIT = 1000;
 const SCRATCH_SWEEP_NODE_MODULES_LIMIT = 100;
+// 更新を見るのは node_modules と作業ツリーの直下だけ（深く降りない）。直下の数が多い（npm の平らな node_modules）ときは頭のこの数だけ見る: 入れ直し・道具のキャッシュはドットで始まる直下の物（.modules.yaml・.package-lock.json・.vite・.cache）を書き換えるので、それを先に見る
+const SCRATCH_SWEEP_RECENT_CHILDREN_LIMIT = 200;
 const SCRATCH_SWEEP_GIT_TIMEOUT_MS = 15_000;
 
 // 範囲へ挟まず既定へ戻す（`clamp` を付けない）・知らせも出さない: 猶予は短すぎる値で作業場を早く消す向きに効くため
@@ -73,6 +79,9 @@ export interface ScratchSweeperOptions {
   env: Record<string, string | undefined>;
   liveManagerIds: () => readonly string[];
   knownManagerIds?: () => readonly string[];
+  /** 走行中の担当が作業している場所（作業ディレクトリ・道具を呼んだ場所・git を打った場所）。絶対パスでないものは数えない。 */
+  liveWorkDirs?: () => readonly string[];
+  lstatFn?: (p: string) => Promise<{ readonly mtimeMs: number }>;
   graceMs: number;
   startedAt: number;
   now?: () => number;
@@ -102,6 +111,16 @@ interface TreeInspection {
 interface DirInspection {
   readonly trees: readonly TreeInspection[];
   readonly searchUnknown?: string;
+}
+
+type DeferReason = { reason: ScratchSweepDeferred['reason']; detail: string };
+
+interface SweepContext {
+  readonly now: number;
+  /** 走行中の担当の名前に当たる作業場（実パスも並べる）。 */
+  readonly liveScratchDirs: readonly string[];
+  readonly kept: ScratchSweepItem[];
+  readonly deferred: ScratchSweepDeferred[];
 }
 
 type Verdict =
@@ -164,6 +183,7 @@ export class ScratchSweeper {
   readonly #now: () => number;
   readonly #unclaimedSince = new Map<string, number>();
   #notifiedKept = new Set<string>();
+  #notifiedDeferred = new Set<string>();
   #firstScanDone = false;
 
   constructor(options: ScratchSweeperOptions) {
@@ -185,6 +205,100 @@ export class ScratchSweeper {
   #knownIdFor(name: string): string | undefined {
     const ids = [...(this.#o.knownManagerIds?.() ?? []), ...this.#o.liveManagerIds()];
     return ids.find((id) => matchesManagerScratchDirName(name, id));
+  }
+
+  async #withRealpath(p: string): Promise<string[]> {
+    try {
+      const real = await (this.#o.realpathFn ?? realpath)(p);
+      return real === p ? [p] : [p, real];
+    } catch {
+      return [p];
+    }
+  }
+
+  /**
+   * 作業場の名前が走行中の担当に当たらなくても、走行中の別の担当がこの中で作業している・この中の clone に worktree をつないでいるなら使用中と読む（#7054）。
+   * 名前の照合だけでは、止めた担当の clone を後継が引き継いで使う形を見落とすため。
+   */
+  async #inUseReason(
+    name: string,
+    insp: DirInspection | undefined,
+    ctx: SweepContext,
+  ): Promise<DeferReason | undefined> {
+    const dirs = await this.#withRealpath(path.join(this.#o.tmpRoot, name));
+    const liveDirs = (this.#o.liveWorkDirs?.() ?? [])
+      .filter((p) => path.isAbsolute(p))
+      .map((p) => path.resolve(p));
+    const inside = liveDirs.find((p) => dirs.some((d) => isWithin(p, d)));
+    if (inside !== undefined) {
+      return { reason: 'in-use', detail: `走行中の担当が ${inside} で作業している` };
+    }
+    for (const tree of insp?.trees ?? []) {
+      if (!tree.isMain) continue;
+      if (tree.worktreePaths === 'unknown') {
+        return {
+          reason: 'undecidable',
+          detail: `${tree.root} の worktree の一覧を取れなかった（${tree.unknownDetail ?? ''}）`,
+        };
+      }
+      for (const wt of tree.worktreePaths) {
+        if (dirs.some((d) => isWithin(wt, d))) continue;
+        const live =
+          ctx.liveScratchDirs.some((s) => isWithin(wt, s)) || liveDirs.some((p) => isWithin(p, wt));
+        if (live) {
+          return {
+            reason: 'in-use',
+            detail: `走行中の担当の作業ツリー ${wt} が ${tree.root} につながっている`,
+          };
+        }
+      }
+    }
+    return undefined;
+  }
+
+  /** 猶予のあいだに node_modules か作業ツリーの直下が更新されていれば、使われている最中と読む（#7054）。未来の時刻も更新と読む。 */
+  async #recentlyModified(
+    nm: string,
+    treeRoot: string,
+    now: number,
+  ): Promise<DeferReason | undefined> {
+    const since = now - this.#o.graceMs;
+    const lstatFn = this.#o.lstatFn ?? lstat;
+    const listDir = this.#listDir();
+    const fresh = (p: string, mtimeMs: number): DeferReason | undefined =>
+      mtimeMs > since
+        ? {
+            reason: 'recently-modified',
+            detail: `${path.relative(this.#o.tmpRoot, p) || p} が猶予のあいだに更新されている（${new Date(mtimeMs).toISOString()}）`,
+          }
+        : undefined;
+    for (const dir of [nm, treeRoot]) {
+      let entries;
+      try {
+        const hit = fresh(dir, (await lstatFn(dir)).mtimeMs);
+        if (hit !== undefined) return hit;
+        entries = await listDir(dir);
+      } catch (error) {
+        return { reason: 'undecidable', detail: `${dir} の更新を読めなかった: ${reasonOf(error)}` };
+      }
+      const names = entries
+        .map((e) => e.name)
+        .sort((a, b) => Number(!a.startsWith('.')) - Number(!b.startsWith('.')))
+        .slice(0, SCRATCH_SWEEP_RECENT_CHILDREN_LIMIT);
+      for (const child of names) {
+        const p = path.join(dir, child);
+        let mtimeMs: number;
+        try {
+          mtimeMs = (await lstatFn(p)).mtimeMs;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+          return { reason: 'undecidable', detail: `${p} の更新を読めなかった: ${reasonOf(error)}` };
+        }
+        const hit = fresh(p, mtimeMs);
+        if (hit !== undefined) return hit;
+      }
+    }
+    return undefined;
   }
 
   #unsafeTargetReason(target: string): string | undefined {
@@ -384,6 +498,7 @@ export class ScratchSweeper {
     const now = this.#now();
     const removed: ScratchSweepItem[] = [];
     const kept: ScratchSweepItem[] = [];
+    const deferred: ScratchSweepDeferred[] = [];
     let scanError: string | undefined;
 
     try {
@@ -414,6 +529,12 @@ export class ScratchSweeper {
         return since !== undefined && now - since >= this.#o.graceMs;
       });
       const wholeCandidates = expired.filter((c) => this.#claimedBy(c.name) === undefined);
+      const liveScratchDirs: string[] = [];
+      for (const c of candidates) {
+        if (this.#liveClaimedBy(c.name) === undefined) continue;
+        liveScratchDirs.push(...(await this.#withRealpath(path.join(this.#o.tmpRoot, c.name))));
+      }
+      const ctx: SweepContext = { now, liveScratchDirs, kept, deferred };
 
       const itemOf = (c: ScratchDirEntry): ScratchSweepItem => {
         const managerId = this.#knownIdFor(c.name);
@@ -545,6 +666,18 @@ export class ScratchSweeper {
           this.#unclaimedSince.delete(name);
           continue;
         }
+        const inUse = await this.#inUseReason(name, dirInspections.get(name), ctx);
+        if (inUse !== undefined) {
+          const managerId = this.#knownIdFor(name);
+          deferred.push({
+            name,
+            ...(managerId === undefined ? {} : { managerId }),
+            scope: 'directory',
+            reason: inUse.reason,
+            detail: clip(inUse.detail),
+          });
+          continue;
+        }
         const target = dirPath(p.entry);
         const unsafe = this.#unsafeTargetReason(target);
         if (unsafe !== undefined) {
@@ -572,8 +705,9 @@ export class ScratchSweeper {
       for (const c of expired) {
         if (signal.aborted) break;
         if (removedNames.has(c.name) || c.isSymbolicLink() || !c.isDirectory()) continue;
+        if (deferred.some((d) => d.name === c.name)) continue;
         const insp = dirInspections.get(c.name) ?? (await this.#inspectDir(dirPath(c), signal));
-        const item = await this.#sweepNodeModules(c.name, dirPath(c), insp, signal, kept);
+        const item = await this.#sweepNodeModules(c.name, dirPath(c), insp, signal, ctx);
         if (item !== undefined)
           removed.push({
             ...item,
@@ -596,13 +730,23 @@ export class ScratchSweeper {
     this.#notifiedKept = signal.aborted
       ? new Set([...this.#notifiedKept, ...currentKeys])
       : currentKeys;
+    // 見送りは毎回のぶんを全部載せるが、新しい見送りが無い回は送らない: 後継が使い続ける間、周期ごとに同じ日誌が並ぶため
+    const deferredKey = (d: ScratchSweepDeferred): string =>
+      `${d.name}\u0000${d.scope}\u0000${d.reason}`;
+    const currentDeferred = new Set(deferred.map(deferredKey));
+    const deferredIsNew = deferred.some((d) => !this.#notifiedDeferred.has(deferredKey(d)));
+    this.#notifiedDeferred = signal.aborted
+      ? new Set([...this.#notifiedDeferred, ...currentDeferred])
+      : currentDeferred;
 
-    if (removed.length === 0 && newKept.length === 0 && !scanErrorIsNew) return null;
+    if (removed.length === 0 && newKept.length === 0 && !scanErrorIsNew && !deferredIsNew)
+      return null;
     return {
       type: 'scratch_sweep',
       runnerId,
       removed,
       kept: newKept,
+      ...(deferred.length === 0 ? {} : { deferred }),
       ...(scanErrorIsNew ? { scanError } : {}),
       statfs: await this.#statfs(),
     };
@@ -693,8 +837,19 @@ export class ScratchSweeper {
     dir: string,
     insp: DirInspection,
     signal: AbortSignal,
-    kept: ScratchSweepItem[],
+    ctx: SweepContext,
   ): Promise<ScratchSweepItem | undefined> {
+    const { kept } = ctx;
+    const managerId = this.#knownIdFor(name);
+    const defer = (d: DeferReason): void => {
+      ctx.deferred.push({
+        name,
+        ...(managerId === undefined ? {} : { managerId }),
+        scope: 'node_modules',
+        reason: d.reason,
+        detail: clip(d.detail),
+      });
+    };
     if (insp.trees.length === 0) return undefined;
     const candidates = await this.#findNodeModules(dir);
     const paths: string[] = [];
@@ -711,6 +866,17 @@ export class ScratchSweeper {
       if (!tracked.ok || tracked.out.trim() !== '') continue;
       if (this.#liveClaimedBy(name) !== undefined)
         return paths.length === 0 ? undefined : this.#nodeModulesItem(name, paths);
+      // 消す1件ごとに見直す: 調べている間に担当が入ってくることがあるため
+      const inUse = await this.#inUseReason(name, insp, ctx);
+      if (inUse !== undefined) {
+        defer(inUse);
+        return paths.length === 0 ? undefined : this.#nodeModulesItem(name, paths);
+      }
+      const recent = await this.#recentlyModified(nm, owner.root, ctx.now);
+      if (recent !== undefined) {
+        defer({ ...recent, detail: `${path.relative(dir, nm)}: ${recent.detail}` });
+        continue;
+      }
       const unsafe = await this.#unsafeNodeModulesReason(nm);
       if (unsafe !== undefined) {
         kept.push({ name, kind: 'directory', reason: 'unsafe-target', detail: clip(unsafe) });

@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, symlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { makeTempDir } from '../../../vitest.tmpdir.js';
@@ -45,6 +45,8 @@ function g(cwd: string, ...args: string[]): string {
 
 const ID_A = 'mgr-aaaa1111-0000-0000-0000-000000000000';
 const GRACE = 1000;
+// 片付けの時計を実時間の1年先に置く: 猶予のあいだの更新（mtime。#7054）を見るので、試験の中で作ったファイルが「いま更新された」と読まれないため
+const EPOCH = Date.now() + 365 * 24 * 60 * 60_000;
 
 describe('/tmp の委譲の作業場の片付け（#3039）', () => {
   let root: string;
@@ -52,6 +54,7 @@ describe('/tmp の委譲の作業場の片付け（#3039）', () => {
   let t: number;
   let live: string[];
   let known: string[];
+  let liveDirs: string[];
   let rmCalls: string[];
   let spawnFn: ProcessSpawnFn;
 
@@ -62,9 +65,10 @@ describe('/tmp の委譲の作業場の片付け（#3039）', () => {
       env: GIT_ENV,
       liveManagerIds: () => live,
       knownManagerIds: () => known,
+      liveWorkDirs: () => liveDirs,
       graceMs: GRACE,
-      startedAt: 0,
-      now: () => t,
+      startedAt: EPOCH,
+      now: () => EPOCH + t,
       rmFn: async (p) => {
         rmCalls.push(p);
         await rm(p, { recursive: true, force: true });
@@ -100,6 +104,7 @@ describe('/tmp の委譲の作業場の片付け（#3039）', () => {
     t = 0;
     live = [];
     known = [];
+    liveDirs = [];
     rmCalls = [];
     spawnFn = realSpawn;
   });
@@ -583,6 +588,184 @@ describe('/tmp の委譲の作業場の片付け（#3039）', () => {
         { reason: 'non-git-content', count: 1, files: { count: 1, names: ['notes.txt'] } },
       ]);
     });
+
+    describe('使われている最中の物は消さない（#7054）', () => {
+      const ID_B = 'mgr-bbbb2222-0000-0000-0000-000000000000';
+      const touch = async (p: string): Promise<void> => {
+        const at = new Date(EPOCH + t);
+        await utimes(p, at, at);
+      };
+
+      it('本筋（#3053）: 走行中の別の担当が居ても、作業場の中で誰も作業せず更新も古ければ、止めた担当の node_modules は消える', async () => {
+        const { repo, nm } = await makeIgnoredNm('mgr-aaaa1111');
+        const elsewhere = await makeClone('mgr-bbbb2222');
+        known = [ID_A, ID_B];
+        live = [ID_B];
+        liveDirs = [elsewhere];
+        const s = sweeper();
+        await expire(s);
+        const event = await s.sweep(ctl.signal, 'r1');
+        expect(existsSync(nm)).toBe(false);
+        expect(existsSync(path.join(repo, 'a.txt'))).toBe(true);
+        expect(event?.removed).toMatchObject([{ name: 'mgr-aaaa1111', kind: 'node_modules' }]);
+        expect(event?.deferred).toBeUndefined();
+      });
+
+      it('A: 走行中の後継が、止めた担当の clone の中で作業している（作業場所がその下にある）なら消さない', async () => {
+        const { repo, nm } = await makeIgnoredNm('mgr-aaaa1111');
+        known = [ID_A, ID_B];
+        live = [ID_B];
+        liveDirs = [path.join(repo, 'packages')];
+        const s = sweeper();
+        await expire(s);
+        const event = await s.sweep(ctl.signal, 'r1');
+        expect(existsSync(nm)).toBe(true);
+        expect(rmCalls).toEqual([]);
+        expect(event?.removed).toEqual([]);
+        expect(event?.deferred).toMatchObject([
+          { name: 'mgr-aaaa1111', managerId: ID_A, scope: 'node_modules', reason: 'in-use' },
+        ]);
+      });
+
+      it('A: 作業場所が分からなくても、猶予のあいだに node_modules の直下が更新されていれば消さない', async () => {
+        const { nm } = await makeIgnoredNm('mgr-aaaa1111');
+        known = [ID_A];
+        const s = sweeper();
+        await expire(s);
+        await writeFile(path.join(nm, '.modules.yaml'), 'x');
+        await touch(path.join(nm, '.modules.yaml'));
+        const event = await s.sweep(ctl.signal, 'r1');
+        expect(existsSync(nm)).toBe(true);
+        expect(event?.deferred).toMatchObject([
+          { name: 'mgr-aaaa1111', scope: 'node_modules', reason: 'recently-modified' },
+        ]);
+      });
+
+      it('作業ツリーの直下（.git を含む）が猶予のあいだに更新されていれば消さない。古くなれば消す', async () => {
+        const { repo, nm } = await makeIgnoredNm('mgr-aaaa1111');
+        known = [ID_A];
+        const s = sweeper();
+        await expire(s);
+        await touch(path.join(repo, '.git'));
+        expect((await s.sweep(ctl.signal, 'r1'))?.deferred).toMatchObject([
+          { reason: 'recently-modified' },
+        ]);
+        expect(existsSync(nm)).toBe(true);
+        t += GRACE + 1;
+        const event = await s.sweep(ctl.signal, 'r1');
+        expect(existsSync(nm)).toBe(false);
+        expect(event?.removed).toMatchObject([{ kind: 'node_modules' }]);
+      });
+
+      it('B: 止めた担当の clone に、走行中の後継の作業場の worktree がつながっていれば、clone の node_modules を消さない（後継の分も触らない）', async () => {
+        const { repo, nm } = await makeIgnoredNm('mgr-aaaa1111');
+        const wt = path.join(root, 'mgr-bbbb2222', 'wt');
+        await mkdir(path.dirname(wt), { recursive: true });
+        g(repo, 'worktree', 'add', '-q', '-b', 'feat', wt);
+        await mkdir(path.join(wt, 'node_modules', 'p'), { recursive: true });
+        known = [ID_A, ID_B];
+        live = [ID_B];
+        const s = sweeper();
+        await expire(s);
+        const event = await s.sweep(ctl.signal, 'r1');
+        expect(existsSync(nm)).toBe(true);
+        expect(existsSync(path.join(wt, 'node_modules', 'p'))).toBe(true);
+        expect(rmCalls).toEqual([]);
+        expect(event?.deferred).toMatchObject([{ name: 'mgr-aaaa1111', reason: 'in-use' }]);
+      });
+
+      it('B: worktree が決まりの外にあっても、走行中の担当がその中で作業していれば消さない', async () => {
+        const { repo, nm } = await makeIgnoredNm('mgr-aaaa1111');
+        const wt = path.join(root, 'work-elsewhere', 'wt');
+        await mkdir(path.dirname(wt), { recursive: true });
+        g(repo, 'worktree', 'add', '-q', '-b', 'feat', wt);
+        known = [ID_A];
+        liveDirs = [wt];
+        const s = sweeper();
+        await expire(s);
+        await s.sweep(ctl.signal, 'r1');
+        expect(existsSync(nm)).toBe(true);
+        expect(rmCalls).toEqual([]);
+      });
+
+      it('C: 後継が止めた担当の作業場の中へ切った worktree で作業していれば、その node_modules を消さない', async () => {
+        const repo = await makeClone('mgr-aaaa1111');
+        await writeFile(path.join(repo, '.gitignore'), 'node_modules/\n');
+        g(repo, 'add', '.gitignore');
+        g(repo, 'commit', '-qm', 'ignore nm');
+        g(repo, 'push', '-q', 'origin', 'main');
+        const wt = path.join(root, 'mgr-aaaa1111', 'wt-next');
+        g(repo, 'worktree', 'add', '-q', '-b', 'feat', wt);
+        const nm = path.join(wt, 'node_modules');
+        await mkdir(path.join(nm, 'p'), { recursive: true });
+        known = [ID_A, ID_B];
+        live = [ID_B];
+        liveDirs = [wt];
+        const s = sweeper();
+        await expire(s);
+        const event = await s.sweep(ctl.signal, 'r1');
+        expect(existsSync(nm)).toBe(true);
+        expect(rmCalls).toEqual([]);
+        expect(event?.deferred).toMatchObject([{ name: 'mgr-aaaa1111', reason: 'in-use' }]);
+      });
+
+      it('更新を読めない（判定できない）なら消さず、理由を見送りに載せる', async () => {
+        const { nm } = await makeIgnoredNm('mgr-aaaa1111');
+        known = [ID_A];
+        const s = sweeper({
+          lstatFn: async () => {
+            throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+          },
+        });
+        await expire(s);
+        const event = await s.sweep(ctl.signal, 'r1');
+        expect(existsSync(nm)).toBe(true);
+        expect(event?.deferred).toMatchObject([{ reason: 'undecidable' }]);
+      });
+
+      it('worktree の一覧を取れない（判定できない）なら消さない', async () => {
+        const { nm } = await makeIgnoredNm('mgr-aaaa1111');
+        known = [ID_A];
+        const s = sweeper();
+        await expire(s);
+        spawnFn = (o) =>
+          o.args[0] === 'worktree' ? realSpawn({ ...o, command: 'false', args: [] }) : realSpawn(o);
+        const event = await s.sweep(ctl.signal, 'r1');
+        expect(existsSync(nm)).toBe(true);
+        expect(event?.deferred).toMatchObject([{ reason: 'undecidable' }]);
+      });
+
+      it('この runner が知らない id の clean な作業場でも、走行中の担当がその中で作業していれば丸ごとは消さない', async () => {
+        const repo = await makeClone('mgr-aaaa1111');
+        live = [ID_B];
+        liveDirs = [repo];
+        const s = sweeper();
+        await expire(s);
+        const event = await s.sweep(ctl.signal, 'r1');
+        expect(existsSync(path.join(repo, 'a.txt'))).toBe(true);
+        expect(rmCalls).toEqual([]);
+        expect(event?.deferred).toMatchObject([
+          { name: 'mgr-aaaa1111', scope: 'directory', reason: 'in-use' },
+        ]);
+      });
+
+      it('同じ見送りが続く間は送らない。使われなくなれば次の回で消す', async () => {
+        const { repo, nm } = await makeIgnoredNm('mgr-aaaa1111');
+        known = [ID_A];
+        liveDirs = [repo];
+        const s = sweeper();
+        await expire(s);
+        expect((await s.sweep(ctl.signal, 'r1'))?.deferred).toHaveLength(1);
+        t += 10;
+        expect(await s.sweep(ctl.signal, 'r1')).toBeNull();
+        liveDirs = [];
+        t += 10;
+        expect((await s.sweep(ctl.signal, 'r1'))?.removed).toMatchObject([
+          { kind: 'node_modules' },
+        ]);
+        expect(existsSync(nm)).toBe(false);
+      });
+    });
   });
 
   describe('孤児の非 git の作業場・ファイル（中身があれば残す）', () => {
@@ -829,6 +1012,8 @@ describe('node_modules を消す直前の安全検査（基点・対象の形）
         graceMs: 0,
         startedAt: 0,
         now: () => 0,
+        // 更新の判定（#7054）で先に見送らせない: 測りたいのは消す直前の安全検査であるため
+        lstatFn: async () => ({ mtimeMs: -1 }),
         readdirFn: async () => [
           { name: 'mgr-aaaa1111', isDirectory: () => true, isSymbolicLink: () => false },
         ],

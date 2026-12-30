@@ -6861,6 +6861,21 @@ class Pool implements ManagerPool {
         (i.untracked === undefined ? '' : ` 未追跡: ${i.untracked.names.join(', ')}`) +
         (i.files === undefined ? '' : ` ファイル: ${i.files.names.join(', ')}`),
     );
+    const deferred = event.deferred ?? [];
+    const deferredLines = deferred.map(
+      (d) =>
+        `  - 見送った ${d.name} の${d.scope === 'node_modules' ? ' node_modules' : '作業場ごと'}` +
+        `${d.managerId === undefined ? '' : `（委譲 ${d.managerId}）`} 理由 ${d.reason}: ${d.detail ?? ''}`,
+    );
+    const deferredCount = (reason: string): number =>
+      deferred.filter((d) => d.reason === reason).length;
+    // 見送りは数を件名の行に出す: 「なぜ残ったか」を後から日誌の1行で読めるようにするため（#7054）
+    const deferredSummary =
+      deferred.length === 0
+        ? ''
+        : `、使われている最中かもしれず見送った ${String(deferred.length)} 件` +
+          `（使用中 ${String(deferredCount('in-use'))}・最近の更新 ${String(deferredCount('recently-modified'))}・` +
+          `判定できない ${String(deferredCount('undecidable'))}）`;
     const statfsLine =
       event.statfs === undefined
         ? '/tmp の余力: (未観測)'
@@ -6872,13 +6887,14 @@ class Pool implements ManagerPool {
       ...(event.scanError === undefined ? [] : [`走査の失敗: ${event.scanError}`]),
       ...removedLines,
       ...keptLines,
+      ...deferredLines,
       statfsLine,
     ].join('\n');
     await this.#journal({
       type: 'decision',
       decision:
         `runner ${runnerId} が /tmp の委譲の作業場を片付けた（消した ${String(event.removed.length)} 件、` +
-        `新しく残した ${String(event.kept.length)} 件）。`,
+        `新しく残した ${String(event.kept.length)} 件${deferredSummary}）。`,
       grounds,
     });
     if (event.kept.length === 0 && event.scanError === undefined) return;

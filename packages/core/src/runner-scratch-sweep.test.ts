@@ -210,4 +210,43 @@ describe('デーモン側: 日誌とクローンへの知らせ（#3039）', () 
     expect(JSON.stringify(ext)).toContain('mgr-bbbb2222');
     expect(JSON.stringify(await stores.journal.list())).toContain('unpushed-commits');
   });
+
+  it('見送った分（#7054）は理由ごとの数を日誌の件名の行に出し、受信箱へは出さない', async () => {
+    const { stores, inbox, pool, send } = setup();
+    await pool.restore();
+    send({
+      type: 'scratch_sweep',
+      runnerId: 'runner-x',
+      removed: [],
+      kept: [],
+      deferred: [
+        {
+          name: 'mgr-aaaa1111',
+          managerId: 'mgr-aaaa1111-0000',
+          scope: 'node_modules',
+          reason: 'in-use',
+          detail: '走行中の担当が /tmp/mgr-aaaa1111/repo で作業している',
+        },
+        { name: 'mgr-bbbb2222', scope: 'node_modules', reason: 'recently-modified' },
+        { name: 'mgr-cccc3333', scope: 'directory', reason: 'undecidable' },
+      ],
+    });
+    await vi.waitFor(async () => {
+      expect((await stores.journal.list()).length).toBeGreaterThan(0);
+    });
+    const entries = (await stores.journal.list()) as unknown as {
+      decision?: string;
+      grounds?: string;
+    }[];
+    const entry = entries.find((e) => e.decision?.includes('/tmp の委譲の作業場を片付けた'));
+    expect(entry?.decision).toBe(
+      'runner runner-x が /tmp の委譲の作業場を片付けた（消した 0 件、新しく残した 0 件、' +
+        '使われている最中かもしれず見送った 3 件（使用中 1・最近の更新 1・判定できない 1））。',
+    );
+    expect(entry?.grounds).toContain(
+      '見送った mgr-aaaa1111 の node_modules（委譲 mgr-aaaa1111-0000） 理由 in-use: 走行中の担当が /tmp/mgr-aaaa1111/repo で作業している',
+    );
+    expect(entry?.grounds).toContain('見送った mgr-cccc3333 の作業場ごと 理由 undecidable');
+    expect(inbox.filter((e) => e.type === 'external')).toEqual([]);
+  });
 });

@@ -6,6 +6,9 @@ import { isManagerScratchDirName } from './unpushed-work.js';
 /** 担当1本あたりに覚える、git を打った場所の数の上限。 */
 export const GIT_DIR_HINTS_MAX = 64;
 
+/** 担当1本あたりに覚える、道具を呼んだ場所（フックの `cwd`）の数の上限。新しいものを残す。 */
+export const TOOL_CWDS_MAX = 16;
+
 export function isSameOrInside(target: string, dir: string): boolean {
   const relative = path.relative(path.resolve(dir), path.resolve(target));
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
