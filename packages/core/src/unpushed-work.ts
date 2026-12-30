@@ -170,8 +170,20 @@ export function matchesManagerScratchDirName(name: string, managerId: string): b
   return managerId.startsWith(`mgr-${hex}`);
 }
 
+// 守る側（未 push の検出・退避の探す先）の規則。広いまま残す: 取りこぼすと未 push の物を見落とすため。消す側は下の `isSweepableScratchDirName` を使う（#7056）
 export function isManagerScratchDirName(name: string): boolean {
   return MANAGER_SCRATCH_DIR_NAME_PATTERN.test(name);
+}
+
+// runner が作る作業場 `mgr-<先頭8桁>`（`prompt.ts` の `managerScratchDirOf`）と、runner が作業場として扱う `mgr-<先頭8桁>-*`（`runner-outbox-attach.ts`）だけ
+const SWEEPABLE_SCRATCH_DIR_NAME_PATTERN = /^mgr-[0-9a-f]{8}(?:-|$)/;
+
+/**
+ * 片付け（`scratch-sweep.ts`）が消してよい名前か。
+ * 消す側に広い `isManagerScratchDirName` を使わない: 担当が自分で作った `mgr-2026-12-30-work` のような名前まで、誰の id にも当たらない孤児として消すため（#7056）。
+ */
+export function isSweepableScratchDirName(name: string): boolean {
+  return SWEEPABLE_SCRATCH_DIR_NAME_PATTERN.test(name);
 }
 
 interface FindManagerScratchRootsResult {

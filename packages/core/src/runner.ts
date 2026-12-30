@@ -921,6 +921,7 @@ class Host implements RunnerHost {
   #idleCliReleaseTimer: ReturnType<typeof setInterval> | null = null;
   #idleCliReleaseRunning = false;
   readonly #scratchAbort = new AbortController();
+  // メモリだけに持ち、disk に残さない（#7055 で決めた）: runner が作り直されて消えても、使われている最中の作業場は片付けの使用中と更新の判定が守り、丸ごと消えるのは origin から戻せる物だけのため
   readonly #knownManagerIds = new Set<string>();
   // 担当ごとに受け入れた lease の最大の世代。セッションが閉じても消さない: 世代の確かめはセッション単位で、閉じると古い世代の起こし直しが素通しになるため（#5507）
   readonly #fenceMemory = new Map<string, number>();

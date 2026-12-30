@@ -11,7 +11,7 @@ import type {
 } from './runner-protocol.js';
 import {
   findGitDirs,
-  isManagerScratchDirName,
+  isSweepableScratchDirName,
   matchesManagerScratchDirName,
   runGit,
   type ProcessSpawnFn,
@@ -165,7 +165,7 @@ export async function unsafeNodeModulesTarget(
   if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return '対象が基点の外にある';
   const segs = rel.split(path.sep);
   const first = segs[0] ?? '';
-  if (!isManagerScratchDirName(first)) return '対象が mgr- 規則の作業場の下にない';
+  if (!isSweepableScratchDirName(first)) return '対象が mgr- 規則の作業場の下にない';
   if (segs.length < 2) return '対象が作業場そのものである';
   if (path.basename(resolved) !== 'node_modules') return '対象の名前が node_modules でない';
   try {
@@ -305,7 +305,7 @@ export class ScratchSweeper {
     const resolved = path.resolve(target);
     if (resolved === resolvedBase) return '対象が基点そのものである';
     if (path.dirname(resolved) !== resolvedBase) return `対象が基点の直下でない（${resolved}）`;
-    if (!isManagerScratchDirName(path.basename(resolved)))
+    if (!isSweepableScratchDirName(path.basename(resolved)))
       return '対象の名前が mgr- 規則に当たらない';
     return undefined;
   }
@@ -507,7 +507,7 @@ export class ScratchSweeper {
         scanError = `${this.#o.tmpRoot} を読めなかった: ${reasonOf(error)}`;
         entries = [];
       }
-      const candidates = entries.filter((e) => isManagerScratchDirName(e.name));
+      const candidates = entries.filter((e) => isSweepableScratchDirName(e.name));
       const names = new Set(candidates.map((c) => c.name));
       for (const name of [...this.#unclaimedSince.keys()]) {
         if (!names.has(name)) this.#unclaimedSince.delete(name);

@@ -16,6 +16,8 @@ import {
   DEFAULT_MAX_DEPTH,
   findGitDirs,
   findManagerScratchRoots,
+  isManagerScratchDirName,
+  isSweepableScratchDirName,
   listWorktreeRoots,
   matchesManagerScratchDirName,
   parseRemoteOriginUrl,
@@ -548,6 +550,27 @@ describe('matchesManagerScratchDirName — /tmp 直下の名前を委譲の id �
     ['mgr-XYZW', 'mgr-c654e049-abcdefgh'],
   ])('%s は委譲 %s に当たらない', (dirName, managerId) => {
     expect(matchesManagerScratchDirName(dirName, managerId)).toBe(false);
+  });
+});
+
+describe('消す側の名前の規則は守る側より狭い（#7056）', () => {
+  it.each(['mgr-c654e049', 'mgr-c654e049-wt', 'mgr-c654e049-p10-verify.log'])(
+    '%s は守る側にも消す側にも当たる',
+    (name) => {
+      expect(isManagerScratchDirName(name)).toBe(true);
+      expect(isSweepableScratchDirName(name)).toBe(true);
+    },
+  );
+
+  it.each([
+    'mgr-2026-12-30-work',
+    'mgr-c654-scratch',
+    'mgr-c654e04',
+    'mgr-c654e049b',
+    'mgr-c654e049.log',
+  ])('%s は守る側（未 push の検出・退避）には当たるが、消す側には当たらない', (name) => {
+    expect(isManagerScratchDirName(name)).toBe(true);
+    expect(isSweepableScratchDirName(name)).toBe(false);
   });
 });
 
