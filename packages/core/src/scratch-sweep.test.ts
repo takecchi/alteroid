@@ -766,6 +766,127 @@ describe('/tmp の委譲の作業場の片付け（#3039）', () => {
         expect(existsSync(nm)).toBe(false);
       });
     });
+
+    describe('runner が作り直されて既知の担当を忘れても、使われている最中の作業場は丸ごと消さない（#7055）', () => {
+      const ID_B = 'mgr-bbbb2222-0000-0000-0000-000000000000';
+      const touch = async (p: string): Promise<void> => {
+        const at = new Date(EPOCH + t);
+        await utimes(p, at, at);
+      };
+
+      it('本筋: 誰も中で作業せず更新も古い clean な孤児は、走行中の別の担当が居ても丸ごと消える', async () => {
+        const { repo } = await makeIgnoredNm('mgr-aaaa1111');
+        known = [];
+        live = [ID_B];
+        const s = sweeper();
+        await expire(s);
+        const event = await s.sweep(ctl.signal, 'r1');
+        expect(existsSync(path.join(root, 'mgr-aaaa1111'))).toBe(false);
+        expect(existsSync(repo)).toBe(false);
+        expect(event?.removed).toMatchObject([{ name: 'mgr-aaaa1111', kind: 'directory' }]);
+        expect(event?.deferred).toBeUndefined();
+      });
+
+      it('D: 後継が猶予のあいだに node_modules を入れ直していれば、前任の clean な作業場を丸ごとは消さない', async () => {
+        const { repo, nm } = await makeIgnoredNm('mgr-aaaa1111');
+        known = [];
+        live = [ID_B];
+        const s = sweeper();
+        await expire(s);
+        await writeFile(path.join(nm, '.modules.yaml'), 'x');
+        await touch(path.join(nm, '.modules.yaml'));
+        const event = await s.sweep(ctl.signal, 'r1');
+        expect(existsSync(path.join(repo, 'a.txt'))).toBe(true);
+        expect(existsSync(nm)).toBe(true);
+        expect(rmCalls).toEqual([]);
+        expect(event?.removed).toEqual([]);
+        expect(event?.deferred).toMatchObject([
+          { name: 'mgr-aaaa1111', scope: 'directory', reason: 'recently-modified' },
+        ]);
+      });
+
+      it('D: 後継が猶予のあいだに git を打っていれば（作業ツリーの直下の .git の更新）丸ごとは消さない。古くなれば消す', async () => {
+        const repo = await makeClone('mgr-aaaa1111');
+        known = [];
+        live = [ID_B];
+        const s = sweeper();
+        await expire(s);
+        await touch(path.join(repo, '.git'));
+        expect((await s.sweep(ctl.signal, 'r1'))?.deferred).toMatchObject([
+          { scope: 'directory', reason: 'recently-modified' },
+        ]);
+        expect(existsSync(path.join(repo, 'a.txt'))).toBe(true);
+        t += GRACE + 1;
+        expect((await s.sweep(ctl.signal, 'r1'))?.removed).toMatchObject([
+          { name: 'mgr-aaaa1111', kind: 'directory' },
+        ]);
+        expect(existsSync(repo)).toBe(false);
+      });
+
+      it('git の無い node_modules だけの作業場でも、猶予のあいだに更新されていれば消さない', async () => {
+        const nm = path.join(root, 'mgr-aaaa1111', 'node_modules');
+        await mkdir(path.join(nm, 'p'), { recursive: true });
+        const s = sweeper();
+        await expire(s);
+        await touch(path.join(nm, 'p'));
+        const event = await s.sweep(ctl.signal, 'r1');
+        expect(existsSync(path.join(nm, 'p'))).toBe(true);
+        expect(event?.deferred).toMatchObject([
+          { scope: 'directory', reason: 'recently-modified' },
+        ]);
+      });
+
+      it('更新を読めない（判定できない）なら丸ごとは消さない', async () => {
+        const repo = await makeClone('mgr-aaaa1111');
+        const s = sweeper({
+          lstatFn: async () => {
+            throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+          },
+        });
+        await expire(s);
+        const event = await s.sweep(ctl.signal, 'r1');
+        expect(existsSync(path.join(repo, 'a.txt'))).toBe(true);
+        expect(rmCalls).toEqual([]);
+        expect(event?.deferred).toMatchObject([{ scope: 'directory', reason: 'undecidable' }]);
+      });
+
+      it('見送った linked worktree が依存する主リポジトリは、clean でも消さない（更新で見送り）', async () => {
+        const main = await makeClone('mgr-aaaa1111');
+        const wt = path.join(root, 'mgr-bbbb2222', 'wt');
+        await mkdir(path.dirname(wt), { recursive: true });
+        g(main, 'worktree', 'add', '-q', '-b', 'feat', wt);
+        const s = sweeper();
+        await expire(s);
+        await touch(path.join(wt, 'a.txt'));
+        const event = await s.sweep(ctl.signal, 'r1');
+        expect(existsSync(path.join(wt, 'a.txt'))).toBe(true);
+        expect(existsSync(path.join(main, 'a.txt'))).toBe(true);
+        expect(g(wt, 'status', '--porcelain')).toBe('');
+        expect(rmCalls).toEqual([]);
+        expect(event?.kept).toMatchObject([
+          { name: 'mgr-aaaa1111', reason: 'worktree-dependency' },
+        ]);
+        expect(event?.deferred).toMatchObject([
+          { name: 'mgr-bbbb2222', scope: 'directory', reason: 'recently-modified' },
+        ]);
+      });
+
+      it('見送った linked worktree が依存する主リポジトリは、clean でも消さない（走行中の担当がその中で作業）', async () => {
+        const main = await makeClone('mgr-aaaa1111');
+        const wt = path.join(root, 'mgr-bbbb2222', 'wt');
+        await mkdir(path.dirname(wt), { recursive: true });
+        g(main, 'worktree', 'add', '-q', '-b', 'feat', wt);
+        live = ['mgr-cccc3333-0000-0000-0000-000000000000'];
+        liveDirs = [wt];
+        const s = sweeper();
+        await expire(s);
+        await s.sweep(ctl.signal, 'r1');
+        expect(existsSync(path.join(main, 'a.txt'))).toBe(true);
+        expect(existsSync(path.join(wt, 'a.txt'))).toBe(true);
+        expect(g(wt, 'status', '--porcelain')).toBe('');
+        expect(rmCalls).toEqual([]);
+      });
+    });
   });
 
   describe('孤児の非 git の作業場・ファイル（中身があれば残す）', () => {
