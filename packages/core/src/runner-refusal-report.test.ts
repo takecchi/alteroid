@@ -162,13 +162,17 @@ describe('安全分類器に止められたターンの報告（failure.refusal 
     result(rig.started, { text: FLAGGED, isError: true, status: 400 });
     await settle();
     const text = rig.reports()[0]?.text ?? '';
-    expect(text.startsWith('（このターンは応答を返さずに終わった: success/400 / result_is_error）\n')).toBe(true);
+    expect(
+      text.startsWith('（このターンは応答を返さずに終わった: success/400 / result_is_error）\n'),
+    ).toBe(true);
     // 本文を切り出す側（枠の束の材料）は、注記の手前で止まって SDK の文言だけを返す
     expect(failedReportBodyOf(text)).toBe(FLAGGED);
     expect(text).toContain('安全分類器（safeguards: reasoning_extraction）に止められて終わった');
     expect(text).toContain('**manager_send で続きを頼まないこと。**');
     const stopAt = text.indexOf('manager_stop でこのセッションを止めてから');
-    const supersedesAt = text.indexOf('manager_start の supersedes に managerId=mgr-1 を渡して後継を立てること');
+    const supersedesAt = text.indexOf(
+      'manager_start の supersedes に managerId=mgr-1 を渡して後継を立てること',
+    );
     expect(stopAt).toBeGreaterThan(-1);
     expect(supersedesAt).toBeGreaterThan(stopAt);
     expect(rig.reports()[0]?.failure?.status).toBe(400);
@@ -206,7 +210,11 @@ describe('安全分類器に止められたターンの報告（failure.refusal 
     refusal(rig.started, 'model_refusal_fallback', 'bio');
     result(rig.started, { text: '済んだ', uuid: 'uuid-result-1' });
     await settle();
-    result(rig.started, { text: 'API Error: 500 overloaded', isError: true, uuid: 'uuid-result-2' });
+    result(rig.started, {
+      text: 'API Error: 500 overloaded',
+      isError: true,
+      uuid: 'uuid-result-2',
+    });
     await settle();
     const reports = rig.reports();
     expect(reports).toHaveLength(2);

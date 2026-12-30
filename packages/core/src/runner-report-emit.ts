@@ -113,7 +113,9 @@ export class RunnerReportEmitter {
               failedReportText(
                 said,
                 failure,
-                refused === undefined ? '' : `\n（${describeManagerRefusal(refused.category, { managerId: this.#id, alreadyEnded: false })}）`,
+                refused === undefined
+                  ? ''
+                  : `\n（${describeManagerRefusal(refused.category, { managerId: this.#id, alreadyEnded: false })}）`,
                 resultTextOf(event).text,
                 openedWorkersThisTurn,
                 workerRejectionsThisTurn,

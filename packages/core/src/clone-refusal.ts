@@ -101,7 +101,8 @@ export function describeManagerRefusal(
   category: string | null,
   options: { managerId?: string; alreadyEnded: boolean },
 ): string {
-  const self = options.managerId === undefined ? 'この managerId' : `managerId=${options.managerId}`;
+  const self =
+    options.managerId === undefined ? 'この managerId' : `managerId=${options.managerId}`;
   return (
     `このターンは安全分類器（safeguards: ${category ?? '不明'}）に止められて終わった。` +
     '同じセッションへ続きを頼むと、続く発言も止められうる——**manager_send で続きを頼まないこと。** ' +

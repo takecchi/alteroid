@@ -119,7 +119,8 @@ describe('安全分類器に止められたマネージャーのターン（デ�
       via: 'result_is_error',
       refusal: { category: 'reasoning_extraction' },
     });
-    const note = describeManagerFailure(summary.lastFailure, summary.lastReport, summary.status) ?? '';
+    const note =
+      describeManagerFailure(summary.lastFailure, summary.lastReport, summary.status) ?? '';
     expect(note).toContain('⚠ 直近のターンは報告ではなく失敗で終わっている');
     expect(note).toContain('安全分類器（safeguards: reasoning_extraction）に止められて終わった');
     expect(note).toContain('**manager_send で続きを頼まないこと。**');
@@ -127,7 +128,9 @@ describe('安全分類器に止められたマネージャーのターン（デ�
     expect(note).not.toContain(RESTART_BEFORE_CHECK_ADVICE_CORE);
     const stopAt = note.indexOf('manager_stop でこのセッションを止めてから');
     expect(stopAt).toBeGreaterThan(-1);
-    expect(note.indexOf('manager_start の supersedes に この managerId を渡して後継を立てること')).toBeGreaterThan(stopAt);
+    expect(
+      note.indexOf('manager_start の supersedes に この managerId を渡して後継を立てること'),
+    ).toBeGreaterThan(stopAt);
     // 前任が生きている done のままだと manager_start が断る件と噛み合わせる
     expect(note).toContain('前任が生きている done のままだと manager_start は断る');
   });
@@ -143,7 +146,9 @@ describe('安全分類器に止められたマネージャーのターン（デ�
       const note = describeManagerFailure(failure, '本文', status) ?? '';
       expect(note).toContain('安全分類器（safeguards: 不明）に止められて終わった');
       expect(note).not.toContain('manager_stop');
-      expect(note).toContain('manager_start の supersedes に この managerId を渡して後継を立てること');
+      expect(note).toContain(
+        'manager_start の supersedes に この managerId を渡して後継を立てること',
+      );
     }
   });
 
@@ -151,7 +156,8 @@ describe('安全分類器に止められたマネージャーのターン（デ�
     const s = await open();
     const summary = await s.report({ code: 'error_during_execution', via: 'result_subtype' });
     expect(summary.lastFailure?.refusal).toBeUndefined();
-    const note = describeManagerFailure(summary.lastFailure, summary.lastReport, summary.status) ?? '';
+    const note =
+      describeManagerFailure(summary.lastFailure, summary.lastReport, summary.status) ?? '';
     expect(note).toContain('manager_send で続きから進む');
     expect(note).toContain(RESTART_BEFORE_CHECK_ADVICE_CORE);
     expect(note).not.toContain('安全分類器');
