@@ -3,7 +3,10 @@ import { Link } from 'react-router';
 
 import { Card, CardHeader, Markdown } from '@alteroid/ui';
 import { formatDateTime, formatRelative, redactBody } from '@alteroid/logic';
-import { terminalFailureNote as sharedTerminalFailureNote } from '~/lib/manager-failure-note';
+import {
+  refusalFailureNote,
+  terminalFailureNote as sharedTerminalFailureNote,
+} from '~/lib/manager-failure-note';
 
 // `@alteroid/core` 本体（バレル）ではなく軽い口から引く: バレルはサーバ専用のドメイン層ごと引き込む。
 import { classifyManagerActivity, describeReportDrift } from '@alteroid/core/manager-activity';
@@ -77,6 +80,8 @@ export function FailureNote({ manager }: { manager: ManagerSummary }) {
   if (failure === undefined || failure === null) return null;
   // `lastFoldedTurn` が在る回の `lastFailure` は畳まれる前の無関係な古いターンを指すので、「直近のターン」として出さない。
   if (lastFoldedTurn !== undefined) return null;
+  // 止められた回は「解釈まではしていない」を出さない: 拒否の印（`refusal`）まで観測していて、「code だけ」が嘘になるため
+  const refused = refusalFailureNote(failure, status);
   return (
     <p className="border-t border-border px-4 py-3 text-xs text-destructive">
       直近のターンは
@@ -84,10 +89,14 @@ export function FailureNote({ manager }: { manager: ManagerSummary }) {
       <code className="font-mono">{failure.code}</code>（印の出どころ:{' '}
       <code className="font-mono">{failure.via}</code>、{formatDateTime(failure.at)}）。
       <br />
-      {terminalFailureNote(status)}
-      <strong className="font-medium">何が起きたかの解釈まではしていない</strong>— 観測したのは「SDK
-      がこれは応答ではないと言った」ことと、この
-      <code className="font-mono">code</code> だけである。
+      {refused ?? (
+        <>
+          {terminalFailureNote(status)}
+          <strong className="font-medium">何が起きたかの解釈まではしていない</strong>—
+          観測したのは「SDK がこれは応答ではないと言った」ことと、この
+          <code className="font-mono">code</code> だけである。
+        </>
+      )}
     </p>
   );
 }

@@ -44,6 +44,7 @@ import {
   formatCgroupEventsNote,
 } from '@alteroid/core/cgroup-events-format';
 import { formatExitCauseNote, formatExitCauseStreakNote } from '@alteroid/core/exit-cause-format';
+import { managerRefusalOf } from '@alteroid/core/manager-refusal-format';
 import { JOURNAL_DIAGNOSTICS_TYPES } from '@alteroid/core/journal-diagnostics-format';
 import {
   formatSystemErrorFacts,
@@ -2874,6 +2875,18 @@ function failureLine(
   if (failure === undefined || failure === null) return null;
   if (lastFoldedTurn !== undefined) return null;
   const opening = `⚠ 直近のターンは報告ではなく失敗で終わっています: ${failure.code}（${failure.via}, ${failure.at}）`;
+  // 安全分類器に止められた回は、生きていても「話しかければ続く」と言わない（判定は core と同じ `managerRefusalOf`。自動では止めない）
+  const refused = managerRefusalOf(failure, status);
+  if (refused !== null) {
+    return (
+      `${opening}。このターンは安全分類器（safeguards: ${refused.category ?? '不明'}）に止められた——` +
+      '同じセッションへ続きを頼むと、続く発言も止められうるので、/msg で続きを頼まないこと。' +
+      (refused.alreadyEnded
+        ? '続けるなら、この委譲を前任（supersedes）として後継を立てる。'
+        : '続けるなら、/stop で止めてから、この委譲を前任（supersedes）として後継を立てる（生きているまま後継を立てようとすると断られる）。') +
+      '後継は前任のやりとりを覚えていないので、要る前提は依頼文に書き直すこと'
+    );
+  }
   if (status === 'failed' || status === 'lost') {
     return (
       `${opening}。ただし status: ${status}——セッションそのものが、依頼者が望まない終わり方で` +

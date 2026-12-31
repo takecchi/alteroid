@@ -16,7 +16,7 @@ import { MANAGERS_PAGE, useManagers, useManagersWindow } from '@alteroid/swr';
 import { denialActorTag, describeDenialFollowUp } from '@alteroid/core/denial-format';
 import { formatRelative, redactBody, STATUS_SEARCH_PARAM } from '@alteroid/logic';
 import { ManagerModelStatusLine } from './manager-model-status';
-import { terminalFailureNote } from '~/lib/manager-failure-note';
+import { refusalFailureNote, terminalFailureNote } from '~/lib/manager-failure-note';
 import { LoadError } from '~/components/load-error';
 import { OlderButton } from '~/components/older-button';
 import { unreadableIdsNote } from '~/lib/unreadable-ids-note';
@@ -116,7 +116,8 @@ function ManagerFailureNote({
   return (
     <p className="mt-1 text-[11px] text-destructive">
       ⚠ 直近のターンは報告ではなく失敗で終わっている: {failure.code}（{failure.via}）。
-      {terminalFailureNote(status) ??
+      {refusalFailureNote(failure, status) ??
+        terminalFailureNote(status) ??
         'セッションは生きているので、原因が解ければ話しかければ続く。'}
     </p>
   );
