@@ -121,7 +121,9 @@ export function describeManagerFailure(
   // SDK は新しいセッションを始めないと以後の発言も止められうると言っており、同じセッションへの続きを勧めると逆を向く。枠ではないので回復の見込みの注記も足さない
   const refused = managerRefusalOf(failure, status);
   if (refused !== null) {
-    return opening + describeManagerRefusal(refused.category, { alreadyEnded: refused.alreadyEnded });
+    return (
+      opening + describeManagerRefusal(refused.category, { alreadyEnded: refused.alreadyEnded })
+    );
   }
   // 終端した枝のクォート内の言い換えを、生きている側の文言の部分文字列にしない: `.not.toContain(ALIVE_CLAIM)` の陰性対照がクォートの中身にも当たるため
   const base = isManagerOutcomeUnobserved(status)

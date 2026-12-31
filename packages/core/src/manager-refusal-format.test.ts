@@ -15,7 +15,8 @@ const REFUSED = {
 
 describe('managerRefusalOf', () => {
   it('refusal が無い失敗・失敗が無い回（undefined / null）は null（今までどおりの文を出させる）', () => {
-    expect(managerRefusalOf({ code: 'success/429', via: 'result_is_error' }, 'done')).toBeNull();
+    const quota = { code: 'success/429', via: 'result_is_error' };
+    expect(managerRefusalOf(quota, 'done')).toBeNull();
     expect(managerRefusalOf(undefined, 'done')).toBeNull();
     expect(managerRefusalOf(null, 'done')).toBeNull();
   });
