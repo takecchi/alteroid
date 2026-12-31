@@ -7,6 +7,7 @@ import { formatExitCauseNote, formatExitCauseStreakNote } from './exit-cause.js'
 import { formatSystemErrorFacts, SYSTEM_ERROR_UNKNOWN_NOTE } from './system-error.js';
 import { isManagerOutcomeUnobserved } from './digest.js';
 import { describeManagerRefusal } from './clone-refusal.js';
+import { managerRefusalOf } from './manager-refusal-format.js';
 import { denialActorTag, describeDenialFollowUp } from './denial-format.js';
 import { HELD_MESSAGE_TTL_MS } from './held-messages.js';
 import { type ManagerSummary } from './manager.js';
@@ -118,13 +119,9 @@ export function describeManagerFailure(
     'あって報告ではない——**完遂して畳んだと読まないこと。** ';
   // 安全分類器に止められた回は「生きているので manager_send で続きから進む」「manager_start で起こし直さない」を言わない:
   // SDK は新しいセッションを始めないと以後の発言も止められうると言っており、同じセッションへの続きを勧めると逆を向く。枠ではないので回復の見込みの注記も足さない
-  if (failure.refusal !== undefined) {
-    return (
-      opening +
-      describeManagerRefusal(failure.refusal.category, {
-        alreadyEnded: isManagerOutcomeUnobserved(status) || status === 'stopped',
-      })
-    );
+  const refused = managerRefusalOf(failure, status);
+  if (refused !== null) {
+    return opening + describeManagerRefusal(refused.category, { alreadyEnded: refused.alreadyEnded });
   }
   // 終端した枝のクォート内の言い換えを、生きている側の文言の部分文字列にしない: `.not.toContain(ALIVE_CLAIM)` の陰性対照がクォートの中身にも当たるため
   const base = isManagerOutcomeUnobserved(status)
