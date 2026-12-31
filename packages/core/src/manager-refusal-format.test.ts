@@ -15,7 +15,11 @@ const REFUSED = {
 
 describe('managerRefusalOf', () => {
   it('refusal が無い失敗・失敗が無い回（undefined / null）は null（今までどおりの文を出させる）', () => {
-    const quota = { code: 'success/429', via: 'result_is_error' };
+    // 台帳の `lastFailure` と同じ形（refusal は省略可）で渡す
+    const quota: { code: string; via: string; refusal?: { category: string | null } } = {
+      code: 'success/429',
+      via: 'result_is_error',
+    };
     expect(managerRefusalOf(quota, 'done')).toBeNull();
     expect(managerRefusalOf(undefined, 'done')).toBeNull();
     expect(managerRefusalOf(null, 'done')).toBeNull();
