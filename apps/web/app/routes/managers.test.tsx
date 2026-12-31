@@ -283,6 +283,30 @@ describe('失敗も、状態を置き換えずに状態へ添える', () => {
   });
 });
 
+describe('一覧でも、安全分類器に止められた回は「話しかければ続く」と言わない（#7062）', () => {
+  it('生きている done は、停止してから後継を立てる案内になる', async () => {
+    renderManagers([
+      {
+        ...BASE,
+        status: 'done',
+        lastFailure: {
+          code: 'success',
+          via: 'result_is_error',
+          at: '2026-12-31T00:00:00.000Z',
+          refusal: { category: 'reasoning_extraction' },
+        },
+      },
+    ]);
+
+    expect(await screen.findByText('待機中')).toBeTruthy();
+    expect(
+      screen.getByText('このターンは安全分類器（safeguards: reasoning_extraction）に止められた'),
+    ).toBeTruthy();
+    expect(screen.getByText(/このマネージャーを停止してから/)).toBeTruthy();
+    expect(screen.queryByText(/話しかければ続く/)).toBeNull();
+  });
+});
+
 describe('Issue #1882: 一覧でも、終端した委譲では「生きている」を言わない', () => {
   const FAILURE = { code: 'rate_limit', via: 'assistant_error', at: '2026-08-20T10:00:00.000Z' };
 

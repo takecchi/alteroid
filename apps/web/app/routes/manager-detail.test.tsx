@@ -496,6 +496,39 @@ describe('詳細でも、失敗は状態を置き換えずに状態へ添える'
   });
 });
 
+describe('詳細でも、安全分類器に止められた回は「話しかける」から続けられると言わない（#7062）', () => {
+  const REFUSED = {
+    code: 'success',
+    via: 'result_is_error',
+    at: '2026-12-31T00:00:00.000Z',
+    refusal: { category: 'reasoning_extraction' },
+  };
+
+  it('生きている done: 「死んでいない／話しかけるから続けられる」と「code だけ」の断りを出さず、停止してから後継を立てると言う', async () => {
+    renderDetail({ ...BASE, status: 'done', lastFailure: REFUSED });
+
+    expect(await screen.findByText('待機中')).toBeTruthy();
+    expect(screen.getByText('⚠ 直近のターンは失敗で終わった')).toBeTruthy();
+    expect(screen.getByText('result_is_error')).toBeTruthy();
+    expect(
+      screen.getByText('このターンは安全分類器（safeguards: reasoning_extraction）に止められた'),
+    ).toBeTruthy();
+    expect(screen.getByText(/このマネージャーを停止してから/)).toBeTruthy();
+    expect(screen.queryByText('このマネージャーは死んでいない')).toBeNull();
+    expect(screen.queryByText(/から続けられる/)).toBeNull();
+    expect(screen.queryByText('何が起きたかの解釈まではしていない')).toBeNull();
+  });
+
+  it('stopped: 終端の「resume を試みるしかなく」ではなく、後継を立てる案内になる', async () => {
+    renderDetail({ ...BASE, status: 'stopped', lastFailure: REFUSED });
+
+    expect(await screen.findByText('停止済み')).toBeTruthy();
+    expect(screen.getByText(/この委譲を前任（supersedes）として後継を立てる/)).toBeTruthy();
+    expect(screen.queryByText(/停止してから/)).toBeNull();
+    expect(screen.queryByText(/resume を試みるしかなく/)).toBeNull();
+  });
+});
+
 describe('Issue #1882: 終端した委譲・畳まれたターンの回で「生きている」を言わない', () => {
   it('status: stopped + 古い lastFailure + lastFoldedTurn の回は、古い材料で「生きている」を言わない', async () => {
     renderDetail({

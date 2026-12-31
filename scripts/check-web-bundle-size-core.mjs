@@ -49,7 +49,11 @@ export const SINGLE_CHUNK_MAX_BYTES = 262_144;
 // 2026-12-23、モデルの候補に出所を載せて（SDK・Models API・利用の台帳。#7008 の続き）、直前の行の実測 1,371,997 B から +507 B、1,372,504 B に
 // なり 344 B 超えた。新しい依存・新しいチャンクは無く、増えたのは settings（出所の表示・一部を取れなかったときの注記）。
 // 必要な分だけ +1 KiB（1_372_160 → 1_373_184）。残り 680 B。
-export const TOTAL_MAX_BYTES = 1_373_184;
+// 2026-12-31、安全分類器に止められたマネージャーの注記（#7062。詳細・一覧で「話しかければ続く」の代わりに「停止してから後継を立てる」を出す）で、
+// main（aa078159）の 1,373,144 B（残り 40 B）から +1,054 B、1,374,198 B になり 1,014 B 超えた。新しい依存・新しいチャンクは無く、増えたのは
+// managers +1,001 B（共通の refusalFailureNote の文と、core の軽い口 manager-refusal-format の判定）と manager-detail-main +53 B。
+// 画面に出す案内そのもの。必要な分だけ +2 KiB（1_373_184 → 1_375_232）。+1 KiB では 30 B 足りない。残り 1,034 B。
+export const TOTAL_MAX_BYTES = 1_375_232;
 
 export function judgeBundleSize(files) {
   const sorted = [...files].sort((a, b) => b.bytes - a.bytes);

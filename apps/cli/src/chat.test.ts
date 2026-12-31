@@ -443,6 +443,31 @@ describe('renderManagerList', () => {
       expect(text).toContain('直近の報告: スキーマまで書いた');
     });
 
+    describe('#7062: 安全分類器に止められた回は「話しかければ続く」と言わない', () => {
+      const REFUSED = { ...FAILURE, refusal: { category: 'reasoning_extraction' } };
+
+      it('生きている status（done）: /msg で続きを頼まず、/stop してから後継を立てると言う', () => {
+        const text = renderManagerList([manager({ status: 'done', lastFailure: REFUSED })]);
+
+        expect(text).toContain('報告ではなく失敗で終わっています');
+        expect(text).toContain('安全分類器（safeguards: reasoning_extraction）に止められた');
+        expect(text).toContain('/msg で続きを頼まないこと');
+        expect(text).toContain(
+          '/stop で止めてから、この委譲を前任（supersedes）として後継を立てる',
+        );
+        expect(text).not.toContain('話しかければ続きます');
+      });
+
+      it('終端した status（stopped / failed / lost）: /stop は求めず、後継を立てるとだけ言う', () => {
+        for (const status of ['stopped', 'failed', 'lost'] as const) {
+          const text = renderManagerList([manager({ status, lastFailure: REFUSED })]);
+          expect(text).toContain('この委譲を前任（supersedes）として後継を立てる');
+          expect(text).not.toContain('/stop で止めてから');
+          expect(text).not.toContain('resume を試みるしかなく');
+        }
+      });
+    });
+
     describe('Issue #1882: 終端した status では「セッションは生きている」と言わない', () => {
       const ALIVE_CLAIM = '。セッションは生きているので、原因が解ければ話しかければ続きます';
 

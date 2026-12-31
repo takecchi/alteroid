@@ -44,3 +44,8 @@ export function isManagerInFlight(status: JobStatus): boolean {
     }
   }
 }
+
+// `isManagerAwaitingJudgement`（`digest.ts`）を書き換えてこれにしない: `failed` を混ぜると `manager_list` の群1（`lost`）の境界が動くため
+export function isManagerOutcomeUnobserved(status: JobStatus): boolean {
+  return status === 'lost' || status === 'failed';
+}

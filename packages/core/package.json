@@ -84,6 +84,10 @@
       "types": "./dist/manager-activity.d.ts",
       "import": "./dist/manager-activity.js"
     },
+    "./manager-refusal-format": {
+      "types": "./dist/manager-refusal-format.d.ts",
+      "import": "./dist/manager-refusal-format.js"
+    },
     "./cgroup-events-format": {
       "types": "./dist/cgroup-events-format.d.ts",
       "import": "./dist/cgroup-events-format.js"

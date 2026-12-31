@@ -1,7 +1,7 @@
 import { approvalStateOf } from './approval-state.js';
 import { excerptLine } from './excerpt.js';
 import { compareIsoInstant } from './iso-instant.js';
-import { isManagerInFlight } from './job-status-running.js';
+import { isManagerInFlight, isManagerOutcomeUnobserved } from './job-status-running.js';
 import { scanJournalPages } from './journal-scan.js';
 // 型だけを取る: `manager.ts` との間に実行時の循環を作らないため
 import type { ManagerAwaitingBackground, SessionMissingKind } from './manager.js';
@@ -112,10 +112,8 @@ export function isManagerAwaitingJudgement(status: JobStatus): boolean {
   return status === 'lost';
 }
 
-// `isManagerAwaitingJudgement` を書き換えてこれにしない: `failed` を混ぜると `manager_list` の群1（`lost`）の境界が動くため
-export function isManagerOutcomeUnobserved(status: JobStatus): boolean {
-  return status === 'lost' || status === 'failed';
-}
+// 定義は `job-status-running.ts`（画面が読む軽い口 `manager-refusal-format.ts` からも引けるよう、重い依存を持たない置き場に移した）。外へ出していた名前はここから変えない
+export { isManagerOutcomeUnobserved };
 
 type TerminatedAtFields = Pick<
   Job,

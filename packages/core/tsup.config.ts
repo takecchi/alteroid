@@ -25,6 +25,7 @@ export default defineConfig({
     'src/redact.ts',
     'src/plugin-source-input.ts',
     'src/manager-activity.ts',
+    'src/manager-refusal-format.ts',
     'src/cgroup-events-format.ts',
     'src/system-error-format.ts',
     'src/exit-cause-format.ts',
