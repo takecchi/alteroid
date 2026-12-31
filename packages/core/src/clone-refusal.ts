@@ -90,3 +90,26 @@ export function describeRefusalHalted(category: string | null): string {
     REFUSAL_REOPEN_DOORS
   );
 }
+
+/**
+ * マネージャーのターンが安全分類器に止められたときの、クローンへの案内（報告の本文の注記と `describeManagerFailure` が同じ文を使う）。
+ * SDK の案内（新しいセッションを始めないと、以後の発言も止められうる）に揃え、同じセッションへの `manager_send` を勧めない。
+ * 自動で止めも後継を立てもしない（判断はクローン）。`alreadyEnded` はセッションが既に終端している（`manager_stop` が要らない）回。
+ * `manager_stop` を先に書くのは、前任が生きている `done` のままだと `manager_start` の `supersedes` が断るため（`manager.ts` の前任の判定）。
+ */
+export function describeManagerRefusal(
+  category: string | null,
+  options: { managerId?: string; alreadyEnded: boolean },
+): string {
+  const self =
+    options.managerId === undefined ? 'この managerId' : `managerId=${options.managerId}`;
+  return (
+    `このターンは安全分類器（safeguards: ${category ?? '不明'}）に止められて終わった。` +
+    '同じセッションへ続きを頼むと、続く発言も止められうる——**manager_send で続きを頼まないこと。** ' +
+    (options.alreadyEnded
+      ? `続けるなら、manager_start の supersedes に ${self} を渡して後継を立てること。`
+      : `続けるなら、manager_stop でこのセッションを止めてから、manager_start の supersedes に ${self} を渡して後継を立てること` +
+        '（前任が生きている done のままだと manager_start は断る）。') +
+    '後継は前任のやりとりを覚えていないので、要る前提は依頼文に書き直すこと。'
+  );
+}

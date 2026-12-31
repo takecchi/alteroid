@@ -90,6 +90,7 @@ export class ManagerReportApply {
         code: event.failure.code,
         via: event.failure.via,
         at: this.#nowIso(),
+        ...(event.failure.refusal === undefined ? {} : { refusal: { ...event.failure.refusal } }),
       };
       // 429・枠の失敗は、枠の通知（`usage_notice`）が先に届かなくても印を立てる（#4850）: 通知は本文の文言でしか出ないので、構造化された失敗（`status=429` など）だけで落ちたターンは印が無く、鍵が回っても起こし直しの対象に入らなかった。クラッシュなど枠と無関係な失敗は `isQuotaFailure` が偽なので立てない。
       // 同期の位置で立てる（`usage_notice` と同じ理由）: 間に `await` を挟むと並行の出来事に先を越される。永続化は下の `#persist` に乗せる。

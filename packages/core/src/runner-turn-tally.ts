@@ -44,6 +44,12 @@ export class RunnerTurnTally {
   /** `taskId` が無い通知は重複を除けないので、1件ずつ別の鍵で数える。 */
   #failedWorkerNotificationsWithoutTaskId = 0;
 
+  /**
+   * このターンに届いた拒否の合図（`refusal`）。降格して再試行した回（`fellBack`）も控える: クローン層（`clone.ts` の `#applyRefusal`）と同じ扱い。
+   * 使うのはターンが失敗で終わったときだけ（`refusalOfFailure` へ渡す）。答えが返ったターンでは読まれずに畳まれる。
+   */
+  #refusal: { category: string | null } | undefined;
+
   get hasSaid(): boolean {
     return this.#said.length > 0;
   }
@@ -51,6 +57,10 @@ export class RunnerTurnTally {
   recordSaid(text: string, uuid: string | undefined): void {
     this.#said.push(text);
     this.#saidUuid = uuid;
+  }
+
+  noteRefusal(category: string | null): void {
+    this.#refusal = { category: category ?? this.#refusal?.category ?? null };
   }
 
   setRejected(rejected: SdkFailure): void {
@@ -84,6 +94,7 @@ export class RunnerTurnTally {
     workerRejectionsThisTurn: string[];
     failedWorkerNotificationsThisTurn: number;
     failedWorkerNotificationsNamingLimitThisTurn: number;
+    refusal: { category: string | null } | undefined;
   } {
     const said = this.#said;
     this.#said = [];
@@ -91,6 +102,9 @@ export class RunnerTurnTally {
 
     const rejected = this.#rejected;
     this.#rejected = null;
+
+    const refusal = this.#refusal;
+    this.#refusal = undefined;
 
     const openedWorkersThisTurn = this.#openedWorkersThisTurn.size;
     const workerRejectionsThisTurn = this.#workerRejectionsThisTurn;
@@ -111,6 +125,7 @@ export class RunnerTurnTally {
       workerRejectionsThisTurn,
       failedWorkerNotificationsThisTurn,
       failedWorkerNotificationsNamingLimitThisTurn,
+      refusal,
     };
   }
 
