@@ -259,6 +259,7 @@ import { OWNER_RECORDABLE_TASK_TYPES } from './runner-background-task-rows.js';
 import { RunnerStopObserver } from './runner-stop-observer.js';
 import { RunnerSubagentStopObserver } from './runner-subagent-stop.js';
 import { owedWakeReopenedNudge, RunnerOwedWake } from './runner-owed-wake.js';
+import { type RefusalHeldKind, RunnerRefusalHold } from './runner-refusal-hold.js';
 import { RunnerDenialJudge } from './runner-denial-judge.js';
 import { RunnerDenialNotice } from './runner-denial-notice.js';
 import { ProviderCancelledCalls, type RunnerClosingState } from './provider-cancelled-calls.js';
@@ -2965,6 +2966,9 @@ class RunnerSession {
   readonly #stopState = new RunnerSubagentStopState();
   readonly #turnTally = new RunnerTurnTally();
   readonly #owedWake = new RunnerOwedWake();
+  readonly #refusalHold = new RunnerRefusalHold();
+  /** 止められたセッションで持っている peer の知らせについて、note に出した件数（届けるたびに note を重ねないため）。 */
+  #refusalHeldPeerNoticesNoted = 0;
   readonly #sdkSession = new RunnerSdkSession();
 
   constructor(options: RunnerSessionOptions) {
@@ -3020,7 +3024,7 @@ class RunnerSession {
         if (this.#sdkSession.stopped) return;
         // `waiting_human` では送らない（`#deliverPeerNotices` と同じ理由）。完了の知らせは、終わったときに別に届く
         if (this.#sdkSession.status === 'waiting_human') return;
-        this.push(text, undefined, { synthetic: true });
+        this.#pushAlteroidNotice('worker_stop', text);
       },
       note: (text) => this.#note(text),
       resumeGuidance: (agentId) => this.#resumeGuidance(agentId),
@@ -3219,6 +3223,7 @@ class RunnerSession {
     options: { synthetic?: boolean; watchUptake?: WatchUptake } = {},
   ): void {
     if (this.#sdkSession.stopped) return;
+    this.#refusalHold.noteInput();
     const stamped = this.#inputReceipts.stamp(text, images, options.watchUptake);
     this.#sdkSession.enqueueInput(
       options.synthetic === true ? { ...stamped, synthetic: true } : stamped,
@@ -3230,6 +3235,30 @@ class RunnerSession {
     this.#reopenAfterIdleRelease();
     // ターンの頭: 置けていない印が立っていれば、置き直しを1本投げる（開き直した回は `#open` が印を下ろしているので何もしない）
     this.#repushSessionAllowRulesIfUnplaced();
+  }
+
+  /**
+   * alteroid が自分で組んだ知らせを、安全分類器に止められたセッションなら持つ（#7064。`runner-refusal-hold.ts`）。持ったら真。
+   * `push()` の中で判定しない: `send`・resume の合流・引き継ぎの synthetic は依頼者の言葉か、デーモンが組んだ1通で、ここで止める知らせではないため。
+   */
+  #holdAlteroidNotice(kind: RefusalHeldKind, text: string): boolean {
+    const note = this.#refusalHold.hold(kind, text);
+    if (note === null) return false;
+    this.#note(note);
+    return true;
+  }
+
+  /** alteroid が自分で組んだ知らせを synthetic で入れる。止められたセッションなら入れずに持つ（`#holdAlteroidNotice`）。 */
+  #pushAlteroidNotice(kind: RefusalHeldKind, text: string): void {
+    if (this.#sdkSession.stopped) return;
+    if (this.#holdAlteroidNotice(kind, text)) return;
+    this.push(text, undefined, { synthetic: true });
+  }
+
+  /** 畳むとき、止められたセッションで持っていた知らせを届けずに捨てたことを残す（黙って消さない）。`#holdPeerNotices` より前に呼ぶ（peer の件数を読むため）。 */
+  #noteRefusalHoldDropped(): void {
+    const note = this.#refusalHold.drop(this.#peerNotices.length);
+    if (note !== null) this.#note(note);
   }
 
   // 返事の宛先を推測しない（`requestId` で指す）: 取り違えは拒否を承認に変えるため
@@ -3467,6 +3496,7 @@ class RunnerSession {
   ): Promise<void> {
     this.#sdkSession.markStopped();
     this.#inputReceipts.clear();
+    this.#noteRefusalHoldDropped();
     // 預け終えるまでの間に届く背景 peer の止まりどころは、捨てずに預かる（下の `parked = true` で降ろす）
     const parking =
       options.keepPeers === true &&
@@ -4854,7 +4884,7 @@ class RunnerSession {
       ...(nudge ? [WORKER_LIMIT_REOPENED_NUDGE] : []),
       ...(owed.length === 0 ? [] : [owedWakeReopenedNudge(owed)]),
     ];
-    if (nudges.length > 0) this.push(nudges.join('\n\n'), undefined, { synthetic: true });
+    if (nudges.length > 0) this.#pushAlteroidNotice('reopened_nudge', nudges.join('\n\n'));
   }
 
   #markProgressed(): void {
@@ -5140,6 +5170,10 @@ class RunnerSession {
     const liveBackground = this.#liveBackgroundTasks();
     // 出し箱が空なら `await` を挟まない: 余計な yield が報告の出る順序（と、それを前提にした観測）を変えるため
     const outbox = this.#outboxHasEntries() ? await this.#collectOutbox() : {};
+    // 報告より前に印を立てる（#7064）: 報告の区切りで走る知らせ（背景処理の完了・peer）を、止められたターンの後は入れずに持つため。
+    // 下ろすのは報告の後（下の `release`）: 下ろす回も、報告の区切りの知らせを持った分とまとめて1通で届けるため
+    const refusalTurn = this.#refusalHold.noteTurnEnded(refused !== undefined);
+    for (const text of refusalTurn.notes) this.#note(text);
     // 報告の組み立てから送出・後始末（`setStatus`・`report`・起こしと peer の知らせ）は `RunnerReportEmitter` へ出した。同期で呼ぶ（`await` を足さない: 出し箱が空の回にも 1 周回増えるため）
     this.#reportEmitter.emit(event, {
       said,
@@ -5154,9 +5188,29 @@ class RunnerSession {
       outbox,
     });
     // 報告を出した後に入れる: 先に入れると `push` が `running` にして、このターンの報告が「まだ走っている」形で出るため
-    if (cancelledAtEnd.nudge !== undefined) {
-      this.push(cancelledAtEnd.nudge, undefined, { synthetic: true });
+    const notices: string[] = [];
+    // 確認待ちのまま終わった回は下ろさない（次に止められずに終わるターンで下ろす）: 入れると `push()` が状態を `running` へ戻し、
+    // 確認待ちが残ったまま「確認待ちではない」と名乗るため（`#wakeForFinishedBackgroundTaskOutputs` と同じ理由）
+    if (refusalTurn.releasing && this.#sdkSession.status === 'waiting_human') {
+      this.#note(
+        '止められずに終わったターンが来たが、確認待ちのまま終わったので、持っている知らせはまだ入れない（#7064）。' +
+          '次に止められずに終わるターンで届ける。',
+      );
+    } else if (refusalTurn.releasing) {
+      const released = this.#refusalHold.release(this.#peerNotices.length);
+      this.#note(released.note);
+      notices.push(...released.texts);
+      const peerText = this.#takePeerNoticeText();
+      if (peerText !== null) notices.push(peerText);
     }
+    if (
+      cancelledAtEnd.nudge !== undefined &&
+      !this.#holdAlteroidNotice('cancelled_nudge', cancelledAtEnd.nudge)
+    ) {
+      notices.push(cancelledAtEnd.nudge);
+    }
+    // 1通にまとめる: 別々に入れると、1通目のターンの後にもう1ターン回るため（`#reopenForTokenRotation` と同じ理由）
+    if (notices.length > 0) this.push(notices.join('\n\n---\n\n'), undefined, { synthetic: true });
     return;
   }
 
@@ -5487,13 +5541,30 @@ class RunnerSession {
       return;
     }
     if (this.#peerNotices.length === 0 || this.#sdkSession.status === 'waiting_human') return;
+    // 止められたセッションでは溜め場に残したまま持つ（#7064）: 畳むときは溜め場のまま預かり・閉じの集め（#6123）へ移り、起こし直した担当へ届くため
+    if (this.#refusalHold.holding) {
+      if (this.#peerNotices.length !== this.#refusalHeldPeerNoticesNoted) {
+        this.#refusalHeldPeerNoticesNoted = this.#peerNotices.length;
+        this.#note(
+          `安全分類器に止められたセッションなので、背景の peer の知らせ ${String(this.#peerNotices.length)} 件を担当へ入れずに持った（#7064）。` +
+            '止められずに終わるターンが来るまで、alteroid からは担当を起こさない。',
+        );
+      }
+      return;
+    }
+    const text = this.#takePeerNoticeText();
+    if (text !== null) this.push(text, undefined, { synthetic: true });
+  }
+
+  /** 溜めた peer の知らせを1通の本文にして溜め場から取る。無ければ `null`。 */
+  #takePeerNoticeText(): string | null {
+    if (this.#peerNotices.length === 0) return null;
+    this.#refusalHeldPeerNoticesNoted = 0;
     const bodies = this.#peerNotices.splice(0).map((n) => n.body);
-    this.push(
+    return (
       'alteroid が自動で送った知らせである（#4123）。背景へ回した peer（Codex）が止まりどころに来た。' +
-        '続けるなら peer_reply、確認待ちなら peer_approve で答えること。\n\n' +
-        bodies.join('\n\n---\n\n'),
-      undefined,
-      { synthetic: true },
+      '続けるなら peer_reply、確認待ちなら peer_approve で答えること。\n\n' +
+      bodies.join('\n\n---\n\n')
     );
   }
 
@@ -5504,13 +5575,12 @@ class RunnerSession {
     if (this.#sdkSession.stopped || this.#sdkSession.status === 'waiting_human') return;
     const body = this.#drainFinishedBackgroundTaskOutputs();
     if (body === null) return;
-    this.#note('作業者が残した背景処理の完了を、マネージャーへ知らせた');
-    this.push(
+    const text =
       'alteroid が自動で送った知らせである。この背景処理を起こした作業者は既に終わっていて、' +
-        `完了の知らせを受け取る者が居ない。\n\n${body}`,
-      undefined,
-      { synthetic: true },
-    );
+      `完了の知らせを受け取る者が居ない。\n\n${body}`;
+    if (this.#holdAlteroidNotice('background_output', text)) return;
+    this.#note('作業者が残した背景処理の完了を、マネージャーへ知らせた');
+    this.push(text, undefined, { synthetic: true });
   }
 
   // 分類ロジックを複製しない: SDK の値をそのまま写し、集計は読む側（`context-usage.ts`）が1箇所で持つため
@@ -5585,6 +5655,7 @@ class RunnerSession {
   ): Promise<void> {
     this.#sdkSession.markStopped();
     this.#inputReceipts.clear();
+    this.#noteRefusalHoldDropped();
     // 確認待ちの間に溜めた背景 peer の知らせは、下の `#settleAll` が捨てる前に閉じの集めへ移す（#6123）
     if (this.#peerBinding !== undefined) this.#holdPeerNotices(this.#peerBinding);
     // 量をここでも1行にまとめる: `stop()` は `#finish` を通らず、片方だけにすると存在は残るが量だけが失われ、落ちていることに気づく手がかりが出力に無いため
@@ -6245,9 +6316,10 @@ class RunnerSession {
       (text): text is string => text !== null,
     );
     if (texts.length === 0) return;
-    this.push(`alteroid が自動で送った知らせである。\n\n${texts.join('\n\n')}`, undefined, {
-      synthetic: true,
-    });
+    this.#pushAlteroidNotice(
+      'manager_notice',
+      `alteroid が自動で送った知らせである。\n\n${texts.join('\n\n')}`,
+    );
   }
 
   /**

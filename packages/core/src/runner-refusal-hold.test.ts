@@ -1,7 +1,9 @@
 import type { Options, Query, SDKMessage, query as sdkQuery } from '@anthropic-ai/claude-agent-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { CLAUDE_CANCELLED_TOOL_RESULT_TEXT } from './claude-provider.js';
 import { createRunnerHost, type RunnerHost } from './runner.js';
+import { RunnerRefusalHold } from './runner-refusal-hold.js';
 import type { RunnerEvent } from './runner-protocol.js';
 
 // 安全分類器（safeguards）に止められたターンの後、alteroid が自分で組む知らせ（synthetic）で同じセッションに次のターンを起こさない（#7064）。
@@ -21,6 +23,7 @@ interface FakeSession {
   messages: Record<string, unknown>[];
   result(text: string, fields?: { isError?: boolean; status?: number }): Promise<void>;
   notify(taskId: string): Promise<void>;
+  send(message: Record<string, unknown>): Promise<void>;
 }
 
 function fakeSdk(): { fn: typeof sdkQuery; sessions: FakeSession[] } {
@@ -50,6 +53,11 @@ function fakeSdk(): { fn: typeof sdkQuery; sessions: FakeSession[] } {
           ...(fields.isError === undefined ? {} : { is_error: fields.isError }),
           ...(fields.status === undefined ? {} : { api_error_status: fields.status }),
         } as unknown as SDKMessage);
+        await tick();
+        await tick();
+      },
+      async send(message) {
+        push({ session_id: 'sess-mgr', ...message } as unknown as SDKMessage);
         await tick();
         await tick();
       },
@@ -302,5 +310,86 @@ describe('止められたターンの後、alteroid が自分で組む知らせ�
     await vi.waitFor(() => expect(rig.session.messages).toHaveLength(2));
     await rig.session.result(FLAGGED, { isError: true });
     expect(rig.notes().some((text) => text.includes('CLI が自分でターンを回した'))).toBe(false);
+  });
+
+  it('止められたターンの中で道具の呼び出しが取り消されても、ターンの終わりの言い直し（synthetic）を入れずに持つ', async () => {
+    const rig = await open();
+    await rig.session.send({
+      type: 'assistant',
+      parent_tool_use_id: null,
+      uuid: 'uuid-assistant-toolu_1',
+      message: {
+        content: [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'ls' } }],
+      },
+    });
+    await rig.session.send({
+      type: 'user',
+      parent_tool_use_id: null,
+      message: {
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: 'toolu_1',
+            is_error: true,
+            content: CLAUDE_CANCELLED_TOOL_RESULT_TEXT,
+          },
+        ],
+      },
+    });
+    await rig.session.send({
+      type: 'result',
+      subtype: 'success',
+      result: FLAGGED,
+      is_error: true,
+      terminal_reason: 'aborted_tools',
+      uuid: 'uuid-result-cancelled',
+    });
+    await settle();
+
+    expect(rig.session.messages).toHaveLength(1);
+    expect(
+      rig
+        .notes()
+        .some(
+          (text) =>
+            text.includes('入れずに持った') && text.includes('取り消された呼び出しの後の一言 1通'),
+        ),
+    ).toBe(true);
+  });
+});
+
+describe('RunnerRefusalHold（持つ・下ろす・畳むの文面）', () => {
+  it('印が無い間は持たない（呼び手がそのまま入れる）', () => {
+    const hold = new RunnerRefusalHold();
+    expect(hold.hold('manager_notice', '知らせ')).toBeNull();
+    expect(hold.noteTurnEnded(false)).toEqual({ notes: [], releasing: false });
+  });
+
+  it('下ろすときは持った順に本文を返し、note に通数と種類を書く。peer の知らせは件数で添える', () => {
+    const hold = new RunnerRefusalHold();
+    hold.noteInput();
+    expect(hold.noteTurnEnded(true).releasing).toBe(false);
+    expect(hold.hold('reopened_nudge', '一言')).toContain('鍵の差し替えで開き直した後の一言 1通');
+    expect(hold.hold('manager_notice', '上限')).toContain(
+      '鍵の差し替えで開き直した後の一言 1通・確認待ちの peer・作業者の上限の知らせ 1通',
+    );
+    hold.noteInput();
+    expect(hold.noteTurnEnded(false).releasing).toBe(true);
+    const released = hold.release(2);
+    expect(released.texts).toEqual(['一言', '上限']);
+    expect(released.note).toContain('2通を1通にまとめて入れた');
+    expect(released.note).toContain('背景の peer の知らせ 2 件');
+    expect(hold.holding).toBe(false);
+  });
+
+  it('畳むときは、持っていた分が無くても止められたまま畳まれたことを残し、peer の知らせは既存の経路へ移すと書く', () => {
+    const hold = new RunnerRefusalHold();
+    hold.noteTurnEnded(true);
+    const note = hold.drop(1) ?? '';
+    expect(note).toContain('安全分類器に止められたまま畳まれた');
+    expect(note).toContain('持っていた知らせは無かった');
+    expect(note).toContain('背景の peer の知らせ 1 件は、今までどおり預かり・閉じの集めへ移す');
+    // 印の無いセッションの畳みでは何も出さない
+    expect(new RunnerRefusalHold().drop(0)).toBeNull();
   });
 });
