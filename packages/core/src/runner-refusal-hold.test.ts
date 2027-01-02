@@ -196,7 +196,10 @@ async function workerLeavesBackgroundThatFinishes(rig: Awaited<ReturnType<typeof
   await rig.session.notify('bg-test-1');
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+// 実時間では待たない（`scripts/wallclock-waits-ratchet.test.ts`）: マイクロタスクと `setTimeout(0)` の周回だけを回す
+async function settle(): Promise<void> {
+  for (let i = 0; i < 10; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+}
 
 describe('止められたターンの後、alteroid が自分で組む知らせで担当を起こさない（#7064）', () => {
   it('再現: 止められたターンの後に作業者の背景処理が残って終わっても、その知らせを担当へ入れない。持ったことは note に種類と数で残る', async () => {

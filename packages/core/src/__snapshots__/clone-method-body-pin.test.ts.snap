@@ -296,6 +296,8 @@ exports[`clone.ts の長いメソッドの中身を、出した先を差し戻�
   "if (outcome === 'unresumable') {if (!this.#sdkSession.stopped) {void this.#finish('lost', \`結果なしで終了: \${resultTextOf(event).text}\`).catch((error: unknown) => {noteBackgroundFailure('セッションの片付け', \`managerId=\${this.#id} outcome=lost\`, error);",
   "throw error;});} return;}} const liveBackground = this.#liveBackgroundTasks();",
   "const outbox = this.#outboxHasEntries() ? await this.#collectOutbox() : {};",
+  "const refusalTurn = this.#refusalHold.noteTurnEnded(refused !== undefined);",
+  "for (const text of refusalTurn.notes) this.#note(text);",
   "const outcome = failure === undefined ? reportText(said, resultTextOf(event)) : {text: failedReportText(said, failure, refused === undefined ? '' : \`\\n（\${describeManagerRefusal(refused.category, {managerId: this.#id, alreadyEnded: false})}）\`, resultTextOf(event).text, openedWorkersThisTurn, workerRejectionsThisTurn, failedWorkerNotificationsThisTurn, failedWorkerNotificationsNamingLimitThisTurn) + (noCredentialDirHint ? \`\\n\\n\${NO_CREDENTIAL_DIR_HINT}\` : ''), contentless: false};",
   "this.#sdkSession.setStatus(this.#pending.length > 0 ? 'waiting_human' : 'done');",
   "if (this.#sdkSession.wantsTokenRecycle) this.#sdkSession.wakeInput();",
@@ -305,6 +307,12 @@ exports[`clone.ts の長いメソッドの中身を、出した先を差し戻�
   "this.#emit({type: 'report', managerId: this.#id, reportId: event.id, text: this.#redactText(outcome.text), ...('fullText' in outcome && outcome.fullText !== undefined ? {fullText: this.#redactText(outcome.fullText)} : {}), status: this.#sdkSession.status, ...(failure === undefined ? {} : {failure: {code: failure.code, via: failure.via, ...(failure.status === undefined ? {} : {status: failure.status}), ...(refused === undefined ? {} : {refusal: {category: refused.category}})}}), ...(outcome.contentless ? {contentless: true} : {}), ...(awaitingBackground === undefined ? {} : {awaitingBackground}), ...(outwardActions.length === 0 ? {} : {outwardActions}), ...(failure === undefined ? {} : {synthesized: 'turn_failed'}), ...outbox});",
   "this.#wakeForFinishedBackgroundTaskOutputs();",
   "this.#deliverPeerNotices();",
-  "if (cancelledAtEnd.nudge !== undefined) {this.push(cancelledAtEnd.nudge, undefined, {synthetic: true});} return;",
+  "const notices: string[] = [];",
+  "if (refusalTurn.releasing && this.#sdkSession.status === 'waiting_human') {this.#note('止められずに終わったターンが来たが、確認待ちのまま終わったので、持っている知らせはまだ入れない（#7064）。' + '次に止められずに終わるターンで届ける。');} else if (refusalTurn.releasing) {const released = this.#refusalHold.release(this.#peerNotices.length);",
+  "this.#note(released.note);",
+  "notices.push(...released.texts);",
+  "const peerText = this.#takePeerNoticeText();",
+  "if (peerText !== null) notices.push(peerText);} if (cancelledAtEnd.nudge !== undefined && !this.#holdAlteroidNotice('cancelled_nudge', cancelledAtEnd.nudge)) {notices.push(cancelledAtEnd.nudge);} if (notices.length > 0) this.push(notices.join('\\n\\n---\\n\\n'), undefined, {synthetic: true});",
+  "return;",
 ]
 `;
